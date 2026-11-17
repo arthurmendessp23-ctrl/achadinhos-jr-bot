@@ -1,4 +1,7 @@
-# Achadinhos JR com WhatsApp Cloud API
+# Achadinhos JR · fluxos opcionais
+
+> Para instalar e operar a versão atual, use o [README](README.md) e o [guia de operação](docs/operacao.md).
+> Os comandos Python deste guia usam as dependências de `requirements.txt`. Configure o Firestore para os modos que persistem dados.
 
 A fila envia para o celular individual configurado em `WHATSAPP_TO`. A Meta oferece uma API separada para criar grupos novos por convite, com até oito participantes. O acesso exige uma conta comercial oficial (OBA), com as restrições para números em coexistência descritas na documentação. O grupo comum existente fica no aplicativo. A integração antiga por QR foi retirada desta edição.
 
@@ -41,7 +44,7 @@ Use em `previa` o ID exibido em `lista`. A extensão lê os links automaticament
 
 3. Se surgir um QR Code, escaneie em **Aparelhos conectados** no WhatsApp do chip. Depois da conexão, o bot publica as ofertas prontas nos grupos configurados, inclusive as que foram lidas no teste de prévia. O intervalo entre envios vem de `intervalo_segundos`. Deixe Chrome, aba da fila e terminal abertos.
 
-O banco local `fila_grupos.sqlite3` guarda os links, o estado da leitura e o histórico por grupo e produto/preço. Se tiver `envios.json` do bot antigo, copie para a pasta para preservar as deduplicações anteriores. Links com envio sem confirmação ficam protegidos contra repetição. Veja o erro no terminal e confira o grupo antes de reenviar.
+O Cloud Firestore guarda os links, o estado da leitura e o histórico por grupo e produto/preço. Se vier da versão SQLite, importe `fila_grupos.sqlite3` pelo [guia de migração](docs/operacao.md#migrar-o-sqlite). Se tiver `envios.json` do bot antigo, copie para a pasta para preservar as deduplicações anteriores. Links com envio sem confirmação ficam protegidos contra repetição. Veja o erro no terminal e confira o grupo antes de reenviar.
 
 ### 3. Use o painel local e o menu privado
 
@@ -151,7 +154,7 @@ Depois de conferir a entrega, rode `py -X utf8 automatico.py --fila --continuo` 
 
 ### Histórico
 
-`envios.json` do bot Web é preservado. O bot consulta suas chaves da mesma conversa individual identificada por telefone ou `@c.us`. Se a conversa antiga aparecer como `@lid`, você pode indicar o ID exato da mesma conversa em `"destino_historico": "123456@lid"` no JSON. O histórico dos grupos permanece no arquivo original. As novas tentativas ficam em `envios.sqlite3`, usando destino, produto (quando identificado) ou link e preço atual. Mantenha esses dois arquivos ao trocar de pasta.
+`envios.json` do bot Web é preservado. O bot consulta suas chaves da mesma conversa individual identificada por telefone ou `@c.us`. Se a conversa antiga aparecer como `@lid`, você pode indicar o ID exato da mesma conversa em `"destino_historico": "123456@lid"` no JSON. O histórico dos grupos permanece no arquivo original. As novas tentativas ficam no Firestore, usando destino, produto (quando identificado) ou link e preço atual. Se vier da versão SQLite, importe `envios.sqlite3` para preservar essas tentativas.
 
 ```powershell
 py -X utf8 automatico.py --historico
