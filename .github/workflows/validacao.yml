@@ -5,6 +5,10 @@ on: [push, pull_request]
 permissions:
   contents: read
 
+concurrency:
+  group: validacao-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   testes:
     runs-on: ubuntu-latest
@@ -34,3 +38,7 @@ jobs:
         run: |
           docker compose config --quiet
           docker compose build bot
+      - name: Verificar o Chromium com Playwright
+        run: |
+          docker run --rm --cap-drop ALL --security-opt no-new-privileges:true achadinhos-jr:local \
+            python -c 'from shopee_web import ShopeeBrowser; browser = ShopeeBrowser(); browser.open(); assert browser.page.evaluate("1 + 1") == 2; browser.close()'
