@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 from uuid import uuid4
 
-from settings import ROOT
+from settings import CONFIG
 
 
 class Rejected(RuntimeError):
@@ -64,9 +64,9 @@ def request(config, endpoint, body, content_type="application/json"):
 
 
 def upload_photo(config, filename):
-    path = (ROOT / filename).resolve()
+    path = (CONFIG / filename).resolve()
     mime = mimetypes.guess_type(path)[0]
-    if (not path.is_relative_to(ROOT) or not path.is_file()
+    if (not path.is_relative_to(CONFIG) or not path.is_file()
             or mime not in {"image/jpeg", "image/png"} or path.stat().st_size > 5_000_000):
         return None
     boundary = uuid4().hex

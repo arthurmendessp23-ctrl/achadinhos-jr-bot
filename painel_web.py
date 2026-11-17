@@ -24,11 +24,6 @@ def phone_number(value):
     return number
 
 
-def contacts(db):
-    return [{"telefone": number, "nome": name} for number, name in db.execute(
-        "SELECT telefone, nome FROM acessos_whatsapp ORDER BY nome COLLATE NOCASE, telefone")]
-
-
 def get(handler, queue):
     path = urlsplit(handler.path).path
     if path in ASSETS:
@@ -48,36 +43,21 @@ def get(handler, queue):
                              "aviso": server.group_issue, "modo": server.mode,
                              "destinos": list(server.group_names)})
     elif path == "/painel/whitelist":
-        with queue.connect(queue.DB) as db:
-            handler.answer(200, {"contatos": contacts(db)})
+        handler.answer(200, {"contatos": queue.contacts()})
     elif path == "/painel/fila":
-        with queue.connect(queue.DB) as db:
-            db.execute("BEGIN")
-            enabled = queue.auto_send_enabled(db)
-            limit = queue.send_limit(db)
-            counts = dict(db.execute("SELECT estado, COUNT(*) FROM fila GROUP BY estado"))
-            rows = db.execute("""
-                SELECT id, estado, link, erro, dados
-                FROM fila ORDER BY id DESC LIMIT 100
-            """).fetchall()
-            sends = db.execute("""
-                SELECT oferta, destino, estado, erro FROM jobs_envio
-                WHERE oferta IN (SELECT id FROM fila ORDER BY id DESC LIMIT 100)
-                ORDER BY oferta DESC, destino
-            """).fetchall()
-        by_offer = {}
-        for offer_id, target, state, error in sends:
-            by_offer.setdefault(offer_id, []).append({
-                "grupo": handler.server.group_names.get(target, target), "estado": state, "erro": error,
-            })
+        settings, counts, rows = queue.dashboard()
         offers = []
-        for offer_id, state, link, error, raw in rows:
-            item = json.loads(raw) if raw else {}
-            offers.append({"id": offer_id, "estado": state, "link": link, "erro": error,
+        for row in rows:
+            item = row["dados"] or {}
+            sends = [{"grupo": handler.server.group_names.get(target, target),
+                      "estado": job["estado"], "erro": job.get("erro")}
+                     for target, job in sorted(row.get("envios", {}).items())]
+            offers.append({"id": row["id"], "estado": row["estado"], "link": row["link"], "erro": row["erro"],
                            "nome": item.get("nome"), "preco": item.get("por"),
-                           "tem_previa": bool(raw), "envios": by_offer.get(offer_id, [])})
-        handler.answer(200, {"modo": handler.server.mode, "envio_automatico": enabled,
-                             "limite_envio": limit, "contagens": counts, "ofertas": offers})
+                           "tem_previa": bool(row["dados"]), "envios": sends})
+        handler.answer(200, {"modo": handler.server.mode, "envio_automatico": settings["envio_automatico"],
+                             "limite_envio": {key: settings[key] for key in ("quantidade", "restantes")},
+                             "contagens": counts, "ofertas": offers})
     else:
         handler.answer(404, {"erro": "Página não encontrada."})
 
@@ -91,17 +71,13 @@ def save_manual(queue, data, offer_id):
         raise ValueError("Informe o nome do produto.")
     if type(data.get("a_partir")) is not bool:
         raise ValueError("Confirme se o preço é uma faixa.")
-    with queue.connect(queue.DB) as db:
-        db.execute("BEGIN IMMEDIATE")
-        found = db.execute("SELECT link FROM fila WHERE id=? AND estado='revisao'", (offer_id,)).fetchone()
-        if not found:
-            return False
-        item = {"link": found[0], "nome": name.strip(), "por": current.strip().replace(",", "."),
+    def transform(link):
+        item = {"link": link, "nome": name.strip(), "por": current.strip().replace(",", "."),
                 "a_partir": data["a_partir"]}
         prepare({**item, "chamada": "Olha esse achado da Shopee!"})
-        db.execute("UPDATE fila SET estado='pronta', dados=?, erro=NULL WHERE id=?",
-                   (json.dumps(item, ensure_ascii=False), offer_id))
-    return True
+        return {"estado": "pronta", "dados": item, "erro": None}
+
+    return queue.revise(offer_id, "revisao", transform)
 
 
 def post(handler, queue):
@@ -117,30 +93,26 @@ def post(handler, queue):
         raise ValueError("Dados inválidos.")
     if handler.path in {"/painel/whitelist", "/painel/whitelist/remover"}:
         number = phone_number(data.get("telefone"))
-        with queue.connect(queue.DB) as db:
-            if handler.path.endswith("/remover"):
-                db.execute("DELETE FROM acessos_whatsapp WHERE telefone=?", (number,))
-            else:
-                name = data.get("nome", "")
-                if not isinstance(name, str) or len(name.strip()) > 80:
-                    raise ValueError("Use um nome de até 80 caracteres.")
-                db.execute("""INSERT INTO acessos_whatsapp VALUES (?, ?)
-                           ON CONFLICT(telefone) DO UPDATE SET nome=excluded.nome""", (number, name.strip()))
-            updated = contacts(db)
-        handler.answer(200, {"contatos": updated})
+        if handler.path.endswith("/remover"):
+            queue.remove_contact(number)
+        else:
+            name = data.get("nome", "")
+            if not isinstance(name, str) or len(name.strip()) > 80:
+                raise ValueError("Use um nome de até 80 caracteres.")
+            queue.save_contact(number, name.strip())
+        handler.answer(200, {"contatos": queue.contacts()})
     elif handler.path == "/painel/limite-envio":
-        if not isinstance(data, dict) or "quantidade" not in data:
+        if "quantidade" not in data:
             raise ValueError("Escolha quantas ofertas enviar.")
-        with queue.connect(queue.DB) as db:
-            queue.save_send_limit(db, data["quantidade"])
-            limit = queue.send_limit(db)
+        limit = queue.save_limit(data["quantidade"])
+        queue.invalidate_dashboard()
         handler.answer(200, {"limite_envio": limit})
     elif handler.path == "/painel/envio-automatico":
         enabled = data.get("ativo")
         if type(enabled) is not bool:
             raise ValueError("Escolha se o envio automático deve ficar ativo.")
-        with queue.connect(queue.DB) as db:
-            db.execute("UPDATE configuracao SET valor=? WHERE chave='envio_automatico'", (enabled,))
+        queue.save_auto(enabled)
+        queue.invalidate_dashboard()
         handler.answer(200, {"envio_automatico": enabled})
     elif handler.path == "/painel/adicionar":
         urls = data.get("links")
@@ -148,29 +120,26 @@ def post(handler, queue):
             raise ValueError("Informe de 1 a 50 links por vez.")
         if any(not isinstance(url, str) or len(url) > 4000 for url in urls):
             raise ValueError("Confira os links de afiliado.")
-        with queue.connect(queue.DB) as db:
-            rows = queue.enqueue(db, urls)
+        rows = queue.enqueue(urls)
+        queue.invalidate_dashboard()
         handler.answer(200, {"adicionadas": sum(created for _, created in rows),
                              "existentes": sum(not created for _, created in rows)})
     elif handler.path in {"/painel/tentar", "/painel/previa", "/painel/manual"}:
         offer_id = data.get("id")
         if type(offer_id) is not int or not 0 < offer_id < 2**63:
             raise ValueError("Oferta inválida.")
-        if handler.path == "/painel/manual":
-            changed = save_manual(queue, data, offer_id)
-            handler.answer(200 if changed else 409, {} if changed else
-                           {"erro": "A oferta precisa estar em revisão."})
-            return
-        with queue.connect(queue.DB) as db:
-            if handler.path == "/painel/tentar":
-                changed = queue.retry_read(db, offer_id)
-                handler.answer(200 if changed else 409, {} if changed else
-                               {"erro": "Esta oferta não tem uma leitura em revisão."})
-            else:
-                item = queue.get_offer(db, offer_id)
         if handler.path == "/painel/previa":
-            # O painel mostra os dados já lidos, sem gerar uma chamada paga a cada visualização.
+            item = queue.read_offer(offer_id)
             item.setdefault("chamada", "Olha esse achado da Shopee!")
             handler.answer(200, {"mensagem": prepare(item)[0]})
+            return
+        if handler.path == "/painel/manual":
+            changed = save_manual(queue, data, offer_id)
+            issue = "A oferta precisa estar em revisão."
+        else:
+            changed = queue.revise(offer_id, "revisao", lambda _: {"estado": "pendente", "erro": None})
+            issue = "Esta oferta não tem uma leitura em revisão."
+        queue.invalidate_dashboard()
+        handler.answer(200 if changed else 409, {} if changed else {"erro": issue})
     else:
         handler.answer(404, {"erro": "Operação desconhecida."})

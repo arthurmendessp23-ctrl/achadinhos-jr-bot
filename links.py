@@ -11,7 +11,8 @@ from urllib.error import HTTPError
 from urllib.parse import urljoin, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from bot import ROOT, SHOPEE_APP_ID, SHOPEE_APP_SECRET, post, shopee_query
+from settings import CONFIG
+from bot import SHOPEE_APP_ID, SHOPEE_APP_SECRET, post, shopee_query
 
 SHORT_HOSTS = {"s.shopee.com.br", "shope.ee", "br.shp.ee"}
 SHOP_HOSTS = {"shopee.com.br", "www.shopee.com.br", "m.shopee.com.br"}
@@ -92,8 +93,8 @@ def from_api(link):
 
 def from_screenshot(filename, cache=None):
     api_key = os.getenv("OPENAI_API_KEY", "").strip()
-    screenshot = (ROOT / filename).resolve()
-    if not screenshot.is_relative_to(ROOT) or not screenshot.is_file():
+    screenshot = (CONFIG / filename).resolve()
+    if not screenshot.is_relative_to(CONFIG) or not screenshot.is_file():
         raise RuntimeError("Coloque o print na pasta do bot e confira o nome do arquivo.")
     mime = mimetypes.guess_type(screenshot)[0]
     if mime not in {"image/png", "image/jpeg", "image/webp"} or screenshot.stat().st_size > 10_000_000:

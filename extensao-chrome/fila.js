@@ -53,7 +53,7 @@ async function run(key) {
           await wait(2000);
         } else {
           status.textContent = "Conectado. Aguardando links na fila.";
-          await wait(3000);
+          await wait(8000);
         }
       } catch (error) {
         status.textContent = error.message === "Failed to fetch" ?

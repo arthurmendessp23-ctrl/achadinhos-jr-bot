@@ -4,24 +4,24 @@ import hashlib
 import json
 import os
 import re
-import sqlite3
 import sys
 import time
 from decimal import Decimal, InvalidOperation
 
-from bot import connect, post
+from bot import post
+from firebase_db import STORAGE_ERRORS
+from historico_firestore import cache, cloud_history, finish_cloud, reserve_cloud
 from links import direct_product_ids, product_ids, resolve, validate_link
-from settings import ROOT
+from settings import CONFIG
 from shopee_web import ShopeeBrowser
 import whatsapp_cloud as cloud
 
-DATABASE = ROOT / "envios.sqlite3"
 REVIEW_ERRORS = (RuntimeError, OSError, ValueError, TypeError, KeyError, InvalidOperation)
-CLI_ERRORS = REVIEW_ERRORS + (sqlite3.Error,)
+CLI_ERRORS = REVIEW_ERRORS + STORAGE_ERRORS
 
 
 def read_json(name):
-    return json.loads((ROOT / name).read_text(encoding="utf-8-sig"))
+    return json.loads((CONFIG / name).read_text(encoding="utf-8-sig"))
 
 
 def settings():
@@ -45,39 +45,14 @@ def rows(data, source):
     entries = data.get(key, [])
     if not isinstance(entries, list):
         raise ValueError(f'Use uma lista no campo "{key}" de ofertas.json.')
-    if source == "links" and (ROOT / "links.txt").is_file():
-        lines = (ROOT / "links.txt").read_text(encoding="utf-8-sig").splitlines()
+    if source == "links" and (CONFIG / "links.txt").is_file():
+        lines = (CONFIG / "links.txt").read_text(encoding="utf-8-sig").splitlines()
         extra = [line for line in lines if line.strip() and not line.lstrip().startswith("#")]
         listed = {item.get("link") if isinstance(item, dict) else item
                   for item in entries if isinstance(item, (str, dict))
                   and (not isinstance(item, dict) or isinstance(item.get("link"), str))}
         entries = entries + [link for link in dict.fromkeys(extra) if link not in listed]
     return entries
-
-
-def init_db():
-    with connect(DATABASE) as db:
-        db.executescript("""
-            CREATE TABLE IF NOT EXISTS cache (chave TEXT PRIMARY KEY, dados TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS envios (
-                id INTEGER PRIMARY KEY, destino TEXT NOT NULL, estado TEXT NOT NULL,
-                meta_id TEXT, texto TEXT NOT NULL, criado INTEGER NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS chaves (
-                destino TEXT NOT NULL, chave TEXT NOT NULL, envio INTEGER NOT NULL,
-                PRIMARY KEY (destino, chave)
-            );
-        """)
-
-
-def cache(key, value=None):
-    with connect(DATABASE) as db:
-        if value is not None:
-            db.execute("INSERT OR REPLACE INTO cache VALUES (?, ?)",
-                       (key, json.dumps(value, ensure_ascii=False)))
-            return None
-        found = db.execute("SELECT dados FROM cache WHERE chave=?", (key,)).fetchone()
-        return json.loads(found[0]) if found else None
 
 
 def clean_text(text, limit):
@@ -93,7 +68,10 @@ def headline(name):
         return fallback
     model = os.getenv("OPENAI_MODEL", "gpt-4.1-mini")
     cache_key = "chamada-v1:" + model + ":" + hashlib.sha256(name.encode()).hexdigest()
-    saved = cache(cache_key)
+    try:
+        saved = cache(cache_key)
+    except STORAGE_ERRORS:
+        return fallback
     if saved:
         return saved
     payload = {
@@ -115,7 +93,7 @@ def headline(name):
                     if text:
                         cache(cache_key, text)
                         return text
-    except (RuntimeError, KeyError, TypeError, ValueError):
+    except (RuntimeError, KeyError, TypeError, ValueError, *STORAGE_ERRORS):
         print("IA indisponível para a chamada. Usando a chamada padrão.", file=sys.stderr)
     return fallback
 
@@ -189,29 +167,6 @@ def legacy_history(destination, old_target=None):
     return seen
 
 
-def reserve(destination, keys, message):
-    encoded = [json.dumps([identifier, f"{amount:.2f}"]) for identifier, amount in keys]
-    with connect(DATABASE) as db:
-        db.execute("BEGIN IMMEDIATE")
-        if any(db.execute("SELECT 1 FROM chaves WHERE destino=? AND chave=?",
-                          (destination, key)).fetchone() for key in encoded):
-            return None
-        record = db.execute(
-            "INSERT INTO envios (destino, estado, texto, criado) VALUES (?, 'em_verificacao', ?, ?)",
-            (destination, message, int(time.time())),
-        ).lastrowid
-        db.executemany("INSERT INTO chaves VALUES (?, ?, ?)",
-                       [(destination, key, record) for key in encoded])
-        return record
-
-
-def finish(record, state, meta_id=None):
-    with connect(DATABASE) as db:
-        if state == "rejeitado":
-            db.execute("DELETE FROM chaves WHERE envio=?", (record,))
-        db.execute("UPDATE envios SET estado=?, meta_id=? WHERE id=?", (state, meta_id, record))
-
-
 def run_round(source, action, config, read_web=None):
     data = settings()
     if config and data.get("grupo"):
@@ -248,7 +203,7 @@ def run_round(source, action, config, read_web=None):
             continue
         if keys & legacy:
             continue
-        record = reserve(config[2], keys, message)
+        record = reserve_cloud(config[2], keys, message)
         if record is None:
             continue
         photo = item.get("foto") if data.get("formato") == "foto" else ""
@@ -256,11 +211,11 @@ def run_round(source, action, config, read_web=None):
         try:
             meta_id = cloud.send(config, message, photo, item.get("foto_remota") is True)
         except cloud.Rejected:
-            finish(record, "rejeitado")
+            finish_cloud(record, "rejeitado")
             raise
         except cloud.Uncertain as error:
             raise RuntimeError(f"Envio {record} em verificação: {error}") from None
-        finish(record, "aceito", meta_id)
+        finish_cloud(record, "aceito", meta_id)
         print(f"Oferta {index} aceita pela Meta. Registro {record}.")
         count += 1
         if count >= limit:
@@ -270,11 +225,9 @@ def run_round(source, action, config, read_web=None):
 
 
 def show_history():
-    with connect(DATABASE) as db:
-        records = db.execute("SELECT id, estado, meta_id, texto FROM envios ORDER BY id DESC LIMIT 30")
-        for record, state, meta_id, message in records:
-            match = re.search(r"🛍️ \*(.+)\*", message)
-            print(f"{record} | {state} | {match[1] if match else ''} | {meta_id or '—'}")
+    for record, row in cloud_history():
+        match = re.search(r"🛍️ \*(.+)\*", row["texto"])
+        print(f"{record} | {row['estado']} | {match[1] if match else ''} | {row['meta_id'] or '—'}")
 
 
 def main(argv=None):
@@ -295,7 +248,6 @@ def main(argv=None):
             browser.login()
             return
         if args.link is not None:
-            init_db()
             item = resolve(args.link, cache, browser.read)
             print(prepare(item)[0])
             return
@@ -303,7 +255,6 @@ def main(argv=None):
             cloud.send(cloud.config())
             print("A Meta aceitou o hello_world. Confira se a mensagem chegou no celular.")
             return
-        init_db()
         if args.action == "historico":
             show_history()
             return

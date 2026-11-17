@@ -1,87 +1,33 @@
-"""Fila SQLite para a extensão da Shopee e envio a grupos pelo WhatsApp Web."""
+"""Fila no Cloud Firestore para o envio a grupos pelo WhatsApp Web."""
 import argparse
 from decimal import Decimal
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
-import sys
 from queue import Empty, Queue
 import secrets
+import signal
 import socket
-import sqlite3
 import subprocess
 from threading import Event, Thread
 import time
 import webbrowser
 
+import fila_firestore as storage
 import painel_web
 
 from automatico import legacy_history, prepare
-from bot import connect
+from firebase_db import STORAGE_ERRORS
 from links import validate_link
-from settings import ROOT
+from settings import CONFIG, ROOT, STATE
 
-DB = ROOT / "fila_grupos.sqlite3"
-KEY = ROOT / ".fila-chave"
-ADDRESS = "127.0.0.1", 8768
-LEASE_SECONDS = 90
-
-
-def setup():
-    with connect(DB) as db:
-        db.executescript("""
-            CREATE TABLE IF NOT EXISTS importacoes_remotas (
-                origem TEXT NOT NULL, id_remoto INTEGER NOT NULL, oferta INTEGER NOT NULL,
-                PRIMARY KEY (origem, id_remoto)
-            );
-            CREATE TABLE IF NOT EXISTS configuracao (
-                chave TEXT PRIMARY KEY, valor INTEGER NOT NULL
-            );
-            INSERT OR IGNORE INTO configuracao VALUES ('envio_automatico', 1);
-            INSERT OR IGNORE INTO configuracao VALUES ('limite_envio', -1);
-            INSERT OR IGNORE INTO configuracao VALUES ('restantes_envio', -1);
-            CREATE TABLE IF NOT EXISTS ofertas_em_envio (oferta INTEGER PRIMARY KEY);
-            CREATE TABLE IF NOT EXISTS acessos_whatsapp (
-                telefone TEXT PRIMARY KEY, nome TEXT NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS fila(
-                id INTEGER PRIMARY KEY, link TEXT NOT NULL, estado TEXT NOT NULL,
-                lease TEXT, desde INTEGER, dados TEXT, erro TEXT
-            );
-            CREATE TABLE IF NOT EXISTS jobs_envio(
-                oferta INTEGER NOT NULL, destino TEXT NOT NULL, estado TEXT NOT NULL,
-                mensagem_id TEXT, erro TEXT, PRIMARY KEY(oferta, destino)
-            );
-            CREATE TABLE IF NOT EXISTS duplicatas(
-                destino TEXT NOT NULL, chave TEXT NOT NULL, oferta INTEGER NOT NULL,
-                PRIMARY KEY(destino, chave)
-            );
-        """)
-
-
-def auto_send_enabled(db):
-    return bool(db.execute(
-        "SELECT valor FROM configuracao WHERE chave='envio_automatico'"
-    ).fetchone()[0])
-
-
-def send_limit(db):
-    values = dict(db.execute(
-        "SELECT chave, valor FROM configuracao WHERE chave IN ('limite_envio', 'restantes_envio')"
-    ))
-    return {"quantidade": None if values["limite_envio"] == -1 else values["limite_envio"],
-            "restantes": None if values["restantes_envio"] == -1 else values["restantes_envio"]}
-
-
-def save_send_limit(db, quantity):
-    if quantity is not None and (type(quantity) is not int or not 1 <= quantity <= 999_999):
-        raise ValueError("Informe uma quantidade inteira de 1 a 999.999 ofertas.")
-    value = -1 if quantity is None else quantity
-    db.execute("UPDATE configuracao SET valor=? WHERE chave IN ('limite_envio', 'restantes_envio')", (value,))
+KEY = STATE / ".fila-chave"
+ADDRESS = os.getenv("ACHADINHOS_BIND", "127.0.0.1"), 8768
 
 
 def key():
+    KEY.parent.mkdir(parents=True, exist_ok=True)
     try:
         with KEY.open("x", encoding="ascii") as file:
             file.write(secrets.token_urlsafe(32))
@@ -93,39 +39,23 @@ def key():
     return value
 
 
-def take():
-    now = int(time.time())
-    with connect(DB) as db:
-        db.execute("BEGIN IMMEDIATE")
-        row = db.execute("""
-            SELECT id, link FROM fila WHERE estado='pendente'
-            OR (estado='lendo' AND desde<?) ORDER BY id LIMIT 1
-        """, (now - LEASE_SECONDS,)).fetchone()
-        if not row:
-            return None
-        lease = secrets.token_urlsafe(20)
-        db.execute("UPDATE fila SET estado='lendo', lease=?, desde=? WHERE id=?",
-                   (lease, now, row[0]))
-        return {"id": row[0], "link": row[1], "lease": lease}
-
-
 def finish_read(data):
-    with connect(DB) as db:
-        db.execute("BEGIN IMMEDIATE")
-        row = db.execute("SELECT link FROM fila WHERE id=? AND lease=? AND estado='lendo'",
-                         (data["id"], data["lease"])).fetchone()
-        if row is None:
-            raise ValueError("A leitura expirou. A fila pode atribuí-la novamente.")
+    identifier = data["id"]
+    if type(identifier) is not int or not 0 < identifier < 2**63:
+        raise ValueError("Oferta inválida.")
+
+    def transform(link):
         if data.get("erro"):
-            db.execute("UPDATE fila SET estado='revisao', erro=?, lease=NULL WHERE id=?",
-                       (str(data["erro"])[:400], data["id"]))
-        else:
-            offer = data["oferta"]
-            if not isinstance(offer["produto"], str) or not all(part.isdecimal() for part in offer["produto"].split("/")) or offer["produto"].count("/") != 1:
-                raise ValueError("ID do produto inválido.")
-            item = {**offer_from_read(row[0], offer), "id": offer["produto"]}
-            db.execute("UPDATE fila SET estado='pronta', dados=?, erro=NULL, lease=NULL WHERE id=?",
-                       (json.dumps(item, ensure_ascii=False), data["id"]))
+            return {"estado": "revisao", "erro": str(data["erro"])[:400]}
+        offer = data["oferta"]
+        product = offer["produto"]
+        if (not isinstance(product, str) or product.count("/") != 1 or
+                not all(part.isdecimal() for part in product.split("/"))):
+            raise ValueError("ID do produto inválido.")
+        return {"estado": "pronta", "dados": {**offer_from_read(link, offer), "id": product}, "erro": None}
+
+    storage.finish_read(identifier, data["lease"], transform)
+    storage.invalidate_dashboard()
     return {"ok": True}
 
 
@@ -141,51 +71,8 @@ def offer_from_read(link, offer):
     }
 
 
-def enqueue(db, urls):
-    for url in urls:
-        validate_link(url)
-    if not db.in_transaction:
-        db.execute("BEGIN IMMEDIATE")
-    result = []
-    for url in urls:
-        existing = db.execute(
-            "SELECT id FROM fila WHERE link=? AND estado IN ('pendente','lendo','pronta','revisao')",
-            (url,),
-        ).fetchone()
-        if existing:
-            result.append((existing[0], False))
-        else:
-            row = db.execute("INSERT INTO fila(link, estado) VALUES (?, 'pendente')", (url,))
-            result.append((row.lastrowid, True))
-    return result
-
-
 def save_remote(origin, remote_id, link):
-    with connect(DB) as db:
-        db.execute("BEGIN IMMEDIATE")
-        previous = db.execute(
-            "SELECT oferta FROM importacoes_remotas WHERE origem=? AND id_remoto=?",
-            (origin, remote_id),
-        ).fetchone()
-        if previous:
-            return previous[0]
-        offer_id = enqueue(db, [link])[0][0]
-        db.execute("INSERT INTO importacoes_remotas VALUES (?, ?, ?)", (origin, remote_id, offer_id))
-        return offer_id
-
-
-def get_offer(db, offer_id):
-    row = db.execute("SELECT dados FROM fila WHERE id=?", (offer_id,)).fetchone()
-    if not row or not row[0]:
-        raise ValueError("Essa oferta ainda não foi lida.")
-    return json.loads(row[0])
-
-
-def retry_read(db, offer_id):
-    return bool(db.execute(
-        "UPDATE fila SET estado='pendente', erro=NULL WHERE id=? AND estado='revisao'",
-        (offer_id,),
-    ).rowcount)
+    return storage.enqueue([link], (origin, remote_id))[0][0]
 
 
 class Server(ThreadingHTTPServer):
@@ -200,8 +87,8 @@ class Server(ThreadingHTTPServer):
 
 class QueueAPI(BaseHTTPRequestHandler):
     def valid_host(self):
-        host, port = self.server.server_address
-        return self.headers.get("Host") == f"{host}:{port}"
+        _, port = self.server.server_address
+        return self.headers.get("Host") == f"127.0.0.1:{port}"
 
     def answer(self, status, data):
         body = json.dumps(data, ensure_ascii=False).encode("utf-8")
@@ -216,9 +103,12 @@ class QueueAPI(BaseHTTPRequestHandler):
         if not self.valid_host():
             self.answer(403, {"erro": "Use o endereço local do bot."})
             return
+        if self.path == "/saude":
+            self.answer(200, {"status": "ok", "modo": self.server.mode})
+            return
         try:
-            painel_web.get(self, sys.modules[__name__])
-        except (OSError, ValueError, sqlite3.Error):
+            painel_web.get(self, storage)
+        except (OSError, ValueError, *STORAGE_ERRORS):
             self.answer(503, {"erro": "O painel não conseguiu consultar a fila agora."})
 
     def do_POST(self):
@@ -232,9 +122,9 @@ class QueueAPI(BaseHTTPRequestHandler):
             return
         try:
             if panel:
-                painel_web.post(self, sys.modules[__name__])
+                painel_web.post(self, storage)
             elif self.path == "/ler":
-                self.answer(200, {"tarefa": take()})
+                self.answer(200, {"tarefa": storage.take()})
             elif self.path in {"/resultado", "/whatsapp/acesso", "/whatsapp/modelo"}:
                 size = int(self.headers.get("Content-Length", "0"))
                 if not 0 < size <= 16384:
@@ -243,9 +133,7 @@ class QueueAPI(BaseHTTPRequestHandler):
                 if self.path == "/resultado":
                     self.answer(200, finish_read(data))
                 else:
-                    with connect(DB) as db:
-                        allowed = db.execute("SELECT 1 FROM acessos_whatsapp WHERE telefone=?",
-                                             (data["telefone"],)).fetchone() is not None
+                    allowed = storage.authorized(data["telefone"])
                     if self.path == "/whatsapp/acesso":
                         self.answer(200, {"autorizado": allowed})
                     elif not allowed:
@@ -258,8 +146,8 @@ class QueueAPI(BaseHTTPRequestHandler):
                 self.answer(404, {"erro": "Operação desconhecida."})
         except (KeyError, ValueError, TypeError, AttributeError, ArithmeticError) as error:
             self.answer(400, {"erro": str(error)})
-        except sqlite3.Error:
-            self.answer(503, {"erro": "O banco está ocupado. Tente novamente."})
+        except STORAGE_ERRORS:
+            self.answer(503, {"erro": "O Firestore está indisponível. Tente novamente."})
 
     def log_message(self, *_args):
         pass
@@ -287,87 +175,41 @@ def received(output, timeout):
     return data
 
 
-def reserve(offer_id, group, keys, old):
-    with connect(DB) as db:
-        db.execute("BEGIN IMMEDIATE")
-        if not auto_send_enabled(db):
-            return None
-        if db.execute("SELECT 1 FROM jobs_envio WHERE oferta=? AND destino=?",
-                      (offer_id, group)).fetchone():
-            return False
-        encoded = [json.dumps([identifier, f"{price:.2f}"]) for identifier, price in keys]
-        duplicate = bool(keys & old) or any(
-            db.execute("SELECT 1 FROM duplicatas WHERE destino=? AND chave=?", (group, entry)).fetchone()
-            for entry in encoded)
-        if not duplicate and not db.execute(
-                "SELECT 1 FROM ofertas_em_envio WHERE oferta=?", (offer_id,)
-        ).fetchone():
-            remaining = send_limit(db)["restantes"]
-            if remaining == 0:
-                return None
-            if remaining is not None:
-                db.execute("UPDATE configuracao SET valor=valor-1 WHERE chave='restantes_envio'")
-            db.execute("INSERT INTO ofertas_em_envio VALUES (?)", (offer_id,))
-        db.execute("INSERT INTO jobs_envio VALUES (?, ?, ?, NULL, NULL)",
-                   (offer_id, group, "duplicada" if duplicate else "verificar"))
-        if duplicate:
-            return False
-        db.executemany("INSERT INTO duplicatas VALUES (?, ?, ?)",
-                       [(group, entry, offer_id) for entry in encoded])
-        return True
-
-
 def publish(process, output, groups, interval):
     while process.poll() is None:
-        with connect(DB) as db:
-            row = None
-            if groups and auto_send_enabled(db):
-                remaining = send_limit(db)["restantes"]
-                row = db.execute("""
-                    SELECT id, dados FROM fila WHERE estado='pronta' AND
-                    (? IS NOT 0 OR id IN (SELECT oferta FROM ofertas_em_envio))
-                    ORDER BY id LIMIT 1
-                """, (remaining,)).fetchone()
+        row = storage.next_to_publish() if groups else None
         if row is None:
-            time.sleep(2)
+            time.sleep(8)
             continue
-        offer_id, raw = row
-        item = json.loads(raw)
+        offer_id, item = row["id"], row["dados"]
         try:
             identity = item["id"].split("/") if item.get("id") else None
             body, keys = prepare(item, identity)
         except (ValueError, RuntimeError, KeyError, TypeError, ArithmeticError) as error:
-            with connect(DB) as db:
-                db.execute("UPDATE fila SET estado='revisao', erro=? WHERE id=?", (str(error), offer_id))
+            storage.revise(offer_id, "pronta", lambda _: {
+                "estado": "revisao", "erro": str(error), "em_envio": False,
+            })
             continue
         for group in groups:
             group_id = group["id"]
-            reservation = reserve(offer_id, group_id, keys, legacy_history(group_id))
-            if reservation is None:
-                time.sleep(2)
+            reservation = storage.reserve(offer_id, group_id, keys, legacy_history(group_id))
+            if reservation in {"pausada", "aguardar", "encerrada"}:
+                time.sleep(8)
                 break
-            if not reservation:
+            if reservation == "ignorar":
                 continue
             try:
                 process.stdin.write(json.dumps({"group": group_id, "body": body}) + "\n")
                 process.stdin.flush()
                 message_id = received(output, 75)["id"]
             except (RuntimeError, OSError, KeyError) as error:
-                with connect(DB) as db:
-                    db.execute("UPDATE jobs_envio SET erro=? WHERE oferta=? AND destino=?",
-                               (str(error), offer_id, group_id))
+                storage.record_send(offer_id, group_id, error=str(error))
                 raise RuntimeError(f"Confira a oferta {offer_id} no grupo “{group['name']}” antes de reenviar. {error}") from None
-            with connect(DB) as db:
-                db.execute("UPDATE jobs_envio SET estado='enviada', mensagem_id=? WHERE oferta=? AND destino=?",
-                           (message_id, offer_id, group_id))
+            storage.record_send(offer_id, group_id, message_id=message_id)
             print(f"Oferta {offer_id} enviada para {group['name']}.", flush=True)
             time.sleep(interval)
         else:
-            with connect(DB) as db:
-                uncertain = db.execute("SELECT 1 FROM jobs_envio WHERE oferta=? AND estado='verificar'", (offer_id,)).fetchone()
-                db.execute("UPDATE fila SET estado=? WHERE id=?",
-                           ("verificar" if uncertain else "concluida", offer_id))
-                db.execute("DELETE FROM ofertas_em_envio WHERE oferta=?", (offer_id,))
+            storage.finish_publish(offer_id, [group["id"] for group in groups])
     raise RuntimeError("O WhatsApp Web desconectou.")
 
 
@@ -403,7 +245,9 @@ def run_bot(preview, open_panel, remote, stop):
         server.configured_groups = []
         server.group_issue = None
         try:
-            config = json.loads((ROOT / "grupos.json").read_text(encoding="utf-8-sig"))
+            config_path = os.getenv("ACHADINHOS_GRUPOS", str(CONFIG / "grupos.json"))
+            with open(config_path, encoding="utf-8-sig") as config_file:
+                config = json.load(config_file)
             names = config["grupos"]
             interval = config.get("intervalo_segundos", 60)
             if (not isinstance(names, list) or
@@ -418,7 +262,8 @@ def run_bot(preview, open_panel, remote, stop):
         print(f"Painel: {painel_web.ORIGIN}", flush=True)
         if open_panel:
             webbrowser.open(painel_web.ORIGIN)
-        print("Chave local para ligar a extensão: " + secret, flush=True)
+        if os.getenv("ACHADINHOS_OCULTAR_CHAVES") != "1":
+            print("Chave local para ligar a extensão: " + secret, flush=True)
         if remote:
             remote.start(save_remote, stop)
             print("Importação do Supabase ativa.", flush=True)
@@ -479,7 +324,7 @@ def main():
     run.add_argument("--painel", action="store_true", help="abre o painel no navegador")
     args = parser.parse_args()
     try:
-        setup()
+        storage.setup()
         if args.command == "rodar":
             start(not args.enviar, args.painel, args.supabase)
             return
@@ -487,24 +332,28 @@ def main():
             remote = configured_remote()
             print(f"Supabase: {remote.import_once(save_remote)} registro(s) processado(s).")
             return
-        with connect(DB) as db:
-            if args.command == "adicionar":
-                for offer_id, created in enqueue(db, args.links):
-                    print(f"Oferta {offer_id} adicionada." if created else
-                          f"Link já está na fila como oferta {offer_id}.")
-            elif args.command == "lista":
-                for identifier, status, url, error in db.execute("SELECT id, estado, link, erro FROM fila ORDER BY id DESC LIMIT 50"):
-                    print(f"{identifier} | {status} | {url}" + (f" | {error}" if error else ""))
-            elif args.command == "previa":
-                print(prepare(get_offer(db, args.id))[0])
-            elif args.command == "tentar":
-                changed = retry_read(db, args.id)
-                print("Oferta voltou para a fila." if changed else "Esse ID não tem uma leitura em revisão.")
+        if args.command == "adicionar":
+            for offer_id, created in storage.enqueue(args.links):
+                print(f"Oferta {offer_id} adicionada." if created else
+                      f"Link já está na fila como oferta {offer_id}.")
+        elif args.command == "lista":
+            for row in storage.recent(50):
+                print(f"{row['id']} | {row['estado']} | {row['link']}" + (f" | {row['erro']}" if row["erro"] else ""))
+        elif args.command == "previa":
+            print(prepare(storage.read_offer(args.id))[0])
+        elif args.command == "tentar":
+            changed = storage.revise(args.id, "revisao", lambda _: {"estado": "pendente", "erro": None})
+            print("Oferta voltou para a fila." if changed else "Esse ID não tem uma leitura em revisão.")
     except KeyboardInterrupt:
         print("\nBot encerrado.")
-    except (OSError, ValueError, RuntimeError, KeyError, sqlite3.Error) as error:
+    except (OSError, ValueError, RuntimeError, KeyError, *STORAGE_ERRORS) as error:
         parser.exit(1, f"{error}\n")
 
 
+def stop_on_sigterm(_signum, _frame):
+    raise KeyboardInterrupt
+
+
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, stop_on_sigterm)
     main()

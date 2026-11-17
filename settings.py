@@ -19,3 +19,8 @@ def load_env():
         if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
             value = value[1:-1]
         os.environ.setdefault(name.strip(), value)
+
+
+load_env()
+STATE = Path(os.getenv("ACHADINHOS_ESTADO", str(ROOT))).resolve()
+CONFIG = Path(os.getenv("ACHADINHOS_CONFIG", str(ROOT))).resolve()

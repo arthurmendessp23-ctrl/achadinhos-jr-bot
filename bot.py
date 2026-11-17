@@ -1,4 +1,4 @@
-"""Bot de ofertas da Joyce. Python 3.10+, sem dependências externas."""
+"""Bot de ofertas da Joyce. Mural local e integrações de publicação."""
 
 import argparse
 import hashlib
@@ -7,21 +7,17 @@ import json
 import logging
 import os
 import re
-import sqlite3
 import time
-from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
-from settings import ROOT, load_env
-
-load_env()
+from firebase_db import STORAGE_ERRORS
+from historico_firestore import publish_post, recent_posts
 
 SHOPEE_APP_ID = os.getenv("SHOPEE_APP_ID", "")
 SHOPEE_APP_SECRET = os.getenv("SHOPEE_APP_SECRET", "")
@@ -170,13 +166,7 @@ def send_telegram(message, token, chat_id):
         raise RuntimeError("O Telegram recusou a postagem.")
 
 
-@contextmanager
-def connect(path):
-    with closing(sqlite3.connect(path)) as db, db:
-        yield db
-
-
-def publish(args, path, destination, sender):
+def publish(args, destination, sender):
     offers = shopee_offers(args.busca) if args.shopee else demo_offers()
     ordered = sorted(
         (offer for offer in offers
@@ -197,19 +187,9 @@ def publish(args, path, destination, sender):
     for offer in ordered:
         if count >= args.limite:
             break
-        with connect(path) as db:
-            # Evita que dois processos publiquem a mesma oferta ao mesmo tempo.
-            db.execute("BEGIN IMMEDIATE")
-            key = (destination, source, offer.url, str(offer.price.normalize()))
-            if db.execute("SELECT 1 FROM posts WHERE destino=? AND fonte=? AND url=? "
-                          "AND preco=?", key).fetchone():
-                continue
-            message = offer.message(demo=not args.shopee)
-            if sender:
-                sender(message)
-            db.execute("INSERT INTO posts VALUES (?, ?, ?, ?, ?, ?)",
-                       (*key, message, int(time.time())))
-        count += 1
+        message = offer.message(demo=not args.shopee)
+        if publish_post(destination, source, offer.url, str(offer.price.normalize()), message, sender):
+            count += 1
     if sender:
         logging.info("%d oferta(s) aceita(s) pela API nesta rodada.", count)
     else:
@@ -217,21 +197,18 @@ def publish(args, path, destination, sender):
 
 
 class Feed(BaseHTTPRequestHandler):
-    def __init__(self, *args, path, **kwargs):
-        self.path_db = path
-        super().__init__(*args, **kwargs)
-
     def do_GET(self):
         if self.path != "/":
             self.send_error(404)
             return
-        with connect(self.path_db) as db:
-            rows = db.execute(
-                "SELECT texto, url, criado FROM posts WHERE destino='mural' "
-                "ORDER BY criado DESC, rowid ASC LIMIT 50"
-            ).fetchall()
+        try:
+            rows = recent_posts()
+        except (ValueError, *STORAGE_ERRORS):
+            self.send_error(503, "Firestore indisponível")
+            return
         cards = []
-        for message, url, created in rows:
+        for row in rows:
+            message, url, created = row["texto"], row["url"], row["criado"]
             timestamp = time.strftime("%d/%m/%Y %H:%M", time.localtime(created))
             details = message.replace(url + "\n", "", 1)
             cards.append(f'<article><small>{timestamp}</small><p>{html.escape(details)}</p>'
@@ -277,8 +254,10 @@ def main():
     parser.add_argument("--desconto", type=int, default=10, help="percentual mínimo")
     parser.add_argument("--preco", type=Decimal, help="preço inicial máximo, use ponto decimal")
     parser.add_argument("--porta", type=int, default=8765)
-    parser.add_argument("--banco", type=Path, default=ROOT / "ofertas.sqlite3")
+    parser.add_argument("--banco", help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.banco:
+        parser.error("Use migrar_firestore.py --mural para importar seu SQLite antigo.")
     if args.intervalo < 1 or not 1 <= args.limite <= 10:
         parser.error("Use intervalo de pelo menos 1 minuto e limite de 1 a 10 ofertas.")
     if (not args.nota.is_finite() or not 0 <= args.nota <= 5
@@ -305,18 +284,14 @@ def main():
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     if args.previa:
         try:
-            publish(args, args.banco, destination, sender)
+            publish(args, destination, sender)
         except RuntimeError as error:
             parser.exit(1, f"{error}\n")
         return
-    with connect(args.banco) as db:
-        db.execute("CREATE TABLE IF NOT EXISTS posts (destino TEXT, fonte TEXT, url TEXT, "
-                   "preco TEXT, texto TEXT, criado INTEGER, "
-                   "UNIQUE(destino, fonte, url, preco))")
     if args.uma_vez:
         try:
-            publish(args, args.banco, destination, sender)
-        except (RuntimeError, sqlite3.Error) as error:
+            publish(args, destination, sender)
+        except (RuntimeError, ValueError, *STORAGE_ERRORS) as error:
             parser.exit(1, f"{error}\n")
         return
 
@@ -324,8 +299,7 @@ def main():
         server = None
     else:
         try:
-            server = ThreadingHTTPServer(("127.0.0.1", args.porta),
-                                         partial(Feed, path=args.banco))
+            server = ThreadingHTTPServer((os.getenv("ACHADINHOS_BIND", "127.0.0.1"), args.porta), Feed)
         except OSError:
             parser.exit(1, "Não foi possível abrir o mural. Tente outra --porta.\n")
         server.timeout = 1
@@ -333,8 +307,8 @@ def main():
     try:
         while True:
             try:
-                publish(args, args.banco, destination, sender)
-            except (RuntimeError, sqlite3.Error) as error:
+                publish(args, destination, sender)
+            except (RuntimeError, ValueError, *STORAGE_ERRORS) as error:
                 logging.error("%s", error)
             end = time.monotonic() + args.intervalo * 60
             if server is None:
