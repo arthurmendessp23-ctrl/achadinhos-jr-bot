@@ -18,6 +18,9 @@ from urllib.request import Request, urlopen
 
 from firebase_db import STORAGE_ERRORS
 from historico_firestore import publish_post, recent_posts
+from settings import load_env
+
+load_env()
 
 SHOPEE_APP_ID = os.getenv("SHOPEE_APP_ID", "")
 SHOPEE_APP_SECRET = os.getenv("SHOPEE_APP_SECRET", "")
