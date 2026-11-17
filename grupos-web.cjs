@@ -5,12 +5,18 @@ const readline = require("node:readline");
 const {setTimeout: wait} = require("node:timers/promises");
 const {Client, LocalAuth} = require("whatsapp-web.js");
 const qrcode = require("qrcode-terminal");
+const state = process.env.ACHADINHOS_ESTADO || __dirname;
+const chromium = process.env.ACHADINHOS_CHROMIUM;
 
 // stdout é reservado às respostas para o processo Python.
 console.log = (...args) => console.error(...args);
 const client = new Client({
-  authStrategy: new LocalAuth({dataPath: path.join(__dirname, ".sessao-whatsapp")}),
-  puppeteer: {headless: process.env.ACHADINHOS_WHATSAPP_VISIVEL !== "1"},
+  authStrategy: new LocalAuth({dataPath: path.join(state, ".sessao-whatsapp")}),
+  webVersionCache: {type: "local", path: path.join(state, ".wwebjs_cache")},
+  puppeteer: {
+    headless: process.env.ACHADINHOS_WHATSAPP_VISIVEL !== "1",
+    ...(chromium ? {executablePath: chromium, args: ["--no-sandbox"]} : {}),
+  },
 });
 const reply = data => process.stdout.write(JSON.stringify(data) + "\n");
 let stage = "abrindo o navegador do WhatsApp";

@@ -6,7 +6,9 @@ from sys import stderr
 from urllib.parse import urlsplit
 
 from links import SHOP_HOSTS, direct_product_ids
-from settings import ROOT
+import os
+
+from settings import STATE
 
 MONEY = r"R[ \t]*\$\s*(\d+(?:[ \t]*\.[ \t]*\d{3})*\s*,\s*\d{2})(?!\d)"
 PRICE = re.compile(MONEY)
@@ -116,8 +118,11 @@ class ShopeeBrowser:
         self.error = Error
         self.manager = sync_playwright().start()
         try:
+            chromium = os.getenv("ACHADINHOS_CHROMIUM")
+            browser = {"executable_path": chromium, "args": ["--no-sandbox"]} if chromium else {}
             self.context = self.manager.chromium.launch_persistent_context(
-                ROOT / ".sessao-shopee", headless=False, viewport={"width": 1360, "height": 900},
+                STATE / ".sessao-shopee", headless=not os.getenv("DISPLAY") if chromium else False,
+                viewport={"width": 1360, "height": 900}, **browser,
             )
             self.page = self.context.pages[0] if self.context.pages else self.context.new_page()
         except Error:
@@ -134,6 +139,8 @@ class ShopeeBrowser:
             self.context = self.manager = self.page = None
 
     def login(self):
+        if os.getenv("ACHADINHOS_CHROMIUM") and not os.getenv("DISPLAY"):
+            raise RuntimeError("Para autenticar a Shopee, use as extensões no Chrome do computador.")
         self.open()
         try:
             self.page.goto("https://shopee.com.br/buyer/login", wait_until="domcontentloaded", timeout=30000)

@@ -7,14 +7,16 @@ const path = require("node:path");
 const {MessageMedia} = require("whatsapp-web.js");
 const {startPrivate, localRequest, isAllowed, unavailable} = require("./whatsapp-privado.cjs");
 
-const host = "127.0.0.1";
+const host = process.env.ACHADINHOS_BIND || "127.0.0.1";
 const port = 8772;
 const maxAttempts = 3;
 const genericFailure = "Não consegui concluir o pedido. Tente novamente em instantes.";
 const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
 function localKey() {
-  const file = path.join(__dirname, ".arte-chave");
+  const state = process.env.ACHADINHOS_ESTADO || __dirname;
+  fs.mkdirSync(state, {recursive: true});
+  const file = path.join(state, ".arte-chave");
   try {
     fs.writeFileSync(file, crypto.randomBytes(32).toString("base64url"),
       {flag: "wx", mode: 0o600});
@@ -102,7 +104,7 @@ function start(client) {
       res.end(JSON.stringify(data));
     };
     const supplied = Buffer.from(req.headers.authorization || "");
-    if (req.headers.host !== host + ":" + port || supplied.length !== authorization.length ||
+    if (req.headers.host !== "127.0.0.1:" + port || supplied.length !== authorization.length ||
         !crypto.timingSafeEqual(supplied, authorization)) {
       answer(403, {erro: "Confira a chave de artes."});
       return;
@@ -216,7 +218,9 @@ function start(client) {
   const stopPrivate = startPrivate(client, submit, browserConnected);
   server.on("error", error => console.error("Integração /arte indisponível:", error.message));
   server.listen(port, host, () => {
-    console.error("Chave de artes para conectar a extensão: " + key);
+    if (process.env.ACHADINHOS_OCULTAR_CHAVES !== "1") {
+      console.error("Chave de artes para conectar a extensão: " + key);
+    }
     log("Ativo para mensagens privadas. Aguardando extensão.");
   });
   server.unref();

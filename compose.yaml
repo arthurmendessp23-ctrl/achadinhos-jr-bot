@@ -1,0 +1,50 @@
+name: achadinhos-jr
+
+x-aplicacao: &aplicacao
+  build: .
+  image: achadinhos-jr:local
+  init: true
+  env_file:
+    - path: .env
+      required: false
+  environment:
+    FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID:-}
+    FIRESTORE_DATABASE: ${FIRESTORE_DATABASE:-(default)}
+    FIRESTORE_NAMESPACE: ${FIRESTORE_NAMESPACE:-achadinhos-jr}
+    GOOGLE_APPLICATION_CREDENTIALS: ${ACHADINHOS_ADC_CONTAINER:-/run/credenciais/firebase.json}
+    ACHADINHOS_MODO: ${ACHADINHOS_MODO:-previa}
+  volumes:
+    - estado:/var/lib/achadinhos
+    - ./config:/config:ro
+    - ./credenciais:/run/credenciais:ro
+  shm_size: 256m
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+
+services:
+  bot:
+    <<: *aplicacao
+    ports:
+      - "127.0.0.1:8768:8768"
+      - "127.0.0.1:8772:8772"
+    restart: unless-stopped
+    stop_grace_period: 25s
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8768/saude', timeout=3).close()"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+  mural:
+    <<: *aplicacao
+    profiles: [mural]
+    command: ["python", "bot.py", "--porta", "8000"]
+    ports:
+      - "127.0.0.1:8000:8000"
+    restart: unless-stopped
+
+volumes:
+  estado:
