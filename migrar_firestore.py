@@ -33,7 +33,7 @@ def read_groups(db):
         maximum = max(maximum, identifier)
         data = {"id": identifier, "link": row["link"], "estado": state,
                 "dados": json.loads(row["dados"]) if row["dados"] else None, "erro": row["erro"],
-                "envios": jobs[identifier], "em_envio": identifier in active and state == "pronta"}
+                "envios": jobs[identifier], "em_envio": identifier in active}
         if state == "lendo":
             data.update(estado="pendente")
         if state in {"pendente", "lendo", "revisao", "pronta"}:

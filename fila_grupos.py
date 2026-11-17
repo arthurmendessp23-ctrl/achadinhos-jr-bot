@@ -187,7 +187,7 @@ def publish(process, output, groups, interval):
             body, keys = prepare(item, identity)
         except (ValueError, RuntimeError, KeyError, TypeError, ArithmeticError) as error:
             storage.revise(offer_id, "pronta", lambda _: {
-                "estado": "revisao", "erro": str(error), "em_envio": False,
+                "estado": "revisao", "erro": str(error),
             })
             continue
         for group in groups:

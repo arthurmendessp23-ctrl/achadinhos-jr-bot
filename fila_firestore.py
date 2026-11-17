@@ -219,8 +219,9 @@ def next_to_publish():
     meta = config()
     if not meta["envio_automatico"]:
         return None
-    query = (offers().where(filter=FieldFilter("em_envio", "==", True))
-             if meta["restantes"] == 0 else by_state("pronta"))
+    query = by_state("pronta")
+    if meta["restantes"] == 0:
+        query = query.where(filter=FieldFilter("em_envio", "==", True))
     rows = query.order_by("__name__").limit(1).get()
     return rows[0].to_dict() if rows else None
 
