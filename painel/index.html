@@ -6,10 +6,28 @@
   <title>Painel | Achadinhos JR</title>
   <link rel="stylesheet" href="/painel.css">
   <script defer src="/painel.js"></script>
+  <script defer src="/administracao.js"></script>
 </head>
 <body>
-  <a class="skip-link" href="#conteudo">Ir para o conteúdo</a>
-  <aside class="sidebar">
+  <section class="admin-login" id="admin-login" aria-labelledby="admin-login-title">
+    <div class="card">
+      <span class="mark" aria-hidden="true">JR</span>
+      <h1 id="admin-login-title">Painel de administração</h1>
+      <p class="muted" id="login-help">Verificando a sessão…</p>
+      <form id="admin-form" hidden>
+        <div id="admin-activation" hidden>
+          <label for="admin-code">Código de ativação</label>
+          <input id="admin-code" autocomplete="one-time-code" maxlength="64">
+        </div>
+        <label for="admin-password">Senha do administrador mestre</label>
+        <input id="admin-password" type="password" maxlength="256" autocomplete="current-password" required>
+        <div class="actions"><button type="submit" id="login-button">Entrar</button></div>
+      </form>
+      <p id="login-feedback" role="status"></p>
+    </div>
+  </section>
+  <a id="panel-skip" hidden class="skip-link" href="#conteudo">Ir para o conteúdo</a>
+  <aside class="sidebar" id="panel-sidebar" hidden>
     <a class="brand" href="#visao-geral">
       <span class="mark" aria-hidden="true">JR</span>
       <span>Achadinhos JR<small>Painel do bot</small></span>
@@ -19,14 +37,15 @@
       <a href="#ofertas" data-view="ofertas"><span class="nav-icon queue-icon" aria-hidden="true"></span>Fila de ofertas</a>
       <a href="#grupos" data-view="grupos"><span class="nav-icon groups-icon" aria-hidden="true"></span>Grupos</a>
       <a href="#whitelist" data-view="whitelist"><span class="nav-icon lock-icon" aria-hidden="true"></span>Whitelist</a>
+      <a href="#administracao" data-view="administracao"><span class="nav-icon lock-icon" aria-hidden="true"></span>Administração</a>
     </nav>
     <div class="sidebar-foot"><span class="local-dot" aria-hidden="true"></span> Ambiente local</div>
   </aside>
-  <div class="workspace">
+  <div class="workspace" id="panel-workspace" hidden>
     <header class="topbar">
       <div class="wrap bar">
         <span id="section-name">Visão geral</span>
-        <span class="mode" id="mode" role="status">Consultando o bot…</span>
+        <div class="admin-toolbar"><span class="mode" id="mode" role="status">Consultando o bot…</span><button type="button" class="secondary" id="admin-logout">Sair</button></div>
       </div>
     </header>
     <main class="wrap" id="conteudo" tabindex="-1">
@@ -119,6 +138,35 @@
         <section class="card">
           <div class="section-head"><h2>Contatos autorizados</h2><span class="badge" id="contact-count" hidden></span></div>
           <ul class="directory" id="contact-list"><li class="empty">Carregando contatos…</li></ul>
+        </section>
+      </section>
+      <section id="administracao" class="view" hidden>
+        <header class="page-head"><h1>Administração</h1><p>Conecte o WhatsApp e acompanhe a atividade do bot.</p></header>
+        <section class="card" aria-labelledby="wa-admin-title">
+          <div class="section-head"><h2 id="wa-admin-title">WhatsApp</h2><span id="wa-state" class="badge" role="status">Consultando…</span></div>
+          <p id="wa-help" class="muted">Ao iniciar a conexão pelo painel, os envios automáticos ficam pausados.</p>
+          <div id="wa-pairing" class="pairing" hidden>
+            <canvas id="wa-qr" width="320" height="320" role="img" aria-label="QR code para vincular o WhatsApp"></canvas>
+            <p>No celular do bot, abra <strong>WhatsApp → Aparelhos conectados → Conectar um aparelho</strong> e escaneie o código.</p>
+          </div>
+          <div class="actions">
+            <button type="button" id="wa-start" disabled>Conectar WhatsApp</button>
+            <button type="button" id="wa-stop" class="secondary" disabled>Parar conexão</button>
+            <span id="wa-feedback" role="status"></span>
+          </div>
+        </section>
+        <section class="card" aria-labelledby="events-title">
+          <div class="section-head"><h2 id="events-title">Logs da aplicação</h2><button id="events-export" type="button" class="secondary" disabled>Baixar JSON</button></div>
+          <div class="form-grid">
+            <div><label for="events-level">Nível</label><select id="events-level">
+              <option value="">Todos</option><option value="info">Informação</option><option value="aviso">Aviso</option><option value="erro">Erro</option>
+            </select></div>
+            <div><label for="events-source">Origem</label><select id="events-source">
+              <option value="">Todas</option><option value="painel">Painel</option><option value="fila">Fila</option><option value="firestore">Firestore</option><option value="whatsapp">WhatsApp</option>
+            </select></div>
+          </div>
+          <p id="events-status" class="muted" role="status"></p>
+          <ol id="events-list" class="directory events"></ol>
         </section>
       </section>
     </main>

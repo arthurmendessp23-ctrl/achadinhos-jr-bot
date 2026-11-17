@@ -2,7 +2,7 @@
 from http import HTTPStatus
 import json
 import re
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from automatico import prepare
 from settings import ROOT
@@ -11,6 +11,7 @@ ASSETS = {
     "/": ("index.html", "text/html"),
     "/painel.css": ("painel.css", "text/css"),
     "/painel.js": ("painel.js", "text/javascript"),
+    "/administracao.js": ("administracao.js", "text/javascript"),
 }
 ORIGIN = "http://127.0.0.1:8768"
 
@@ -25,7 +26,8 @@ def phone_number(value):
 
 
 def get(handler, queue):
-    path = urlsplit(handler.path).path
+    url = urlsplit(handler.path)
+    path = url.path
     if path in ASSETS:
         name, mime = ASSETS[path]
         data = (ROOT / "painel" / name).read_bytes()
@@ -37,6 +39,17 @@ def get(handler, queue):
         handler.send_header("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'none'")
         handler.end_headers()
         handler.wfile.write(data)
+    elif path == "/painel/sessao":
+        admin = handler.server.admin
+        handler.answer(200, {"autenticado": admin.authorized(handler.headers), "ativado": admin.profile.exists()})
+    elif not handler.server.admin.authorized(handler.headers):
+        handler.answer(401, {"erro": "Entre como administrador mestre."})
+    elif path == "/painel/administracao/whatsapp":
+        handler.answer(200, handler.server.whatsapp.status())
+    elif path == "/painel/administracao/logs":
+        filters = parse_qs(url.query)
+        handler.answer(200, {"eventos": handler.server.events.recent(
+            filters.get("nivel", [None])[0], filters.get("origem", [None])[0])})
     elif path == "/painel/grupos":
         server = handler.server
         handler.answer(200, {"grupos": server.group_inventory, "configurados": server.configured_groups,
@@ -91,7 +104,27 @@ def post(handler, queue):
     data = json.loads(handler.rfile.read(size))
     if not isinstance(data, dict):
         raise ValueError("Dados inválidos.")
-    if handler.path in {"/painel/whitelist", "/painel/whitelist/remover"}:
+    admin = handler.server.admin
+    if handler.path in {"/painel/sessao/entrar", "/painel/sessao/ativar"}:
+        setup = handler.path.endswith("/ativar")
+        status, error, cookie = admin.sign_in(data, setup=setup)
+        if cookie:
+            handler.server.events.add("painel", "info", "admin_ativado" if setup else "admin_entrou",
+                                      "Administrador mestre ativado." if setup else "Sessão administrativa iniciada.")
+        elif status == 401:
+            handler.server.events.add("painel", "aviso", "admin_acesso_recusado", "Credencial administrativa recusada.")
+        handler.answer(status, {"autenticado": True} if cookie else {"erro": error}, cookie=cookie)
+    elif not admin.authorized(handler.headers):
+        handler.answer(401, {"erro": "Entre como administrador mestre."})
+    elif handler.path == "/painel/sessao/sair":
+        handler.answer(200, {}, cookie=admin.logout(handler.headers))
+    elif handler.path == "/painel/administracao/whatsapp/iniciar":
+        handler.server.whatsapp.connect()
+        handler.answer(202, {})
+    elif handler.path == "/painel/administracao/whatsapp/parar":
+        handler.server.whatsapp.disconnect()
+        handler.answer(202, {})
+    elif handler.path in {"/painel/whitelist", "/painel/whitelist/remover"}:
         number = phone_number(data.get("telefone"))
         if handler.path.endswith("/remover"):
             queue.remove_contact(number)

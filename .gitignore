@@ -17,6 +17,10 @@ prints/
 grupos.json
 .fila-chave
 .arte-chave
+.admin-mestre.json
+.admin-mestre.tmp
+.admin-ativacao
+eventos.jsonl*
 *.antes-do-*
 *.sqlite
 *.sqlite-*

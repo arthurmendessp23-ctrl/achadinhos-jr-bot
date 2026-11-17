@@ -26,16 +26,11 @@ Painel de ofertas, bot de WhatsApp e extensões de Chrome para leitura de anúnc
    docker compose ps
    ```
 
-5. Abra o [painel local](http://127.0.0.1:8768/). No Chrome, carregue `extensao-chrome` e `artes-jr` em `chrome://extensions` com **Carregar sem compactação**. As extensões usam o perfil do Chrome do computador para acessar a Shopee.
+5. Abra o [painel local](http://127.0.0.1:8768/) e [ative o administrador mestre](docs/operacao.md#administrador-mestre-e-whatsapp). No Chrome, carregue `extensao-chrome` e `artes-jr` em `chrome://extensions` com **Carregar sem compactação**. As extensões usam o perfil do Chrome do computador para acessar a Shopee.
 
 ## Conectar WhatsApp e extensões
 
-No `.env`, troque `ACHADINHOS_MODO` para `envio`, confirme os nomes em `config/grupos.json` e recrie o serviço. Escaneie o QR com a conta do bot se o terminal solicitar.
-
-```powershell
-docker compose up -d bot
-docker compose logs -f bot
-```
+Confira os nomes em `config/grupos.json`. No painel, vá em **Administração → Conectar WhatsApp** e escaneie o QR com a conta do bot. A conexão iniciada pelo painel pausa a publicação automática. Confira os destinos e ligue a publicação em **Visão geral** quando for a hora de começar.
 
 Copie as duas chaves localmente. A primeira conecta **Fila do bot** na extensão de ofertas. A segunda conecta **Receber comandos do WhatsApp** na extensão de artes, depois do pareamento.
 

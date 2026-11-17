@@ -5,6 +5,7 @@ const readline = require("node:readline");
 const {setTimeout: wait} = require("node:timers/promises");
 const {Client, LocalAuth} = require("whatsapp-web.js");
 const qrcode = require("qrcode-terminal");
+const QRCode = require("qrcode-terminal/vendor/QRCode");
 const state = process.env.ACHADINHOS_ESTADO || __dirname;
 const chromium = process.env.ACHADINHOS_CHROMIUM;
 
@@ -27,10 +28,18 @@ console.error("Abrindo o WhatsApp Web…");
 client.on("qr", code => {
   stage = "aguardando o QR ser vinculado";
   console.error("No WhatsApp do chip, abra Aparelhos conectados e escaneie este QR.");
-  qrcode.generate(code, {small: true});
+  if (process.env.ACHADINHOS_QR_PAINEL === "1") {
+    const image = new QRCode(-1, qrcode.error);
+    image.addData(code);
+    image.make();
+    reply({pareamento: "qr", qr: image.modules.map(row => row.map(Number).join(""))});
+  } else {
+    qrcode.generate(code, {small: true});
+  }
 });
 client.on("authenticated", () => {
   stage = "sessão autenticada, sincronizando conversas";
+  reply({pareamento: "sincronizando"});
   console.error("Sessão autenticada. Aguardando o WhatsApp sincronizar as conversas…");
 });
 client.on("loading_screen", percent => {
@@ -98,13 +107,14 @@ client.once("ready", async () => {
         reply({inventario: joined});
       } catch (error) {
         console.error("Falha ao atualizar a lista de grupos:", error.message);
+        reply({evento: "grupos_falharam"});
       } finally {
         refreshing = false;
       }
     }, 30000);
     timer.unref();
     try {
-      require("./arte-whatsapp.cjs").start(client);
+      require("./arte-whatsapp.cjs").start(client, evento => reply({evento}));
     } catch (error) {
       console.error("Integração /arte indisponível:", error.message);
     }
@@ -131,6 +141,10 @@ client.once("ready", async () => {
     clearInterval(heartbeat);
     await client.destroy().catch(() => {});
   }
+});
+process.once("SIGTERM", async () => {
+  await client.destroy().catch(() => {});
+  process.exit(0);
 });
 client.initialize().catch(async error => {
   clearInterval(heartbeat);

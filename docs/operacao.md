@@ -22,6 +22,20 @@ docker compose --profile mural up -d mural
 
 O mural, quando ativo, responde em [127.0.0.1:8000](http://127.0.0.1:8000/). O utilitário `--login-shopee` precisa de um navegador com janela. No fluxo Docker, faça a autenticação da Shopee no Chrome das extensões. As sessões de WhatsApp antigas do Windows e do Chromium do container são vinculadas separadamente.
 
+## Administrador mestre e WhatsApp
+
+Na primeira execução, copie o código de ativação de uso único no próprio computador:
+
+```powershell
+docker compose exec bot cat /var/lib/achadinhos/.admin-ativacao
+```
+
+Abra o [painel local](http://127.0.0.1:8768/) e informe o código e uma senha de pelo menos 14 caracteres. Depois da ativação, você volta a entrar com a senha. A credencial do administrador fica no volume persistente do Docker. As sessões são locais, expiram após quatro horas e são encerradas ao reiniciar o serviço.
+
+Em **Administração**, clique em **Conectar WhatsApp**. Abra **Aparelhos conectados** no celular e escaneie o QR se solicitado. Confira os grupos e use o controle de publicação em **Visão geral** para ativar o envio. **Parar conexão** encerra o navegador do bot e preserva o pareamento para a próxima vez.
+
+**Logs da aplicação** mostra até 100 eventos recentes por consulta, com filtros de nível e origem e exportação em JSON. Os eventos gravados no volume são mantidos em três arquivos rotativos. O registro contém nomes de eventos e mensagens operacionais, sem armazenar QR, senha, códigos de ativação ou conteúdo das conversas. O endereço do painel deve permanecer restrito ao computador do operador.
+
 ## Migrar o SQLite
 
 1. Pare a versão anterior e copie os arquivos disponíveis para `backup-migracao/`. Se houver arquivos `-wal` e `-shm`, preserve-os junto do banco. Guarde uma cópia antes da migração.

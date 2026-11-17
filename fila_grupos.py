@@ -10,12 +10,14 @@ import secrets
 import signal
 import socket
 import subprocess
-from threading import Event, Thread
+from threading import Event, Lock, Thread
 import time
 import webbrowser
 
 import fila_firestore as storage
 import painel_web
+from painel_admin import Admin
+from painel_eventos import Events
 
 from automatico import legacy_history, prepare
 from firebase_db import STORAGE_ERRORS
@@ -90,12 +92,14 @@ class QueueAPI(BaseHTTPRequestHandler):
         _, port = self.server.server_address
         return self.headers.get("Host") == f"127.0.0.1:{port}"
 
-    def answer(self, status, data):
+    def answer(self, status, data, cookie=None):
         body = json.dumps(data, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(body)))
+        if cookie:
+            self.send_header("Set-Cookie", cookie)
         self.end_headers()
         self.wfile.write(body)
 
@@ -108,7 +112,8 @@ class QueueAPI(BaseHTTPRequestHandler):
             return
         try:
             painel_web.get(self, storage)
-        except (OSError, ValueError, *STORAGE_ERRORS):
+        except (OSError, ValueError, *STORAGE_ERRORS) as error:
+            self.server.events.add("painel", "erro", "leitura_falhou", type(error).__name__)
             self.answer(503, {"erro": "O painel não conseguiu consultar a fila agora."})
 
     def do_POST(self):
@@ -124,14 +129,23 @@ class QueueAPI(BaseHTTPRequestHandler):
             if panel:
                 painel_web.post(self, storage)
             elif self.path == "/ler":
-                self.answer(200, {"tarefa": storage.take()})
+                task = storage.take()
+                if task:
+                    self.server.events.add("fila", "info", "leitura_iniciada", f"Oferta {task['id']} em leitura.")
+                self.answer(200, {"tarefa": task})
             elif self.path in {"/resultado", "/whatsapp/acesso", "/whatsapp/modelo"}:
                 size = int(self.headers.get("Content-Length", "0"))
                 if not 0 < size <= 16384:
                     raise ValueError("Resultado inválido.")
                 data = json.loads(self.rfile.read(size))
                 if self.path == "/resultado":
-                    self.answer(200, finish_read(data))
+                    result = finish_read(data)
+                    failed = bool(data.get("erro"))
+                    self.server.events.add("fila", "aviso" if failed else "info",
+                                           "leitura_revisar" if failed else "leitura_concluida",
+                                           f"Oferta {data['id']} encaminhada para " +
+                                           ("revisão." if failed else "publicação."))
+                    self.answer(200, result)
                 else:
                     allowed = storage.authorized(data["telefone"])
                     if self.path == "/whatsapp/acesso":
@@ -146,19 +160,31 @@ class QueueAPI(BaseHTTPRequestHandler):
                 self.answer(404, {"erro": "Operação desconhecida."})
         except (KeyError, ValueError, TypeError, AttributeError, ArithmeticError) as error:
             self.answer(400, {"erro": str(error)})
-        except STORAGE_ERRORS:
+        except STORAGE_ERRORS as error:
+            self.server.events.add("firestore", "erro", "operacao_falhou", type(error).__name__)
             self.answer(503, {"erro": "O Firestore está indisponível. Tente novamente."})
 
     def log_message(self, *_args):
         pass
 
 
-def call_results(process, output, server):
+def call_results(process, output, server, controller):
     try:
         for line in process.stdout:
             data = json.loads(line)
             if "inventario" in data:
                 server.group_inventory = data["inventario"]
+            elif "pareamento" in data:
+                controller.set_pairing(data)
+            elif "evento" in data:
+                code = data["evento"]
+                if code in {"arte_falhou", "arte_enviada", "privado_falhou", "grupos_falharam"}:
+                    level = "info" if code == "arte_enviada" else "erro"
+                    message = {"arte_falhou": "Falha ao processar um pedido de arte ou modelo.",
+                               "arte_enviada": "Pedido de arte ou modelo entregue.",
+                               "privado_falhou": "Falha no atendimento privado do WhatsApp.",
+                               "grupos_falharam": "Falha ao atualizar os grupos do WhatsApp."}[code]
+                    server.events.add("whatsapp", level, code, message)
             else:
                 output.put(data)
     finally:
@@ -175,11 +201,11 @@ def received(output, timeout):
     return data
 
 
-def publish(process, output, groups, interval):
-    while process.poll() is None:
+def publish(process, output, groups, interval, stopped, events):
+    while not stopped.is_set() and process.poll() is None:
         row = storage.next_to_publish() if groups else None
         if row is None:
-            time.sleep(8)
+            stopped.wait(8)
             continue
         offer_id, item = row["id"], row["dados"]
         try:
@@ -191,10 +217,12 @@ def publish(process, output, groups, interval):
             })
             continue
         for group in groups:
+            if stopped.is_set():
+                return
             group_id = group["id"]
             reservation = storage.reserve(offer_id, group_id, keys, legacy_history(group_id))
             if reservation in {"pausada", "aguardar", "encerrada"}:
-                time.sleep(8)
+                stopped.wait(8)
                 break
             if reservation == "ignorar":
                 continue
@@ -204,13 +232,15 @@ def publish(process, output, groups, interval):
                 message_id = received(output, 75)["id"]
             except (RuntimeError, OSError, KeyError) as error:
                 storage.record_send(offer_id, group_id, error=str(error))
+                events.add("fila", "erro", "envio_incerto", f"Envio da oferta {offer_id} precisa de verificação.")
                 raise RuntimeError(f"Confira a oferta {offer_id} no grupo “{group['name']}” antes de reenviar. {error}") from None
             storage.record_send(offer_id, group_id, message_id=message_id)
-            print(f"Oferta {offer_id} enviada para {group['name']}.", flush=True)
-            time.sleep(interval)
+            events.add("fila", "info", "oferta_enviada", f"Oferta {offer_id} enviada.")
+            stopped.wait(interval)
         else:
             storage.finish_publish(offer_id, [group["id"] for group in groups])
-    raise RuntimeError("O WhatsApp Web desconectou.")
+    if not stopped.is_set():
+        raise RuntimeError("O WhatsApp Web desconectou.")
 
 
 def configured_remote():
@@ -235,30 +265,144 @@ def start(preview, open_panel=False, use_supabase=False):
         stop.set()
 
 
+class WhatsAppControl:
+    def __init__(self, server, secret, names, interval):
+        self.server = server
+        self.secret = secret
+        self.names = names
+        self.interval = interval
+        self.lock = Lock()
+        self.thread = None
+        self.worker = None
+        self.stopped = Event()
+        self.stage = "parado"
+        self.qr = None
+
+    def set_pairing(self, data):
+        with self.lock:
+            if not self.stopped.is_set():
+                self.stage = data["pareamento"]
+                self.qr = data.get("qr")
+                self.server.events.add("whatsapp", "info", "pareamento_" + self.stage,
+                                       {"qr": "QR de pareamento disponível.",
+                                        "sincronizando": "Conta autenticada. Sincronizando conversas."}[self.stage])
+
+    def status(self):
+        with self.lock:
+            return {"estado": self.stage, "qr": self.qr,
+                    "destinos": len(self.server.group_names), "aviso": self.server.group_issue}
+
+    def connect(self, pause=True):
+        with self.lock:
+            if self.thread and self.thread.is_alive():
+                raise ValueError("O WhatsApp já está ativo ou está encerrando.")
+            if pause:
+                storage.save_auto(False)
+                storage.invalidate_dashboard()
+            self.stopped.clear()
+            self.stage = "iniciando"
+            self.server.mode = "conectando"
+            self.thread = Thread(target=self.run, daemon=True)
+            self.thread.start()
+
+    def disconnect(self):
+        with self.lock:
+            self.stopped.set()
+            self.qr = None
+            if self.thread and self.thread.is_alive():
+                if self.worker and self.worker.poll() is None and self.stage in {"iniciando", "qr", "sincronizando"}:
+                    self.worker.terminate()
+                self.stage = "encerrando"
+
+    def run(self):
+        worker = None
+        failed = False
+        events = self.server.events
+        events.add("whatsapp", "info", "conexao_iniciada", "Inicializando o WhatsApp Web.")
+        try:
+            env = {**os.environ, "ACHADINHOS_FILA_CHAVE": self.secret,
+                   "ACHADINHOS_QR_PAINEL": "1", "ACHADINHOS_OCULTAR_CHAVES": "1"}
+            worker = subprocess.Popen(
+                ["node", str(ROOT / "grupos-web.cjs"), *self.names], cwd=ROOT,
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8", env=env,
+            )
+            with self.lock:
+                self.worker = worker
+                if self.stopped.is_set():
+                    worker.terminate()
+            output = Queue()
+            Thread(target=call_results, args=(worker, output, self.server, self), daemon=True).start()
+            ready = received(output, 240)
+            groups = ready["groups"]
+            with self.lock:
+                if self.stopped.is_set():
+                    return
+                self.qr = None
+                self.stage = "conectado"
+                self.server.group_names = {group["id"]: group["name"] for group in groups}
+                self.server.group_issue = ready.get("groupIssue")
+                self.server.mode = "enviando" if groups else "sem_destinos"
+            events.add("whatsapp", "info", "conectado", f"Conta conectada com {len(groups)} destino(s).")
+            publish(worker, output, groups, self.interval, self.stopped, events)
+        except (OSError, RuntimeError, ValueError, KeyError, *STORAGE_ERRORS) as error:
+            if not self.stopped.is_set():
+                failed = True
+                events.add("whatsapp", "erro", "conexao_interrompida",
+                           f"Conexão ou publicação interrompida ({type(error).__name__}).")
+        finally:
+            if worker and worker.poll() is None:
+                worker.stdin.close()
+                try:
+                    worker.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    worker.terminate()
+                    try:
+                        worker.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        worker.kill()
+                        worker.wait()
+            with self.lock:
+                self.worker = None
+                self.qr = None
+                self.stage = "erro" if failed else "parado"
+                self.server.mode = "previa"
+                self.server.group_names = {}
+                self.server.group_inventory = None
+                self.server.group_issue = None
+            if not failed:
+                events.add("whatsapp", "info", "conexao_encerrada", "Conexão com o WhatsApp encerrada.")
+
+
 def run_bot(preview, open_panel, remote, stop):
     secret = key()
     with Server(ADDRESS, QueueAPI) as server:
         server.authorization = ("Bearer " + secret).encode()
-        server.mode = "previa" if preview else "conectando"
+        server.admin = Admin()
+        server.events = Events()
+        server.mode = "previa"
         server.group_names = {}
         server.group_inventory = None
         server.configured_groups = []
         server.group_issue = None
+        names, interval = [], 60
         try:
             config_path = os.getenv("ACHADINHOS_GRUPOS", str(CONFIG / "grupos.json"))
             with open(config_path, encoding="utf-8-sig") as config_file:
                 config = json.load(config_file)
-            names = config["grupos"]
-            interval = config.get("intervalo_segundos", 60)
-            if (not isinstance(names, list) or
-                    not all(isinstance(name, str) and name.strip() for name in names)
-                    or len(set(names)) != len(names) or type(interval) is not int or interval < 0):
+            candidates = config["grupos"]
+            seconds = config.get("intervalo_segundos", 60)
+            if (not isinstance(candidates, list) or
+                    not all(isinstance(name, str) and name.strip() for name in candidates) or
+                    len(set(candidates)) != len(candidates) or type(seconds) is not int or seconds < 0):
                 raise ValueError("Confira a lista de grupos e o intervalo em grupos.json.")
+            names, interval = candidates, seconds
             server.configured_groups = names
         except (OSError, ValueError, KeyError, AttributeError) as error:
             if not preview:
                 raise
             server.group_issue = str(error)
+        server.whatsapp = WhatsAppControl(server, secret, names, interval)
+        server.events.add("painel", "info", "painel_iniciado", "Painel local iniciado.")
         print(f"Painel: {painel_web.ORIGIN}", flush=True)
         if open_panel:
             webbrowser.open(painel_web.ORIGIN)
@@ -266,47 +410,15 @@ def run_bot(preview, open_panel, remote, stop):
             print("Chave local para ligar a extensão: " + secret, flush=True)
         if remote:
             remote.start(save_remote, stop)
-            print("Importação do Supabase ativa.", flush=True)
-        if preview:
-            print("Modo prévia. Nenhuma mensagem será enviada.", flush=True)
-            server.serve_forever()
-            return
-        worker = subprocess.Popen(
-            ["node", str(ROOT / "grupos-web.cjs"), *names], cwd=ROOT,
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8",
-            env={**os.environ, "ACHADINHOS_FILA_CHAVE": secret},
-        )
-        output = Queue()
-        Thread(target=call_results, args=(worker, output, server), daemon=True).start()
-        http_thread = Thread(target=server.serve_forever, daemon=True)
-        http_thread.start()
+        if not preview:
+            server.whatsapp.connect(pause=False)
         try:
-            try:
-                ready = received(output, 240)
-                groups = ready["groups"]
-            except RuntimeError as error:
-                if str(error) != "O WhatsApp Web não respondeu a tempo.":
-                    raise
-                raise RuntimeError(
-                    "O WhatsApp Web passou 4 minutos sem confirmar os grupos. "
-                    "No PowerShell, defina $env:ACHADINHOS_WHATSAPP_VISIVEL = '1' "
-                    "e rode o bot novamente para ver em qual tela ele parou."
-                ) from None
-            server.group_names = {group["id"]: group["name"] for group in groups}
-            server.group_issue = ready.get("groupIssue")
-            server.mode = "enviando" if groups else "sem_destinos"
-            status = "Fila ativa para: " + ", ".join(names) if groups else server.group_issue
-            print(f"WhatsApp Web conectado. {status}", flush=True)
-            publish(worker, output, groups, interval)
+            server.serve_forever()
         finally:
-            if worker.poll() is None:
-                worker.stdin.close()
-                try:
-                    worker.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    worker.kill()
-                    worker.wait()
-            server.shutdown()
+            server.whatsapp.disconnect()
+            if server.whatsapp.thread:
+                server.whatsapp.thread.join(timeout=15)
+            server.events.close()
 
 
 def main():

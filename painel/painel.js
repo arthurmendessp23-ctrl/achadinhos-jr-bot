@@ -63,6 +63,7 @@ async function request(path, data) {
     method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(data),
   });
   const result = await response.json();
+  if (response.status === 401 && painelAutenticado) window.dispatchEvent(new Event("sessao-expirada"));
   if (!response.ok) throw new Error(result.erro);
   return result;
 }
@@ -240,9 +241,10 @@ el("manual-form").addEventListener("submit", async event => {
 });
 
 async function poll() {
-  await Promise.all([refresh(), activeView === "grupos" ? refreshGroups() : undefined]);
+  if (painelAutenticado) await Promise.all([refresh(), activeView === "grupos" ? refreshGroups() : undefined]);
   setTimeout(poll, 3000);
 }
+let painelAutenticado = false;
 let activeView;
 let groupSignature;
 let groupRequest = 0;
@@ -338,6 +340,7 @@ async function saveContact(route, info, button) {
 }
 
 function openView() {
+  if (!painelAutenticado) return;
   const links = [...document.querySelectorAll("[data-view]")];
   const selected = links.find(link => link.hash === location.hash) || links[0];
   if (selected.dataset.view === activeView) return;
@@ -350,6 +353,7 @@ function openView() {
   el("section-name").textContent = selected.textContent.trim();
   if (activeView === "grupos") void refreshGroups();
   if (activeView === "whitelist") void refreshContacts();
+  window.dispatchEvent(new Event("secao-alterada"));
 }
 
 el("whitelist-form").addEventListener("submit", event => {

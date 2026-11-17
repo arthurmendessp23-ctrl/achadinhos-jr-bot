@@ -28,7 +28,7 @@ function localKey() {
   return value;
 }
 
-function start(client) {
+function start(client, emit = () => {}) {
   const key = localKey();
   const authorization = Buffer.from("Bearer " + key);
   let job;
@@ -77,6 +77,7 @@ function start(client) {
   function fail(current, reason, retryable) {
     if (job !== current) return;
     log("Falha na etapa de geração: " + reason);
+    emit("arte_falhou");
     if (retryable && current.attempt < maxAttempts) {
       log("Repetindo automaticamente. Próxima tentativa: " + (current.attempt + 1) + "/" + maxAttempts + ".");
       waitForExtension(current, current.attempt * 1500);
@@ -194,8 +195,10 @@ function start(client) {
           });
           if (!sent?.id?._serialized) throw new Error("O WhatsApp não confirmou o envio.");
           log(job === current ? "Resposta enviada." : "O WhatsApp confirmou o envio após o tempo limite.");
+          emit("arte_enviada");
         } catch (error) {
           log("Falha ao enviar a resposta no WhatsApp: " + error.message);
+          emit("arte_falhou");
           if (job === current) void notify(current, genericFailure);
         }
       }
@@ -215,7 +218,7 @@ function start(client) {
       if (!res.headersSent && !res.destroyed) res.writeHead(500).end();
     });
   });
-  const stopPrivate = startPrivate(client, submit, browserConnected);
+  const stopPrivate = startPrivate(client, submit, browserConnected, isAllowed, emit);
   server.on("error", error => console.error("Integração /arte indisponível:", error.message));
   server.listen(port, host, () => {
     if (process.env.ACHADINHOS_OCULTAR_CHAVES !== "1") {

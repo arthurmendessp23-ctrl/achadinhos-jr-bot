@@ -45,7 +45,7 @@ async function senderNumber(client, chat) {
   return /^(\d+)@c\.us$/.exec(resolved?.pn || "")?.[1] || null;
 }
 
-function startPrivate(client, submit, browserConnected, allowed = isAllowed) {
+function startPrivate(client, submit, browserConnected, allowed = isAllowed, emit = () => {}) {
   const sessions = new Map();
   const processing = new Map();
   const seen = new Set();
@@ -116,6 +116,7 @@ function startPrivate(client, submit, browserConnected, allowed = isAllowed) {
     if (seen.size > 512) seen.delete(seen.values().next().value);
     const tail = (processing.get(chat) || Promise.resolve()).then(() => handle(chat, text)).catch(error => {
       console.error("Falha no atendimento privado do WhatsApp:", error.message);
+      emit("privado_falhou");
     }).finally(() => {
       if (processing.get(chat) === tail) processing.delete(chat);
     });
