@@ -1,0 +1,26 @@
+ACHADINHOS JR — ARTES DE PRODUTO
+
+1. Extraia o ZIP em uma pasta no Windows.
+2. No Chrome em que você usa a Shopee, abra chrome://extensions.
+3. Ative o Modo do desenvolvedor, clique em Carregar sem compactação
+   e selecione a pasta artes-jr com o arquivo manifest.json.
+4. Clique no ícone da extensão Achadinhos JR — Artes de produto.
+   Ela fica na lista de extensões do Chrome (ícone de quebra-cabeça).
+5. Cole o link de afiliada da Joyce e clique em Gerar artes.
+6. Baixe o Story (1080 × 1920) ou o feed (1080 × 1350).
+   Use Copiar link original para adicionar o link ao publicar.
+
+A faixa com o ícone de corrente é espaço para o link da publicação.
+No Story do Instagram, sobreponha a figurinha de Link. Para o Status,
+cole o link na legenda ou publique um Status de texto com o link.
+
+O gerador roda no Chrome e usa a foto principal do anúncio. O preço
+fica abaixo da foto. Faixas usam o primeiro valor com “A partir de”.
+Preço riscado e condição só aparecem quando o leitor os identifica.
+Confira o preço e a condição antes de publicar.
+
+Se a Shopee pedir login ou verificação, conclua na aba que abriu, volte
+à aba Artes de produto e clique em Retomar leitura. Se a página não
+confirmar preço ou foto, o gerador mostra um erro.
+
+A ferramenta funciona separadamente do bot do WhatsApp e do SQLite.

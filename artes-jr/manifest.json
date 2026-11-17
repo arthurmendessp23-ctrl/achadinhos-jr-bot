@@ -1,0 +1,24 @@
+{
+  "manifest_version": 3,
+  "name": "Achadinhos JR — Artes de produto",
+  "version": "1.2.0",
+  "description": "Transforma um anúncio da Shopee em arte para Story e feed.",
+  "action": {
+    "default_title": "Abrir gerador de artes"
+  },
+  "background": {
+    "service_worker": "abrir.js"
+  },
+  "permissions": [
+    "scripting",
+    "clipboardWrite"
+  ],
+  "host_permissions": [
+    "https://shopee.com.br/*",
+    "https://www.shopee.com.br/*",
+    "https://m.shopee.com.br/*",
+    "https://*.img.susercontent.com/*",
+    "https://cf.shopee.com.br/*",
+    "http://127.0.0.1/*"
+  ]
+}

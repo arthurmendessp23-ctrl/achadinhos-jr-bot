@@ -1,0 +1,18 @@
+{
+  "formato": "cartao",
+  "grupo": "",
+  "intervalo_minutos": 30,
+  "limite": 3,
+  "links": [],
+  "fila": [
+    {
+      "nome": "Kit com 2 pares de tênis meia femininos",
+      "link": "COLE_AQUI_O_LINK_GERADO_PELA_JOYCE",
+      "de": null,
+      "por": null,
+      "condicao": "",
+      "a_partir": false,
+      "foto": ""
+    }
+  ]
+}

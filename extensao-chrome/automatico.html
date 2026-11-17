@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <title>Achadinhos JR — Montar oferta</title>
+  <link rel="stylesheet" href="popup.css">
+  <script defer src="oferta.js"></script>
+  <script defer src="leitor.js"></script>
+  <script defer src="automatico.js"></script>
+</head>
+<body class="painel">
+  <main>
+    <h1>Montar oferta</h1>
+    <form id="form">
+      <label for="link">Link de afiliado da Joyce</label>
+      <input id="link" type="text" inputmode="url" placeholder="Cole o link para começar" autocomplete="off" spellcheck="false" required autofocus>
+      <button id="generate" type="submit">Montar oferta</button>
+    </form>
+    <p id="status" role="status">Ao colar um link, a extensão abre o anúncio e lê os preços.</p>
+    <section id="result" hidden>
+      <label for="preview">Oferta para o WhatsApp</label>
+      <textarea id="preview" rows="12" readonly></textarea>
+      <button type="button" id="copy">Copiar oferta</button>
+    </section>
+    <button type="button" id="show" hidden>Ver anúncio aberto</button>
+  </main>
+</body>
+</html>

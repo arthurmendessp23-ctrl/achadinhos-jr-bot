@@ -1,0 +1,19 @@
+ACHADINHOS JR — MENU DO WHATSAPP
+
+1. Inicie o bot no PowerShell com:
+
+   py -X utf8 fila_grupos.py rodar --enviar --painel
+
+2. No painel em http://127.0.0.1:8768/, abra Whitelist e informe
+   os telefones autorizados com código do país, DDD e número.
+   Confira a conta conectada e os destinos na seção Grupos.
+3. Em chrome://extensions, recarregue Achadinhos JR — Artes de produto,
+   ou use Carregar sem compactação e selecione a pasta artes-jr.
+   Abra Receber comandos do WhatsApp, cole a chave de artes do terminal
+   e clique em Conectar ao bot. Deixe a aba aberta.
+4. De um telefone autorizado, mande o link da Shopee no privado
+   do bot e responda 1 para Story ou 2 para o modelo de oferta.
+   A resposta chega na mesma conversa. Para pedir Story diretamente,
+   também funciona /arte seguido do link.
+
+Se a Shopee pedir login ou verificação, conclua na aba do anúncio.

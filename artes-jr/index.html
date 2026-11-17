@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Artes de produto · Achadinhos JR</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="oferta.js"></script>
+  <script defer src="leitor.js"></script>
+  <script defer src="montagem.js"></script>
+  <script defer src="app.js"></script>
+  <script defer src="whatsapp.js"></script>
+</head>
+<body>
+  <main>
+    <div class="brand">♥ Achadinhos JR</div>
+    <h1>Artes de produto</h1>
+    <form id="form">
+      <label for="link">Link de afiliada da Shopee</label>
+      <div class="entry">
+        <input id="link" type="url" placeholder="https://s.shopee.com.br/…" required>
+        <button id="generate">Gerar artes</button>
+      </div>
+    </form>
+    <p id="status" role="status"></p>
+    <button id="retry" type="button" hidden>Retomar leitura</button>
+    <details id="wa-settings">
+      <summary>Receber comandos do WhatsApp</summary>
+      <form id="wa-form">
+        <label for="wa-key">Chave de artes exibida no terminal</label>
+        <div class="entry">
+          <input id="wa-key" type="password" autocomplete="off" required>
+          <button id="wa-toggle">Conectar ao bot</button>
+        </div>
+      </form>
+      <p id="wa-status" role="status"></p>
+    </details>
+    <section id="result" hidden>
+      <div class="result-head">
+        <h2 id="title"></h2>
+        <button id="copy" type="button">Copiar link original</button>
+      </div>
+      <div class="previews">
+        <figure>
+          <canvas id="story" width="1080" height="1920" aria-label="Prévia do Story"></canvas>
+          <figcaption><a id="story-download" download="achadinhos-jr-story.png">Baixar Story · 9:16</a></figcaption>
+        </figure>
+        <figure>
+          <canvas id="feed" width="1080" height="1350" aria-label="Prévia do feed"></canvas>
+          <figcaption><a id="feed-download" download="achadinhos-jr-feed.png">Baixar feed · 4:5</a></figcaption>
+        </figure>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

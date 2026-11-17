@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <title>Achadinhos JR</title>
+  <link rel="stylesheet" href="popup.css">
+  <script defer src="oferta.js"></script>
+  <script defer src="popup.js"></script>
+</head>
+<body>
+  <h1>Achadinhos JR</h1>
+  <a href="fila.html" target="_blank">Conectar fila do bot</a><br>
+  <a href="automatico.html" target="_blank">Abrir modo automático</a>
+  <form id="form">
+    <label for="link">Link de afiliado da Joyce</label>
+    <input id="link" type="text" inputmode="url" required placeholder="https://s.shopee.com.br/…" autocomplete="off" spellcheck="false">
+    <button type="submit" id="generate" disabled>Ler anúncio</button>
+  </form>
+  <p id="status" role="status">Lendo a aba ativa…</p>
+  <section id="result" hidden>
+    <label for="preview">Prévia da mensagem</label>
+    <textarea id="preview" rows="10" readonly></textarea>
+    <button type="button" id="copy">Copiar oferta</button>
+  </section>
+</body>
+</html>
