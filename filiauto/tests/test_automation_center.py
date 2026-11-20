@@ -1,17 +1,21 @@
 """Independent group routines with a shared catalogue gate and simulated transport."""
 from datetime import timedelta
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from unittest import TestCase
 from unittest.mock import patch
 from uuid import uuid4
+from google.cloud import firestore
 
 from server import models
 from server.automations import Automations
 from server.billing import Billing
 from server.distribution import Distribution
-from server.groups import GroupInput, Groups
+from server.groups import GroupInput, Groups, OperationInput
 from server.private_bot import PrivateBot
 from server.repository import key, now
 from server.scout import candidate
+from server.scout_niches import terms
 from tests.test_definitive import DefinitiveTest as Harness
 from tests.test_scout import node
 
@@ -19,12 +23,156 @@ from tests.test_scout import node
 class AutomationCenterTest(TestCase):
     setUpClass=classmethod(Harness.setUpClass.__func__)
     setUp=Harness.setUp
-    tearDown=Harness.tearDown
     account=Harness.account
     login=Harness.login
     call=Harness.call
     pro=Harness.pro
     product=Harness.product
+
+    def tearDown(self):
+        try:
+            tenant=self.repo.db.collection('tenants').document(self.ta)
+            for row in tenant.collection('automations').where(filter=firestore.FieldFilter('enabled','==',True)).stream():
+                batch=self.repo.db.batch()
+                batch.update(row.reference,{'enabled':False})
+                schedule=self.repo.db.collection('automationSchedules').document(key(self.ta+':'+row.id))
+                batch.set(schedule,{'enabled':False},merge=True)
+                batch.commit()
+        finally:
+            Harness.tearDown(self)
+
+    def test_five_schedules_three_cycles_and_scoped_queue_removal(self):
+        self.pro()
+        uid,tid=self.a['localId'],self.ta
+        tenant=self.repo.db.collection('tenants').document(tid)
+        tenant.update({'limits.channel_connections':5})
+        root='/workspaces/'+tid
+        self.operations.save_integration(uid,tid,models.Integration(provider='shopee',app_id='fixture',secret='simulated-only'))
+        specs=[('Cozinha',3,'Panela de inox'),('Tecnologia',5,'Teclado mecânico'),
+               ('Moda',7,'Blusa de algodão'),('Beleza',9,'Paleta de sombras'),('Pets',11,'Comedouro de cachorro')]
+        groups=Groups(self.operations)
+        scheduler=Automations(self.operations)
+        queue=Distribution(self.operations)
+        destinations=[]
+        for niche,interval,_ in specs:
+            connection=PrivateBot(self.operations).save_connection(uid,tid,models.ChannelConnection(name='Simulador '+niche))
+            group=groups.save(uid,tid,GroupInput(name=niche,connection_id=connection['id'],external_id='sandbox-offers',
+                niche=niche,interval_minutes=interval,start='00:00',end='23:59'))
+            response=groups.operate(uid,tid,group['id'],OperationInput(mode='automated',expected_revision=group['revision']))
+            destinations.append(response)
+        def agenda(group):
+            aid=key('group-automation:'+group['id'])[:32]
+            return self.repo.db.collection('automationSchedules').document(key(tid+':'+aid))
+        agenda(destinations[4]).delete()
+        scheduler.restore_missing_group_schedules(tenant_id=tid)
+        self.assertTrue(agenda(destinations[4]).get().get('enabled'))
+        feeds={}
+        for index,(niche,_,title) in enumerate(specs):
+            for term in terms(niche,[niche]):
+                feeds[term]=[node(100*index+j,productName=f'{title} modelo {j}') for j in range(1,10)]
+        by_url={item['offerLink']:item for feed in feeds.values() for item in feed}
+        clock=now()+timedelta(seconds=2)
+        phase=0
+        def search(term,*_):
+            items=feeds.get(term,[])
+            return {'nodes':items[:3+3*phase],'has_next':False}
+        def lookup(_uid,_tid,url,**_):
+            item={**candidate(by_url[url]),'source':'shopee','photo_asset':None,'verifiedAt':clock}
+            sid=uuid4().hex
+            tenant.collection('productSnapshots').document(sid).set(item)
+            return {**item,'verification_id':sid}
+        def items(index,state=''):
+            return queue.page(uid,tid,destination_id=destinations[index]['id'],workflow='automated',state=state)['items']
+        def remove(index,ids,workflow='automated'):
+            did=destinations[index]['id']
+            return self.call(root+'/distribution/removal/'+did+'?workflow='+workflow,{'job_ids':ids})
+        def flush(expected):
+            before=sum(len(items(index,'simulated')) for index in range(5))
+            for _ in range(30):
+                if not queue.tick(tenant_id=tid,actor=uid):break
+            else:self.fail('A fila não descansou após os envios e as revalidações de preço.')
+            after=sum(len(items(index,'simulated')) for index in range(5))
+            self.assertEqual(after-before,expected)
+        with ExitStack() as stack:
+            for module in ('automations','scout','distribution','destinations'):
+                stack.enter_context(patch('server.'+module+'.now',side_effect=lambda:clock))
+            provider=stack.enter_context(patch('server.shopee.search',side_effect=search))
+            stack.enter_context(patch.object(self.operations,'lookup',side_effect=lookup))
+            first=scheduler.due(tenant_id=tid)
+            second=scheduler.due(tenant_id=tid,exclude={first.id})
+            self.assertNotEqual(first.id,second.id)
+            with ThreadPoolExecutor(2) as pool:
+                futures=[pool.submit(scheduler.tick,row=row) for row in (first,second)]
+                self.assertTrue(all(future.result() for future in futures))
+            for _ in range(3):self.assertTrue(scheduler.tick(tenant_id=tid))
+            self.assertGreaterEqual(provider.call_count,5)
+            for index,(niche,interval,title) in enumerate(specs):
+                pending=items(index,'pending')
+                self.assertEqual(len(pending),3)
+                self.assertTrue(all(j['snapshot']['niche']==niche and title in j['snapshot']['name'] for j in pending))
+                slots=sorted(queue.schedule(uid,tid,destinations[index]['id'],'automated')['slots'].values())
+                self.assertEqual((slots[1]-slots[0]).total_seconds(),interval*60)
+            flush(5)
+            removed_urls=set()
+            for index,expected in ((0,1),(1,2),(2,2)):
+                pending=items(index,'pending')
+                selected=pending[:expected]
+                ids=[job['id'] for job in selected]
+                response=remove(index,ids)
+                self.assertEqual(response.status_code,200,response.text)
+                self.assertCountEqual(response.json()['removed'],ids)
+                self.assertEqual(len(items(index,'pending')),2-expected)
+                if index==0:
+                    removed_urls={j['snapshot']['url'] for j in selected}
+                    own=tenant.collection('destinations').document(destinations[0]['id'])
+                    other=tenant.collection('destinations').document(destinations[1]['id'])
+                    self.assertTrue(queue.dismissed(own,selected[0]['snapshot'],clock))
+                    self.assertFalse(queue.dismissed(other,selected[0]['snapshot'],clock))
+            self.assertEqual(remove(0,[items(0,'simulated')[0]['id']]).json()['removed'],[])
+            self.assertEqual(remove(0,[items(1,'simulated')[0]['id']]).status_code,404)
+            self.login(self.b)
+            self.assertEqual(remove(0,[items(0,'pending')[0]['id']]).status_code,404)
+            self.login(self.a)
+            groups.operate(uid,tid,destinations[4]['id'],OperationInput(mode='stopped',expected_revision=destinations[4]['revision']))
+            scheduler.restore_missing_group_schedules(tenant_id=tid)
+            self.assertFalse(agenda(destinations[4]).get().get('enabled'))
+            for phase in (1,2):
+                clock+=timedelta(minutes=16)
+                calls=provider.call_count
+                for _ in range(4):self.assertTrue(scheduler.tick(tenant_id=tid))
+                self.assertGreater(provider.call_count,calls)
+                self.assertTrue(all(items(index,'pending') for index in range(4)))
+                if phase==1:
+                    self.assertFalse(removed_urls & {j['snapshot']['url'] for j in items(0,'pending')})
+                flush(4)
+            published=[[j['snapshot']['url'] for j in items(index,'simulated')] for index in range(5)]
+            self.assertEqual([len(urls) for urls in published],[3,3,3,3,1])
+            self.assertTrue(all(len(urls)==len(set(urls)) for urls in published))
+
+    def test_manual_batch_removes_only_selected_pending_and_reports_running(self):
+        self.pro()
+        uid,tid=self.a['localId'],self.ta
+        connection=PrivateBot(self.operations).save_connection(uid,tid,models.ChannelConnection(name='Simulador manual'))
+        group=Groups(self.operations).save(uid,tid,GroupInput(name='Manual',connection_id=connection['id'],
+            external_id='sandbox-offers',niche='Variedades'))
+        queue=Distribution(self.operations)
+        result=[]
+        for index in range(3):
+            draft=self.operations.save_draft(uid,tid,models.Draft(name=f'Produto {index}',price_cents=1000,
+                url=f'https://shopee.com.br/product/1/{10+index}'))
+            result.append(queue.enqueue(uid,tid,models.DistributionRequest(offer_id=draft['id'],destination_id=group['id'],stage_only=True)))
+        root='/workspaces/'+tid+'/distribution/removal/'+group['id']+'?workflow=manual'
+        first,second,third=(job['id'] for job in result)
+        self.assertEqual(len(self.call(root,method='GET').json()['items']),3)
+        self.repo.db.collection('distributionJobs').document(second).update({'state':'running','leaseUntil':now()+timedelta(minutes=2)})
+        response=self.call(root,{'job_ids':[first,second]})
+        self.assertEqual(response.json(),{'removed':[first],'in_progress':[second],'unavailable':[]})
+        self.assertTrue(queue.job(uid,tid,first)['removedFromQueue'])
+        self.assertEqual(queue.job(uid,tid,third)['state'],'review')
+        self.repo.db.collection('distributionJobs').document(second).update({'leaseUntil':now()-timedelta(seconds=1)})
+        self.repo.db.collection('distributionJobs').document(third).update({'state':'pending','dueAt':now()})
+        queue.tick(tenant_id=tid,actor=uid)
+        self.assertEqual(queue.job(uid,tid,second)['state'],'unknown')
 
     def test_three_groups_work_independently_and_expired_trial_preserves_state(self):
         self.pro()

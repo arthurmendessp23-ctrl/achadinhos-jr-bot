@@ -1,3 +1,11 @@
+## Execução das automações e remoção em lote
+
+O worker usava uma thread de pesquisa que executava apenas uma agenda por passagem, no máximo a cada dez segundos. A publicação ou revalidação também bloqueava o ciclo principal. A inspeção do ambiente encontrou o worker saudável, três grupos vinculados sem automações ativas e nenhuma agenda ativa de WhatsApp nesse momento. O histórico do cliente registrava quatro aceitações pelo aparelho e três tentativas incertas.
+
+`worker.py` e `Automations.due/tick` passaram a distribuir agendas vencidas por duas vagas, com despacho separado. O bootstrap recupera agendas ausentes somente de grupos canônicos já ativados. A fila encerra reservas expiradas mesmo quando há outras ofertas vencidas, registrando resultado incerto. As esperas da Shopee, consentimento, intervalos e separação por grupo continuam valendo. O painel informa fases, horários disponíveis e a última aceitação pelo aparelho.
+
+**Remover ofertas** atende às filas manual e automática. A seleção pesquisável cancela tarefas pendentes e mantém a ordem e o histórico. Tentativas em andamento são devolvidas como impedimentos. A automação evita recolocar o produto removido no mesmo grupo por 30 minutos e continua abastecendo com outros produtos.
+
 ## Revisão e ordem da fila automática
 
 A inspeção local encontrou 17 tarefas pendentes, ainda ligadas ao grupo original, com revisão de regras anterior. A automação estava pausada durante a inspeção. Ao retomar, o worker reconfirma regras, oferta, nicho, preço quando necessário e vínculo. Ele só atualiza a revisão de destino de uma tarefa pendente canônica que ainda não teve tentativa. Histórico e reservas incertas são preservados.

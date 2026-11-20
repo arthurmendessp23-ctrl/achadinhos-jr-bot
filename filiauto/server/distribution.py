@@ -375,6 +375,70 @@ class Distribution:
             query=query.where(filter=firestore.FieldFilter(field,'==',value))
         return query
 
+    @staticmethod
+    def dismissed(group,offer,instant,tx=None):
+        marker=group.collection('queueDismissals').document(publication_key(offer)).get(transaction=tx).to_dict() or {}
+        return marker.get('until',instant)>instant
+
+    def removal_options(self,uid,tid,did,workflow):
+        self.tenant(uid,tid,True)
+        self.dest.get(uid,tid,did)
+        states=['pending','review'] if workflow=='manual' else ['pending']
+        query=self.group_queue(tid,did,workflow).where(filter=firestore.FieldFilter('state','in',states))
+        rows=query.order_by('createdAt').limit(501).get()
+        if len(rows)>500:raise ValueError('Há mais de 500 ofertas. Retire itens individuais antes de usar a seleção em lote.')
+        return {'items':[{'id':row.id,'name':job['snapshot']['name'],'price_cents':job['snapshot']['price_cents'],
+                          'photo_asset':job['snapshot'].get('photo_asset')}
+                         for row in rows if not (job:=row.to_dict()).get('dispatchAttemptedAt')]}
+
+    def remove_pending(self,uid,tid,did,workflow,job_ids):
+        tenant=self.tenant(uid,tid,True)
+        self.dest.get(uid,tid,did)
+        refs=[self.db.collection('distributionJobs').document(identifier(jid)) for jid in dict.fromkeys(job_ids)]
+        def scoped(job):
+            return job and (job.get('tenantId'),job.get('destinationId'),job.get('workflow'))==(tid,did,workflow)
+        if any(not scoped(row.to_dict()) for row in self.db.get_all(refs)):raise AccessDenied
+        result={'removed':[],'in_progress':[],'unavailable':[]}
+        group=tenant.collection('destinations').document(did)
+        lane_ref=group.collection('settings').document('dispatch')
+        schedule_ref=self.db.collection('automationSchedules').document(key(tid+':'+key('group-automation:'+did)[:32]))
+        eligible={'pending','review'} if workflow=='manual' else {'pending'}
+        for offset in range(0,len(refs),50):
+            @firestore.transactional
+            def remove(tx):
+                self.tenant(uid,tid,True,tx=tx)
+                self.dest.get(uid,tid,did,tx)
+                lane=lane_ref.get(transaction=tx).to_dict() or {}
+                schedule=(schedule_ref.get(transaction=tx).to_dict() or {}) if workflow=='automated' else {}
+                rows=list(self.db.get_all(refs[offset:offset+50],transaction=tx))
+                outcome={name:[] for name in result}
+                instant=now()
+                for row in rows:
+                    job=row.to_dict()
+                    if not scoped(job):raise AccessDenied
+                    if job['state']=='running' or (job['state'] in eligible and job.get('dispatchAttemptedAt')):
+                        outcome['in_progress'].append(row.id)
+                        continue
+                    if job['state'] not in eligible:
+                        outcome['unavailable'].append(row.id)
+                        continue
+                    tx.update(row.reference,{'state':'cancelled','removedFromQueue':True,'cancelledAt':instant,
+                                             'fence':secrets.token_hex(16),'blocked':firestore.DELETE_FIELD})
+                    if workflow=='automated':
+                        marker=group.collection('queueDismissals').document(publication_key(job['snapshot']))
+                        tx.set(marker,{'until':instant+timedelta(minutes=30),'removedAt':instant,'jobId':row.id})
+                    outcome['removed'].append(row.id)
+                if outcome['removed']:
+                    if lane.get('expeditedJobId') in outcome['removed']:
+                        tx.update(lane_ref,{'expeditedJobId':firestore.DELETE_FIELD})
+                    if schedule.get('enabled') and schedule.get('leaseUntil',instant)<=instant and schedule.get('phase') in {None,'stocked','refilling','empty','waiting'}:
+                        tx.update(schedule_ref,{'dueAt':instant,'refilling':True})
+                    tx.create(tenant.collection('audit').document(),{'actor':uid,'action':'distribution.removed_from_queue',
+                              'resource':did,'workflow':workflow,'jobs':outcome['removed'],'at':firestore.SERVER_TIMESTAMP})
+                return outcome
+            for name,ids in remove(self.db.transaction()).items():result[name].extend(ids)
+        return result
+
     def reorder_manual(self,uid,tid,did,*,first=None):
         return self.reorder(uid,tid,did,'manual',first=first)
 
@@ -716,6 +780,8 @@ class Distribution:
             self.p.require(uid,tid,'offers',write=True,tx=tx)
             if previous:return {'id':jid,**previous}
             if not canonical or canonical['updatedAt']!=offer['updatedAt'] or current['revision']!=dest['revision']:raise ValueError('Oferta ou destino mudou. Revise a solicitação.')
+            if workflow=='automated' and self.dismissed(tenant.collection('destinations').document(did),canonical,now(),tx):
+                raise ValueError('Produto retirado recentemente da fila deste grupo.')
             if workflow=='manual' and canonical.get('origin')=='auto_scout':
                 raise ValueError('Selecione o produto pelo Garimpo manual para adicioná-lo a este fluxo.')
             # Re-evaluate all content/niches in the transaction; timing is respected at execution.
@@ -821,6 +887,17 @@ class Distribution:
                 value=row.reference.get(transaction=tx).to_dict() or {}
                 if value.get('state') in {'pending','review'} and value.get('expiresAt',now()+timedelta(days=1))<=now():tx.update(row.reference,{'state':'expired','fence':secrets.token_hex(16),'error':'Validade da tarefa encerrada. Revise a oferta antes de criar outra.'})
             expire_request(self.db.transaction())
+        stale_runs=root.where(filter=firestore.FieldFilter('state','==','running')).where(
+            filter=firestore.FieldFilter('leaseUntil','<=',now())).limit(10).get()
+        for row in stale_runs:
+            @firestore.transactional
+            def expire_run(tx):
+                value=row.reference.get(transaction=tx).to_dict() or {}
+                if value.get('state')=='running' and value.get('leaseUntil',now())<=now():
+                    tx.update(row.reference,{'state':'unknown','fence':secrets.token_hex(16),'error':'Execução interrompida; resultado incerto. Sem repetição automática.'})
+                    tx.create(self.db.collection('tenants').document(value['tenantId']).collection('audit').document(),
+                              {'actor':value['actor'],'action':'distribution.unknown','resource':row.id,'at':firestore.SERVER_TIMESTAMP})
+            expire_run(self.db.transaction())
         # Query bounded due-work only. Tenant/actor authorization never comes from the browser.
         instant=now()
         due=root.where(filter=firestore.FieldFilter('state','==','pending')).where(
@@ -834,19 +911,7 @@ class Distribution:
                 if jobs:break
         if not jobs:
             jobs=due.order_by('dueAt').order_by('priority',direction='DESCENDING').limit(10).get()
-        if not jobs:
-            # Expired execution is ambiguous, never automatically sent twice.
-            expired=root.where(filter=firestore.FieldFilter('state','==','running')).where(
-                filter=firestore.FieldFilter('leaseUntil','<=',now())).limit(10).get()
-            for row in expired:
-                @firestore.transactional
-                def expire(tx):
-                    value=row.reference.get(transaction=tx).to_dict() or {}
-                    if value.get('state')=='running' and value.get('leaseUntil',now())<=now():
-                        tx.update(row.reference,{'state':'unknown','fence':secrets.token_hex(16),'error':'Execução interrompida; resultado incerto. Sem repetição automática.'})
-                        tx.create(self.db.collection('tenants').document(value['tenantId']).collection('audit').document(),{'actor':value['actor'],'action':'distribution.unknown','resource':row.id,'at':firestore.SERVER_TIMESTAMP})
-                expire(self.db.transaction())
-            return False
+        if not jobs:return False
         considered=set()
         group_heads={}
         automatic_heads={}
@@ -1127,6 +1192,12 @@ def install(app,current_session):
     @app.get('/api/v1/workspaces/{tid}/distribution/schedule')
     def schedule(tid:str,destination_id:str,workflow:str=Query(pattern='^(manual|automated)$'),session=Depends(current_session)):
         return service().schedule(session['uid'],tid,destination_id,workflow)
+    @app.get('/api/v1/workspaces/{tid}/distribution/removal/{did}')
+    def removal_options(tid:str,did:str,workflow:str=Query(pattern='^(manual|automated)$'),session=Depends(current_session)):
+        return service().removal_options(session['uid'],tid,identifier(did),workflow)
+    @app.post('/api/v1/workspaces/{tid}/distribution/removal/{did}')
+    def remove_pending(tid:str,did:str,data:models.QueueRemoval,workflow:str=Query(pattern='^(manual|automated)$'),session=Depends(current_session)):
+        return service().remove_pending(session['uid'],tid,identifier(did),workflow,data.job_ids)
     @app.post('/api/v1/workspaces/{tid}/distribution/{jid}/expedite')
     def expedite(tid:str,jid:str,session=Depends(current_session)):
         return service().expedite(session['uid'],tid,jid)

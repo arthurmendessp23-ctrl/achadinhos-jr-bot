@@ -75,7 +75,7 @@ class Automations:
             query=query.start_after(cursor)
         rows=list(query.limit(21).stream())
         return {'items':[{'id':r.id,**r.to_dict()} for r in rows[:20]],'next_cursor':rows[19].id if len(rows)>20 else None}
-    def run(self,uid,tid,aid):
+    def run(self,uid,tid,aid,scheduled=False):
         self.p.actor_active(uid)
         tenant=self.tenant(uid,tid,True,True)
         config=self.get(uid,tid,aid)
@@ -98,6 +98,8 @@ class Automations:
             control=tenant.collection('settings').document('distribution').get(transaction=tx).to_dict() or {'paused':True}
             if not current['enabled'] or not current['consent'] or current['revision']!=config['revision'] or control.get('paused',True):raise ValueError('Automação ou consentimento alterado. Revise a configuração.')
             if state.get('leaseUntil',now())>now():raise ValueError('A automação já está em execução.')
+            if scheduled and (not state.get('enabled') or state.get('dueAt',now())>now()):
+                return None,'waiting'
             if config.get('queueOnly') or config.get('rankedSelection'):
                 workflow='manual' if config.get('queueOnly') else 'automated'
                 for did in config['destination_ids']:
@@ -220,6 +222,10 @@ class Automations:
                             note('Oferta já registrada na fila')
                             continue
                         candidate_offer={**item,'resolved_url':item.get('product_url')}
+                        if self.queue.dismissed(tenant.collection('destinations').document(did),candidate_offer,now()):
+                            result['duplicates']+=1
+                            note('Produto retirado recentemente deste grupo')
+                            continue
                         previous=tenant.collection('destinations').document(did).collection('productPublications').document(publication_key(candidate_offer)).get().to_dict()
                         # Only eliminate repeats that are blocked independently of a fresh lookup.
                         if self.known_repeat(previous,candidate_offer,target):
@@ -236,6 +242,12 @@ class Automations:
                     validate(self.db.transaction())
                     if managed and result.get('verified',0)>=min(DETAIL_CHECKS_PER_ROUND,attempt_limit+2):break
                     if managed:result['verified']=result.get('verified',0)+1
+                    if managed and result['verified']==1:
+                        @firestore.transactional
+                        def preparing(tx):
+                            guard(tx)
+                            tx.update(schedule,{'phase':'preparing'})
+                        preparing(self.db.transaction())
                     kwargs={'managed':True} if managed else {}
                     approval=Scout(self.op).approve(uid,tid,[row.id],guard=guard,refresh=config.get('rankedSelection',False),**kwargs)['results'][0]
                     if approval['status']=='error':
@@ -293,7 +305,8 @@ class Automations:
             current=now()
             next_run=max(current+timedelta(seconds=2),result['retry_at']) if result.get('retry_at') else current+next_delay
             tx.update(schedule,{'leaseUntil':current,'lastAt':current,'lastResult':result,'cursor':consumed,
-                               'phase':result.get('status'),'dueAt':next_run})
+                               'phase':result.get('status'),'dueAt':next_run,
+                               **({'lastSearch':result['last_search']} if result.get('last_search') else {})})
             tx.create(tenant.collection('automationRuns').document(secrets.token_hex(16)),result)
         finish(self.db.transaction())
         self.tenant(uid,tid)
@@ -312,7 +325,8 @@ class Automations:
         terms=niche_terms(profile.get('niche',''),profile['keywords'])
         tenant=self.db.collection('tenants').document(tid)
         did=config['destination_ids'][0]
-        ledger=tenant.collection('destinations').document(did).collection('productPublications')
+        group=tenant.collection('destinations').document(did)
+        ledger=group.collection('productPublications')
         queued={row.to_dict().get('offerId') for row in self.active_jobs(tid,did).limit(500).stream()}
         default={'page':1,'keyword_index':0}
         position=(schedule.get().to_dict() or {}).get('scan') or default
@@ -336,7 +350,9 @@ class Automations:
                 note('Catálogo ou orçamento de consultas indisponível')
                 break
             position=found['next'] or default
-            progress(self.db.transaction(),'preparing',position)
+            result['last_search']=found['queried_at']
+            result['found']=result.get('found',0)+len(found['items'])+found['rejected']+found['invalid']
+            progress(self.db.transaction(),'analyzing',position)
             result['rejected']+=found['rejected']
             for reason,count in found['relevance'].items():
                 result['reasons'][reason]=result['reasons'].get(reason,0)+count
@@ -346,8 +362,9 @@ class Automations:
                 if product in considered:continue
                 considered.add(product)
                 offer_id=key('scout-auto:'+pid+':'+product)[:32]
-                previous=ledger.document(publication_key({**item,'resolved_url':item['product_url']})).get().to_dict()
-                if offer_id in queued or self.known_repeat(previous,item,target):continue
+                candidate_offer={**item,'resolved_url':item['product_url']}
+                previous=ledger.document(publication_key(candidate_offer)).get().to_dict()
+                if offer_id in queued or self.known_repeat(previous,item,target) or self.queue.dismissed(group,candidate_offer,now()):continue
                 available.add(product)
             if len(available)>=desired:break
             if not found['next'] and position==default and len(terms)==1:break
@@ -401,18 +418,47 @@ class Automations:
                     tx.update(row.reference,{'dueAt':instant,'phase':'waiting'})
             restore(self.db.transaction())
 
-    def tick(self,*,tenant_id=None):
+    def due(self,*,tenant_id=None,exclude=()):
         query=self.db.collection('automationSchedules').where(filter=firestore.FieldFilter('enabled','==',True))
         if tenant_id:query=query.where(filter=firestore.FieldFilter('tenantId','==',tenant_id))
-        rows=query.where(filter=firestore.FieldFilter('dueAt','<=',now())).order_by('dueAt').limit(1).get()
-        if not rows:return False
-        ref=rows[0].reference;value=rows[0].to_dict()
-        try:self.run(value['actor'],value['tenantId'],value['automationId'])
+        instant=now()
+        rows=query.where(filter=firestore.FieldFilter('dueAt','<=',instant)).order_by('dueAt').limit(len(exclude)+16).get()
+        return next((row for row in rows if row.id not in exclude and row.to_dict().get('leaseUntil',instant)<=instant),None)
+
+    def restore_missing_group_schedules(self,*,tenant_id=None):
+        rules=(self.db.collection('tenants').document(tenant_id).collection('automations') if tenant_id
+               else self.db.collection_group('automations'))
+        rules=rules.where(filter=firestore.FieldFilter('enabled','==',True))
+        for row in rules.stream():
+            rule=row.to_dict()
+            targets=rule.get('destination_ids',[])
+            if len(targets)!=1 or row.id!=key('group-automation:'+targets[0])[:32]:continue
+            tenant=row.reference.parent.parent
+            group=tenant.collection('destinations').document(targets[0])
+            schedule=self.db.collection('automationSchedules').document(key(tenant.id+':'+row.id))
+            @firestore.transactional
+            def restore(tx):
+                current=row.reference.get(transaction=tx).to_dict() or {}
+                dest=group.get(transaction=tx).to_dict() or {}
+                state=schedule.get(transaction=tx).to_dict() or {}
+                if (not current.get('enabled') or not current.get('consent') or dest.get('status')!='active'
+                        or mode(dest)!='automated' or not automation_access(self.p.features(tenant.id,tx)['features'])):return
+                if state.get('enabled') and state.get('dueAt'):return
+                tx.set(schedule,{'tenantId':tenant.id,'actor':current['actor'],'automationId':row.id,'enabled':True,
+                    'revision':current['revision'],'dueAt':max(now(),state.get('dueAt') or now())},merge=True)
+            restore(self.db.transaction())
+
+    def tick(self,*,tenant_id=None,row=None):
+        row=row if row is not None else self.due(tenant_id=tenant_id)
+        if row is None:return False
+        ref=row.reference;value=row.to_dict()
+        try:self.run(value['actor'],value['tenantId'],value['automationId'],scheduled=True)
         except (ValueError,AccessDenied):
             @firestore.transactional
             def defer(tx):
                 current=ref.get(transaction=tx).to_dict() or {}
-                if current.get('revision')!=value['revision']:return
+                if (current.get('revision')!=value['revision'] or not current.get('enabled')
+                        or current.get('leaseUntil',now())>now() or current.get('dueAt',now())>now()):return
                 tid,aid=value['tenantId'],value['automationId']
                 tenant=self.db.collection('tenants').document(tid)
                 rule=tenant.collection('automations').document(aid)
@@ -428,7 +474,9 @@ class Automations:
                         tx.update(rule,{'enabled':False,'revision':revision})
                         tx.update(ref,{'enabled':False,'revision':revision,'phase':'plan_paused','fence':revision})
                         return
-                tx.update(ref,{'dueAt':now()+timedelta(minutes=15),'lastStatus':'paused_or_access_or_budget_pending'})
+                control=tenant.collection('settings').document('distribution').get(transaction=tx).to_dict() or {}
+                phase='paused' if control.get('paused',True) else 'error'
+                tx.update(ref,{'dueAt':now()+timedelta(seconds=REFILL_SECONDS),'phase':phase})
             defer(self.db.transaction())
         return True
 

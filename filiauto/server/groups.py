@@ -2,6 +2,7 @@
 import secrets
 from typing import Literal
 from datetime import timedelta
+from time import time
 from fastapi import Depends
 from google.cloud import firestore
 from pydantic import Field
@@ -10,6 +11,7 @@ from .repository import AccessDenied,key,now
 from .operations import identifier
 from .presentation import normalized
 from .group_operation import automation_access, has_automation, mode, visible_mode
+from .config import data_directory
 
 
 class GroupInput(models.Command):
@@ -418,6 +420,10 @@ def install(app,current_session):
                 blocker='Conecte a Shopee para começar a buscar produtos.'
             elif (current=='automated' or not group.get('operationRun')) and Distribution(app.state.operations).control(uid,tid).get('paused',True):
                 blocker='Envios pausados na operação.'
+            elif app.state.repository.profile.name=='development':
+                try:worker_ready=time()-(data_directory()/'worker.heartbeat').stat().st_mtime<90
+                except OSError:worker_ready=False
+                if not worker_ready:blocker='Serviço de automação indisponível. A fila será retomada quando ele voltar.'
         batch=None
         if group.get('operationRun'):
             command=db.collection('tenants').document(tid).collection('queueCommands').document(group['operationRun']).get().to_dict() or {}
@@ -451,7 +457,7 @@ def install(app,current_session):
         from .distribution import Distribution
         distribution=Distribution(app.state.operations)
         tenant=distribution.tenant(session['uid'],tid)
-        distribution.dest.get(session['uid'],tid,did)
+        destination=distribution.dest.get(session['uid'],tid,did)
         jobs=distribution.db.collection('distributionJobs')
         for field,value in [('tenantId',tid),('destinationId',did),('workflow','automated')]:
             jobs=jobs.where(filter=firestore.FieldFilter(field,'==',value))
@@ -459,16 +465,21 @@ def install(app,current_session):
         aid=key('group-automation:'+did)[:32]
         schedule=distribution.db.collection('automationSchedules').document(key(tid+':'+aid)).get().to_dict() or {}
         recent=schedule.get('lastResult') or {}
-        phase=schedule.get('phase') if schedule.get('enabled') else None
-        if phase in {'searching','preparing'} and schedule.get('leaseUntil',now())<=now():phase='waiting'
+        phase=schedule.get('phase') if schedule.get('enabled') else 'not_scheduled' if mode(destination)=='automated' else 'paused'
+        if phase in {'searching','analyzing','preparing'} and schedule.get('leaseUntil',now())<=now():phase='waiting'
         search_schedule=distribution.db.collection('scoutSchedules').document(key(tid+':'+profile)).get().to_dict() or {}
+        confirmed=jobs.where(filter=firestore.FieldFilter('state','==','sent'))
+        last_sent=next(iter(confirmed.order_by('completedAt',direction='DESCENDING').limit(1).stream()),None)
         return {
-            'found':recent.get('matched',0),
+            'found':recent.get('found',recent.get('matched',0)),
+            'eligible':recent.get('matched',0),
             'queued':jobs.where(filter=firestore.FieldFilter('state','in',['pending','running'])).count().get()[0][0].value,
-            'sent':jobs.where(filter=firestore.FieldFilter('state','==','sent')).count().get()[0][0].value,
+            'sent':confirmed.count().get()[0][0].value,
             'simulated':jobs.where(filter=firestore.FieldFilter('state','==','simulated')).count().get()[0][0].value,
             'review':jobs.where(filter=firestore.FieldFilter('state','==','review')).count().get()[0][0].value,
             'last_at':recent.get('at'),
+            'last_search':schedule.get('lastSearch'),
+            'last_sent':last_sent.get('completedAt') if last_sent else None,
             'next_search':schedule.get('dueAt') if schedule.get('enabled') else None,
             'phase':phase,
             'last':{k:recent.get(k,0) for k in ('queued','duplicates','rejected','errors','attempted')},

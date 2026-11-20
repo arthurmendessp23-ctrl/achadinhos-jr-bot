@@ -1,3 +1,9 @@
+## Execução simultânea e remoção em lote
+
+- 26 casos distintos de regressão passaram entre a execução inicial e as reexecuções dirigidas. Cinco automações, em nichos e intervalos diferentes, participaram de três ciclos com relógio controlado. Dois agendamentos executaram em paralelo. O cenário confirmou 13 publicações simuladas, pausa independente, recuperação de agenda ausente, abastecimento, remoções de uma, várias e todas as pendências e ausência de reinserção imediata ou duplicidade. O cenário roda sem navegador.
+- O cenário manual confirmou proteção da oferta em processamento, conservação da oferta não selecionada e saneamento de reserva vencida com trabalho pendente. A API rejeitou operações fora do cliente e do grupo. Build TypeScript/Vite aprovado.
+- Chrome verificou o diálogo em desktop e celular, busca, seleção individual e de resultados, remoção de duas entre três ofertas, conservação após recarga e persistência de três automações após reiniciar o backend. A API Shopee usou respostas controladas e nenhuma publicação real foi iniciada para validar a entrega.
+
 ## Revalidação e embaralhamento automático
 
 - 23 testes dirigidos passaram em Docker com transporte simulado. O cenário altera as regras após preencher a fila, embaralha duas ofertas e confirma que a mais bem posicionada é selecionada pelo worker. A revisão, o horário, o intervalo, a autorização e a separação entre clientes foram verificados.

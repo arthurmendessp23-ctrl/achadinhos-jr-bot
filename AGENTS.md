@@ -1,5 +1,8 @@
 ## Central de automações Pro
 
+- O worker mantém até duas pesquisas agendadas e dois despachos independentes no mesmo serviço. Distribua horários vencidos por agenda, preserve lease/fence e mantenha separados o controle compartilhado da Shopee e a fila do aparelho. No bootstrap, repare agenda ausente apenas de rotina canônica habilitada com consentimento, modo automático e acesso válido. Não reative grupos pausados.
+- A remoção da fila cancela apenas tarefas elegíveis em transação com o worker, conserva o histórico e registra auditoria. Em automação, `queueDismissals` tem escopo de cliente, grupo e produto e evita recolocação por 30 minutos. Confira o marcador na seleção do Garimpo e na transação de enfileiramento.
+
 - `automaticOrderAt` define a posição após embaralhar ou priorizar, sem alterar `dueAt` ou `calendarAt`. A fila usa posição compartilhada entre painel e worker, respeitando disponibilidade e antecipações. Atualize a revisão de destino na reserva apenas para tarefa automática pendente, canônica, com mesmo vínculo, oferta inalterada, regras aceitas e nenhuma tentativa anterior.
 
 - No transporte local, libere a reserva imediatamente só com recusa anterior à chamada de envio confirmada pelo gateway, validando sessão, revisão e fence. Falha ambígua continua sem repetição automática. Nunca exponha erros brutos do SDK, QR, mensagens ou destinatários nos diagnósticos.

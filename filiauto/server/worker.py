@@ -41,29 +41,43 @@ def main():
     calendar_ready = False
     results = Results(operations)
     notifications = Notifications(operations)
-    automation_thread = None
+    automation_threads = {}
+    dispatch_threads = []
+    scout_thread = None
     links_thread = None
     recent_manual = True
-    legacy_quota_checked = False
+    automations = Automations(operations)
+    distribution = Distribution(operations, transport=web_runner.dispatch if web_runner else None)
+    schedules_ready = False
     def run_links():
         try:
             Links(operations).tick()
         except (GoogleAPICallError,sqlite3.Error):
             print('Leitura de links aguardando recuperação do armazenamento.',flush=True)
 
-    def run_automation():
-        nonlocal legacy_quota_checked
+    def run_automation(row):
         try:
-            automations = Automations(operations)
-            if not legacy_quota_checked:
-                automations.restore_legacy_group_quota()
-                legacy_quota_checked = True
-            automations.tick()
+            automations.tick(row=row)
+        except (GoogleAPICallError,ValueError,AccessDenied,sqlite3.Error):
+            print('Automação aguardando recuperação ou revisão.',flush=True)
+
+    def run_dispatch(prefer_manual):
+        try:
+            distribution.tick(recent_manual=prefer_manual)
+        except (GoogleAPICallError,sqlite3.Error):
+            print('Fila aguardando recuperação do armazenamento.',flush=True)
+
+    def run_scout():
+        try:
             Scout(operations).tick()
         except (GoogleAPICallError,ValueError,AccessDenied,sqlite3.Error):
-            print('Automação aguardando recuperação ou revisão; nenhum transporte real disponível.',flush=True)
+            print('Garimpo aguardando recuperação ou revisão.',flush=True)
     while not stopped.is_set():
         try:
+            if not schedules_ready:
+                automations.restore_legacy_group_quota()
+                automations.restore_missing_group_schedules()
+                schedules_ready = True
             try:
                 operations.search.work()
             except sqlite3.Error:
@@ -77,17 +91,27 @@ def main():
             Imports(operations).tick()
             Migration(operations).tick()
             results.work()
-            distribution=Distribution(operations,transport=web_runner.dispatch if web_runner else None)
             distribution.tick_group_release()
-            distribution.tick(recent_manual=recent_manual)
-            recent_manual=not recent_manual
+            dispatch_threads=[thread for thread in dispatch_threads if thread.is_alive()]
+            if len(dispatch_threads)<2:
+                thread=threading.Thread(target=run_dispatch,args=(recent_manual,),daemon=True)
+                thread.start()
+                dispatch_threads.append(thread)
+                recent_manual=not recent_manual
+            automation_threads={sid:thread for sid,thread in automation_threads.items() if thread.is_alive()}
+            while len(automation_threads)<2:
+                row=automations.due(exclude=automation_threads)
+                if row is None:break
+                thread=threading.Thread(target=run_automation,args=(row,),daemon=True)
+                automation_threads[row.id]=thread
+                thread.start()
             PrivateBot(operations).tick()
             if time.monotonic() >= next_background:
                 Billing(platform).tick()
                 notifications.tick()
-                if automation_thread is None or not automation_thread.is_alive():
-                    automation_thread=threading.Thread(target=run_automation,daemon=True)
-                    automation_thread.start()
+                if scout_thread is None or not scout_thread.is_alive():
+                    scout_thread=threading.Thread(target=run_scout,daemon=True)
+                    scout_thread.start()
                 next_background = time.monotonic() + 10
             if time.monotonic() >= next_cleanup:
                 platform.expire_transient()
@@ -99,6 +123,8 @@ def main():
         stopped.wait(2)
     if web_thread:web_thread.join()
     if links_thread:links_thread.join(timeout=3)
+    for thread in [*automation_threads.values(),*dispatch_threads,*([scout_thread] if scout_thread else [])]:
+        thread.join(timeout=2)
     platform.db.close()
 
 

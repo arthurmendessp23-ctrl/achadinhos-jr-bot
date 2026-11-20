@@ -6,17 +6,19 @@ import {QueueForecast,predictedTime,type Schedule} from './queue_forecast'
 import {ScoutFilters,scoutOrderLabel,type ScoutCriteria,emptyScoutCriteria,scoutPayload} from './scout_filters'
 import {LucideIcon,NavigationCards} from './navigation_cards'
 import {GroupAvatar,useGroupIdentity} from './groups_simple'
+import {QueueRemovalDialog,type RemovableOffer} from './queue_removal'
 
 type Row={origin?:string;niche?:string;id:string;url:string;state:string;fence:string;error?:string;retry_at?:string|null;product:Offer|null}
 type Mode='manual'|'queue'|'scout'|'separate'
 type GroupConfig={offer_mode?:Mode|null; enabled?:boolean; prepared?:boolean; collect?:boolean; consent?:boolean; local_sending?:boolean; approval?:boolean; niche:string; interval_minutes:number; manual_interval_minutes?:number|null; manual_start?:string|null; manual_end?:string|null; manual_count?:number|null; manual_continuous?:boolean; automation_configured?:boolean; image?:boolean; message_template?:string; start:string; end:string; minimum_cents:number; maximum_cents:number; minimum_rate_percent?:number; minimum_discount_percent?:number; order?:string}
 type Group={id:string;name:string;channel:string;revision:string;manualPaused?:boolean;groupConfig?:GroupConfig}
 type Operation={mode:string;revision:string;blocker?:string|null;batch?:{state:string;releasedCount?:number|null}|null}
-type Activity={found:number;queued:number;sent:number;simulated:number;phase?:string;last_at?:string;next_search?:string;search_status?:string;reasons?:Record<string,number>;rate_evidence?:'http_429'|'graphql_10030'|null;last:{queued:number;duplicates:number;rejected:number;errors:number;attempted:number}}
+type Activity={found:number;eligible:number;queued:number;sent:number;simulated:number;phase?:string;last_at?:string;last_search?:string;last_sent?:string;next_search?:string;search_status?:string;reasons?:Record<string,number>;rate_evidence?:'http_429'|'graphql_10030'|null;last:{queued:number;duplicates:number;rejected:number;errors:number;attempted:number}}
 function activityStatus(activity:Activity,niche?:string){
  if(activity.phase==='searching')return niche?'Buscando produtos para '+niche+'…':'Encontrando novas oportunidades…'
+ if(activity.phase==='analyzing')return 'Analisando produtos…'
  if(activity.phase==='preparing')return 'Preparando ofertas…'
- if(activity.phase==='refilling')return 'Reabastecendo a fila.'
+ if(activity.phase==='refilling')return 'Fila atualizada. Aguardando a próxima verificação.'
  if(activity.phase==='disconnected')return 'Aguardando conexão do grupo.'
  if(activity.phase==='provider')return 'Aguardando disponibilidade da Shopee.'
  if(activity.phase==='shopee_rate'){
@@ -27,14 +29,17 @@ function activityStatus(activity:Activity,niche?:string){
  if(activity.phase==='plan_quota')return 'Limite de consultas do plano ou da operação atingido.'
  if(activity.phase==='run_quota')return 'Limite de rodadas configurado para a operação atingido.'
  if(activity.phase==='quota')return 'Aguardando revisão de um limite interno anterior.'
- if(activity.queued)return 'Fila abastecida'
+ if(activity.phase==='paused')return 'Automação pausada.'
+ if(activity.phase==='not_scheduled')return 'Aguardando registro da pesquisa no agendador.'
+ if(activity.phase==='error')return 'Não foi possível executar a automação. O Filiauto vai tentar novamente.'
+ if(activity.phase==='stocked')return 'Fila abastecida'
  if(activity.phase==='empty')return 'Nenhuma nova oferta compatível nesta rodada.'
  if(!activity.last_at)return 'Aguardando a primeira busca'
  if(activity.last.errors)return 'Não foi possível preparar ofertas nesta rodada.'
  return 'Aguardando a próxima busca'
 }
 const waiting=(job:Job)=>['pending','review','running'].includes(job.state)
-type Job={origin?:string;id:string;state:string;destinationId:string;fence:string;message:string;priority:number;blocked?:string;error?:string;automationId?:string|null;expeditedAt?:string;request?:{scheduled_at?:string|null};snapshot:Offer}
+type Job={origin?:string;id:string;state:string;destinationId:string;fence:string;message:string;priority:number;blocked?:string;error?:string;automationId?:string|null;expeditedAt?:string;removedFromQueue?:boolean;request?:{scheduled_at?:string|null};snapshot:Offer}
 const labels:Record<string,string>={pending:'Aguardando',running:'Identificando produto',missing_offer:'Oferta removida',needs_input:'Precisa de dados',sent:'Enviada pelo aparelho · recebimento não confirmado',ready:'Pronta',review:'Aguardando aprovação',simulated:'Publicação simulada',unknown:'Resultado incerto',failed:'Falhou',cancelled:'Cancelada',expired:'Expirada'}
 
 function offerApi<T>(path:string,method='GET',body?:object){
@@ -81,6 +86,7 @@ export function OffersOperating({workspace,initialLink='',initialTab='products',
  const [activity,setActivity]=useState<Activity|null>(null)
  const [policy,setPolicy]=useState<Record<string,boolean>>({}),[history,setHistory]=useState(initialHistory),[handoff,setHandoff]=useState(false)
  const [refreshError,setRefreshError]=useState('')
+ const [removal,setRemoval]=useState<{group:string;items:RemovableOffer[]}|null>(null),[removalError,setRemovalError]=useState('')
  const selected=groups.find(g=>g.id===group),config=selected?.groupConfig
  const identity=useGroupIdentity(root,selected?.id,selected?.revision)
  const active=operation?.mode===(automation?'automated':'manual')
@@ -159,6 +165,22 @@ export function OffersOperating({workspace,initialLink='',initialTab='products',
   const result=await offerApi<{reordered:number}>(root+'/distribution/'+workflow+'/'+group+(id?'/prioritize/'+id:'/shuffle'),'POST',{})
   await Promise.all([queue(),updateForecast()])
   setNotice(id?'Oferta movida para o início da fila.':result.reordered>1?'Fila embaralhada.':'A fila precisa de duas ofertas reordenáveis para embaralhar.')
+ }
+ const removalPath=root+'/distribution/removal/'+group+'?'+new URLSearchParams({workflow})
+ async function openRemoval(){
+  const selectedGroup=group
+  const options=await offerApi<{items:RemovableOffer[]}>(removalPath)
+  if(currentGroup.current===selectedGroup){setRemovalError('');setRemoval({group:selectedGroup,items:options.items})}
+ }
+ async function removeFromQueue(ids:string[]){
+  const result=await offerApi<{removed:string[];in_progress:string[];unavailable:string[]}>(removalPath,'POST',{job_ids:ids})
+  setRemoval(null)
+  const messages:string[]=[]
+  if(result.removed.length)messages.push(result.removed.length+(result.removed.length===1?' oferta removida.':' ofertas removidas.'))
+  if(result.in_progress.length)messages.push('Envio já iniciado em '+result.in_progress.length+(result.in_progress.length===1?' oferta.':' ofertas.'))
+  if(result.unavailable.length)messages.push('Ofertas já processadas ou retiradas foram preservadas no histórico.')
+  setNotice(messages.join(' '))
+  await Promise.all([queue(),updateForecast()])
  }
  function expediteBlocker(job:Job){
   if(job.state==='review')return job.error||'Inicie o envio para liberar esta oferta.'
@@ -309,13 +331,20 @@ export function OffersOperating({workspace,initialLink='',initialTab='products',
     {legacyCursor&&<button className="secondary" onClick={()=>run(()=>loadLegacy(legacyCursor))}>Mais ofertas antigas</button>}
    </section>}
    {automation&&<section className="panel operation-activity"><h2>Atividade automática</h2>
-    {automation&&activity&&<div className="automation-kpis">{[['Encontradas na rodada',activity.found],['Na fila',activity.queued],[selected?.channel==='simulation'?'Simuladas':'Enviadas',selected?.channel==='simulation'?activity.simulated:activity.sent]].map(([label,value])=><div key={label}><strong>{value}</strong><small>{label}</small></div>)}</div>}
-    {automation&&active&&activity&&!operation?.blocker&&<p role="status">{activityStatus(activity,config?.niche)}</p>}
-    {automation&&active&&activity?.next_search&&!['searching','preparing','stocked'].includes(activity.phase||'')&&<small>Próxima busca {predictedTime(activity.next_search,schedule?.timezone||'America/Sao_Paulo',schedule?.server_time||new Date().toISOString())}</small>}
+    {activity&&<div className="automation-kpis">{[['Encontradas na rodada',activity.found],['Elegíveis na rodada',activity.eligible],['Na fila',activity.queued],[selected?.channel==='simulation'?'Simuladas':'Enviadas',selected?.channel==='simulation'?activity.simulated:activity.sent]].map(([label,value])=><div key={label}><strong>{value}</strong><small>{label}</small></div>)}</div>}
+    {activity&&!operation?.blocker&&<p role="status">{active?activityStatus(activity,config?.niche):'Automação pausada.'}</p>}
+    {activity&&<div className="automation-activity-times">{([
+     ['Última consulta',activity.last_search],
+     ['Próxima busca',active&&!['searching','analyzing','preparing','stocked'].includes(activity.phase||'')?activity.next_search:null],
+     ['Último envio aceito pelo aparelho',activity.last_sent],
+    ] as const).map(([label,instant])=>instant&&<small key={label}>{label} {predictedTime(instant,schedule?.timezone||'America/Sao_Paulo',schedule?.server_time||new Date().toISOString())}</small>)}</div>}
    </section>}
    <section className="panel operation-queue"><div className="section-heading queue-header">
     <div><h2>{history?'Histórico de envios':'Próximas ofertas'}</h2>{!automation&&!history&&!!pending.length&&<small>{pending.length} {jobCursor?'ofertas listadas':pending.length===1?'oferta na fila':'ofertas na fila'}</small>}</div>
-    {!history&&workspace.role!=='reader'&&<button type="button" className="secondary operation-pill" disabled={busy||preparing||!group||pending.filter(canReorder).length<2} onClick={()=>run(()=>reorder())}><LucideIcon name="shuffle"/> Embaralhar</button>}
+    {!history&&workspace.role!=='reader'&&<div className="queue-header-actions">
+     <button type="button" className="secondary operation-pill" disabled={busy||preparing||!group||pending.filter(canReorder).length<2} onClick={()=>run(()=>reorder())}><LucideIcon name="shuffle"/> Embaralhar</button>
+     <button type="button" className="queue-remove-button operation-pill" disabled={busy||!group||!pending.some(job=>['pending','review'].includes(job.state))} onClick={()=>run(openRemoval)}><LucideIcon name="trash2"/> Remover ofertas</button>
+    </div>}
    </div>
     {!automation&&!history&&batch?.state==='complete'&&batch.releasedCount===0&&<p role="status">Nenhuma oferta ficou elegível. Confira a conexão e as ofertas que precisam de revisão.</p>}
     {!automation&&!history&&batch?.state==='aborted'&&<p role="status">A preparação do lote foi interrompida. Inicie o envio para tentar novamente.</p>}
@@ -328,7 +357,7 @@ export function OffersOperating({workspace,initialLink='',initialTab='products',
      {j.state==='review'&&j.error&&<small>{j.error}</small>}
      {!history&&automation&&schedule?.advance_blockers?.[j.id]&&<small>{schedule.advance_blockers[j.id]}</small>}
      </div><div className="queue-product-controls">
-     <div className="queue-product-timing"><small className="offers-accent">{j.state==='running'?'Enviando':j.state==='review'&&!j.error?'Pronta para iniciar':labels[j.state]||j.state}</small>
+     <div className="queue-product-timing"><small className="offers-accent">{j.removedFromQueue?'Removida da fila':j.state==='running'?'Enviando':j.state==='review'&&!j.error?'Pronta para iniciar':labels[j.state]||j.state}</small>
      {!history&&schedule?.slots[j.id]&&<time dateTime={schedule.slots[j.id]}>Previsto {predictedTime(schedule.slots[j.id],schedule.timezone,schedule.server_time)}</time>}</div>
      <div className="queue-product-actions">
      {!history&&owner&&!automation&&['pending','review'].includes(j.state)&&<div className="queue-send-control">
@@ -341,7 +370,7 @@ export function OffersOperating({workspace,initialLink='',initialTab='products',
       <button className="text-button" onClick={()=>setEditing(j)}>Editar mensagem</button>
       {owner&&automation&&schedule?.next_id!==j.id&&schedule?.advance_ids.includes(j.id)&&<button className="text-button" disabled={busy} onClick={()=>run(()=>expedite(j.id))}>Enviar agora</button>}
       <button className="text-button" disabled={busy||!canReorder(j)} onClick={()=>run(()=>reorder(j.id))}>Priorizar</button>
-      <button className="text-button" disabled={busy} onClick={()=>run(async()=>{await offerApi(root+'/distribution/'+j.id+'/action','POST',{action:'cancel'});await queue()})}>Retirar</button>
+      <button className="text-button" disabled={busy} onClick={()=>run(()=>removeFromQueue([j.id]))}>Retirar</button>
      </div></details>}
     </div></div></article></div>)}
     {!group&&<p>Escolha um grupo para abrir sua fila.</p>}{group&&!displayed.length&&<p>{history?'Nenhum envio neste histórico.':'A fila deste grupo está vazia.'}</p>}
@@ -349,6 +378,8 @@ export function OffersOperating({workspace,initialLink='',initialTab='products',
 
     {editing&&<form onSubmit={e=>{e.preventDefault();run(async()=>{await offerApi(root+'/distribution/'+editing.id,'PATCH',{expected_fence:editing.fence,message:editing.message});setEditing(null);await queue()})}}><label>Mensagem pendente<textarea rows={6} required maxLength={3000} value={editing.message} onChange={e=>setEditing({...editing,message:e.target.value})}/></label><button className="primary" disabled={busy}>Salvar mensagem</button><button type="button" className="secondary" onClick={()=>setEditing(null)}>Fechar</button></form>}
    </section>
+   {removal?.group===group&&<QueueRemovalDialog items={removal.items} root={root} busy={busy} error={removalError}
+    onClose={()=>setRemoval(null)} onRemove={ids=>void run(async()=>{setRemovalError('');try{await removeFromQueue(ids)}catch(error){setRemovalError(errorMessage(error))}})}/>}
           {automation&&!history&&recent.length>0&&<details className="panel"><summary>Histórico recente</summary>{recent.slice(0,5).map(job=><article className="operating-product" key={job.id}><ProductPhoto src={job.snapshot.photo_asset?'/api/v1'+root+'/media/'+job.snapshot.photo_asset:null} name={job.snapshot.name}/><div><strong>{job.snapshot.name}</strong><p>{job.state==='review'?job.error||'Revisão preservada':labels[job.state]||job.state}</p></div></article>)}</details>}
   </>}
  </div>

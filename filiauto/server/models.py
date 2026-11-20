@@ -353,6 +353,9 @@ class DistributionRequest(Command):
 class DistributionAction(Command):
     action: Literal['cancel','approve','retry']
 
+class QueueRemoval(Command):
+    job_ids: list[str] = Field(min_length=1,max_length=500)
+
 
 class QueueEdit(Command):
     expected_fence: str = Field(pattern=r'^[a-f0-9]{32}$')

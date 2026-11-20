@@ -101,9 +101,38 @@ def main():
             page.get_by_role('link', name='Visualizar histórico').click()
             expect(page.get_by_role('link', name='Visualizar fila')).to_be_visible()
             assert 'group='+groups[0] in page.url and 'view=history' in page.url
+            for title in ('Panela sintética', 'Frigideira sintética', 'Chaleira sintética'):
+                offer=page.request.post(root+'/offers',headers=headers,data={'name':title,'price_cents':3900})
+                assert offer.ok
+                job=page.request.post(root+'/distribution',headers=headers,data={
+                    'offer_id':offer.json()['id'],'destination_id':groups[0],'stage_only':True,
+                })
+                assert job.ok
+            page.goto(BASE+'/app?area=distribution&group='+groups[0])
+            page.set_viewport_size({'width':1440,'height':900})
+            page.get_by_role('button',name='Remover ofertas',exact=True).click()
+            dialog=page.get_by_role('dialog',name='Remover ofertas')
+            expect(dialog).to_be_visible()
+            assert dialog.evaluate('el=>el.getBoundingClientRect().width<innerWidth')
+            expect(dialog.get_by_role('button',name='Remover ofertas',exact=True)).to_be_disabled()
+            dialog.get_by_role('searchbox',name='Pesquisar produto').fill('panela')
+            dialog.get_by_role('checkbox',name='Panela sintética',exact=False).check()
+            dialog.get_by_role('searchbox',name='Pesquisar produto').fill('frigideira')
+            dialog.get_by_role('checkbox',name='Selecionar todos os resultados').check()
+            page.set_viewport_size({'width':390,'height':844})
+            assert dialog.evaluate('el=>el.getBoundingClientRect().width<innerWidth')
+            dialog.get_by_role('button',name='Remover 2 ofertas').click()
+            expect(dialog).to_have_count(0)
+            expect(page.get_by_text('2 ofertas removidas.',exact=True)).to_be_visible()
+            remaining=page.request.get(root+'/distribution/removal/'+groups[0]+'?workflow=manual').json()['items']
+            assert [item['name'] for item in remaining]==['Chaleira sintética']
+            page.reload()
+            page.get_by_role('button',name='Remover ofertas',exact=True).click()
+            expect(page.get_by_role('dialog').get_by_text('Chaleira sintética',exact=True)).to_be_visible()
+            expect(page.get_by_role('dialog').get_by_role('checkbox')).to_have_count(2)
             assert not errors
             browser.close()
-        print('Central Pro: bloqueio Gratuito, três rotinas, fila e histórico, desktop e mobile, persistência após '+
+        print('Central Pro: bloqueio Gratuito, três rotinas, fila, remoção de duas ofertas, histórico, desktop e mobile, persistência após '+
               ('reiniciar o backend.' if '--restart-backend' in sys.argv else 'recarregar.'))
     finally:
         if uid:

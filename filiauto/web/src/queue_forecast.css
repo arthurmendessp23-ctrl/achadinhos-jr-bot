@@ -41,6 +41,27 @@
 .queue-product-actions details > div { position: absolute; right: 0; z-index: 1; min-width: 155px; padding: 8px; display: grid; border: 1px solid var(--line); border-radius: 10px; background: var(--elevated); }
 .operation-queue .queue-entry + .queue-entry { border-top: 1px solid var(--line); }
 .operation-queue .queue-entry > h3 { margin: 12px 0 0; font-size: .9rem; }
+.queue-header-actions { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; }
+.queue-remove-button,.queue-remove-confirm { border:1px solid #e46679; color:#ff9aaa; background:transparent; }
+.queue-remove-button:not(:disabled):hover,.queue-remove-confirm:not(:disabled):hover { background:#412133; }
+.queue-removal-dialog { width:min(560px,calc(100vw - 28px)); max-height:90dvh; padding:20px; color:var(--text); background:#12101b; border:1px solid var(--line); border-radius:16px; }
+.queue-removal-dialog::backdrop { background:#050409bf; }
+.queue-removal-dialog h2 { margin:0 0 16px; }
+.queue-removal-selection { display:flex; align-items:center; justify-content:space-between; gap:10px; margin:12px 0; }
+.queue-removal-selection small,.queue-removal-row small,.automation-activity-times { color:var(--muted); }
+.queue-removal-list { display:grid; gap:8px; max-height:min(42dvh,380px); overflow:auto; padding:2px 5px 2px 2px; }
+.queue-removal-row { display:grid; grid-template-columns:auto 44px minmax(0,1fr); align-items:center; gap:10px; background:#1b1726; border:1px solid transparent; border-radius:10px; padding:8px; cursor:pointer; }
+.queue-removal-row:has(input:checked) { border-color:var(--accent); }
+.queue-removal-row input,.queue-removal-selection input { accent-color:#8854ff; width:18px; height:18px; }
+.queue-removal-row .product-image { width:44px; height:44px; border-radius:8px; object-fit:contain; overflow:hidden; }
+.queue-removal-row .missing-photo span { display:none; }
+.queue-removal-row .missing-photo svg { width:18px; height:18px; }
+.queue-removal-row span { display:grid; min-width:0; gap:3px; overflow-wrap:anywhere; }
+.queue-removal-dialog footer { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; margin-top:16px; }
+.queue-removal-dialog footer button { display:inline-flex; align-items:center; gap:6px; }
+.automation-activity-times { display:flex; flex-wrap:wrap; gap:8px 14px; }
+.operation-activity .automation-kpis { grid-template-columns:repeat(4,minmax(0,1fr)); }
+@media(max-width:600px){.operation-activity .automation-kpis{grid-template-columns:repeat(2,minmax(0,1fr));}}
 @media (max-width: 550px) {
   .offers-reference.offers-operating .operating-product > .product-image { width: 52px; height: 52px; }
   .operation-queue .queue-entry .operating-product { grid-template-columns: auto minmax(0,1fr); }
