@@ -1,3 +1,7 @@
+## Controles simplificados e landing (20/11/2026)
+
+As telas usam botão único de iniciar ou pausar, confirmação na troca, preferências persistidas e atividade por grupo. A landing usa demonstração com fotos, respeita redução de movimento e lê os dois planos do catálogo administrativo. Diagnóstico local do contador: 140 candidatos acumulados. A última rodada rejeitou um candidato e criou zero tarefas. Embora a aprovação estivesse habilitada, não havia tarefa aguardando aprovação. A telemetria antiga não armazenava o critério exato. Novas rodadas registram causas de filtros, falta de dados, duplicação e falha de preparação.
+
 ## Operação manual e garimpo automático separados (20/11/2026)
 
 Entregue: três abas de Ofertas manuais, seleção explícita de produtos no Garimpo, atividade automática separada com fotos, configurações independentes por grupo, seis indicadores no dashboard e menu conforme referência. A repetição continua protegida no mesmo destino. Origem histórica indefinida fica em revisão. Fotos são exibidas quando disponíveis e podem acompanhar o envio. O texto padrão preserva o link original e só exibe preço anterior ou variações com evidência.

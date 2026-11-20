@@ -1,3 +1,7 @@
+## Controles simplificados e landing (20/11/2026)
+
+36 testes direcionados em Docker (entrega local, fila, automação, garimpo e leitura); 3 reexecutados após o ajuste de origem. A troca concorrente com revisão desatualizada foi recusada e a troca com tarefa em curso foi bloqueada. As filas foram preservadas. Build TypeScript/Vite e check_operating.py --app-only passaram com grupo demonstrativo, desktop/mobile e preferência de movimento reduzido. Nenhum disparo externo foi iniciado pela validação.
+
 ## Operação manual e garimpo automático separados (20/11/2026)
 
 39 testes de regressão em links, entrega local, fila, automações, garimpo e adaptadores. Mais dois focados em preços, mensagem padrão e preservação da automação ao habilitar a fila manual. Build TypeScript/Vite e jornada DOM com grupo demonstrativo passaram. Nenhum envio para WhatsApp real.

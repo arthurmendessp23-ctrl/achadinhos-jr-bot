@@ -1,5 +1,6 @@
 """Durable simulated and local distribution. Transport acceptance is not delivery."""
 from datetime import timedelta
+from .group_operation import permits
 import secrets
 from google.cloud import firestore
 from . import models
@@ -107,15 +108,19 @@ class Distribution:
                 if old['count']!=data.count or old.get('destinationId')!=data.destination_id or old.get('workflow')!=data.workflow:raise ValueError('Esta referência já foi usada com outra quantidade ou grupo.')
                 return old
             q=self.db.collection('distributionJobs').where(filter=firestore.FieldFilter('tenantId','==',tid)).where(filter=firestore.FieldFilter('state','in',['pending','review'])).order_by('dueAt').limit(500)
+            managed=False
             if data.destination_id:
-                self.dest.get(uid,tid,data.destination_id,tx)
+                destination=self.dest.get(uid,tid,data.destination_id,tx)
+                managed='operationMode' in destination
+                if managed and not permits(destination,{'workflow':'manual','manualReleaseKey':data.request_key}):
+                    raise ValueError('O modo de envio deste grupo mudou. Atualize a tela.')
                 q=q.where(filter=firestore.FieldFilter('destinationId','==',data.destination_id))
             if data.workflow:q=q.where(filter=firestore.FieldFilter('workflow','==',data.workflow))
             eligible = [j for j in q.stream(transaction=tx) if not j.to_dict().get('automationId') or (data.workflow=='manual' and j.to_dict().get('workflow')=='manual')]
-            jobs = sorted(eligible, key=lambda j: (-j.to_dict().get('priority', 0), j.to_dict()['dueAt'], j.id))[:data.count or 500]
+            jobs = sorted(eligible, key=lambda j: (-j.to_dict().get('priority', 0), j.to_dict()['dueAt'], j.id))[:500 if managed else (data.count or 500)]
             value={'ids':[j.id for j in jobs],'count':data.count,'destinationId':data.destination_id,'workflow':data.workflow,'state':'selected'}
             tx.create(ref,value);return value
-        command=select(self.db.transaction());outcomes=[]
+        command=select(self.db.transaction());outcomes=[];released=0
         for jid in command['ids']:
             @firestore.transactional
             def approve(tx):
@@ -123,20 +128,35 @@ class Distribution:
                 if job.get('manualReleaseKey')==data.request_key:return 'released'
                 if job['state'] not in {'pending','review'} or (data.workflow and job.get('workflow')!=data.workflow):return 'skipped'
                 dest=self.dest.get(uid,tid,job['destinationId'],tx)
-                if dest.get('manualPaused'):return 'blocked'
+                if not permits(dest,{'workflow':'manual','manualReleaseKey':data.request_key}) or dest.get('manualPaused'):return 'blocked'
                 if not allowed(self.op,uid,tid,dest,tx) or not self.dest.check(uid,tid,job['destinationId'],job['offerId'],tx=tx,workflow=job.get('workflow'))['rules_accepted']:return 'blocked'
                 offer=tenant.collection('offers').document(job['offerId']).get(transaction=tx).to_dict() or {}
                 if offer.get('updatedAt')!=job['offerRevision'] or job['expiresAt']<=now():return 'blocked'
                 if not self.destination_matches(job,dest) and (not self.queue_binding(dest) or job.get('groupBinding')!=self.queue_binding(dest)):return 'blocked'
                 tx.update(self.db.collection('distributionJobs').document(jid),{'state':'pending','automationId':None,'manualReleaseKey':data.request_key,'destinationRevision':dest['revision'],'workflowRevision':self.workflow_revision(dest,job.get('workflow')),'manualReleased':True,'actor':uid,'fence':secrets.token_hex(16)})
                 return 'released'
-            outcomes.append({'id':jid,'state':approve(self.db.transaction())})
-        @firestore.transactional
-        def resume(tx):
-            self.tenant(uid,tid,True,True,tx)
-            tx.set(tenant.collection('settings').document('distribution'),{'manualOverride':True,'manualOnlyReleased':True,'actor':uid,'updatedAt':now()},merge=True)
-        resume(self.db.transaction())
+            state=approve(self.db.transaction())
+            outcomes.append({'id':jid,'state':state})
+            released+=int(state=='released')
+            if data.count is not None and released>=data.count:break
+        self.finish_group_command(uid,tid,data.destination_id,data.request_key)
         return {'results':outcomes,'real_delivery':False,'batch_limit':500,'notice':'Somente tarefas manuais selecionadas foram liberadas. Horários, intervalos, limites e deduplicação continuam válidos. Até 500 por comando; repita para lotes adicionais.'}
+
+    def finish_group_command(self,uid,tid,did,request_key):
+        tenant=self.tenant(uid,tid,True,True)
+        @firestore.transactional
+        def finish(tx):
+            self.tenant(uid,tid,True,True,tx)
+            group=self.dest.get(uid,tid,did,tx) if did else {}
+            command=tenant.collection('queueCommands').document(request_key)
+            existing=command.get(transaction=tx).to_dict()
+            if existing:
+                tx.update(command,{'state':'complete'})
+            elif group.get('operationRun')==request_key:
+                tx.set(command,{'state':'complete','destinationId':did,'workflow':'manual','ids':[],'count':None})
+            if 'operationMode' not in group and existing:
+                tx.set(tenant.collection('settings').document('distribution'),{'manualOverride':True,'manualOnlyReleased':True,'actor':uid,'updatedAt':now()},merge=True)
+        finish(self.db.transaction())
 
     def pause_manual(self, uid, tid, did, paused):
         tenant = self.tenant(uid, tid, True, True)
@@ -166,6 +186,7 @@ class Distribution:
                 if (dest.get('groupConfig') or {}).get('offer_mode')=='separate' and job.get('origin') not in {'manual_link','manual_scout'}:
                     return False
                 if job.get('state') == 'review' and job.get('error'):return False
+                if not permits(dest,{'workflow':'manual'}):return False
                 binding = self.queue_binding(dest)
                 if job.get('destinationRevision') != dest['revision'] and (not binding or job.get('groupBinding') != binding):return False
                 if not allowed(self.op, uid, tid, dest, tx):return False
@@ -247,7 +268,10 @@ class Distribution:
         if data.scheduled_at and data.scheduled_at>now()+timedelta(days=366):raise ValueError('Agende no máximo um ano à frente.')
         base=max(now(),data.scheduled_at or now());expires=data.expires_at or base+timedelta(hours=24)
         if expires<=base or expires>base+timedelta(days=7):raise ValueError('A validade deve terminar após o agendamento e em até sete dias.')
-        workflow = 'automated' if automation_id else 'manual'
+        workflow = 'manual'
+        if automation_id:
+            automation=tenant.collection('automations').document(identifier(automation_id)).get().to_dict() or {}
+            if automation.get('source')!='library':workflow='automated'
         check=self.dest.check(uid,tid,did,oid,workflow=workflow)
         dest=self.dest.get(uid,tid,did)
         if data.stage_only and (not data.require_review or automation_id):
@@ -265,6 +289,7 @@ class Distribution:
             if guard:guard(tx)
             self.automation_guard(uid,tid,automation_id,tx)
             current=self.dest.get(uid,tid,did,tx)
+            if automation_id and not permits(current,{'workflow':workflow}):raise ValueError('Este grupo está usando outro modo de envio.')
             canonical=tenant.collection('offers').document(oid).get(transaction=tx).to_dict()
             previous=ref.get(transaction=tx).to_dict()
             self.p.require(uid,tid,'offers',write=True,tx=tx)
@@ -383,6 +408,10 @@ class Distribution:
                 job=ref.get(transaction=tx).to_dict() or {}
                 if job.get('state')!='pending' or job.get('dueAt',now())>now():return None
                 uid,tid=job['actor'],job['tenantId'];tenant=self.tenant(uid,tid,True,tx=tx)
+                dest=self.dest.get(uid,tid,job['destinationId'],tx)
+                if not permits(dest,job):
+                    tx.update(ref,{'dueAt':now()+timedelta(minutes=1),'blocked':'mode_paused'})
+                    return None
                 if not job.get('workflow') and not job.get('manualReleased'):
                     tx.update(ref,{'state':'review','error':'Origem histórica indefinida. Revise antes de publicar.'})
                     return None
@@ -398,9 +427,9 @@ class Distribution:
                         return None
                 self.automation_guard(uid,tid,job.get('automationId'),tx)
                 control=tenant.collection('settings').document('distribution').get(transaction=tx).to_dict() or {'paused':True}
-                manually_released=not job.get('automationId') and job.get('manualReleased') and control.get('manualOverride')
+                manually_released=not job.get('automationId') and job.get('manualReleased') and (control.get('manualOverride') or dest.get('operationRun')==job.get('manualReleaseKey') and bool(dest.get('operationRun')))
                 if control.get('paused',True) and not manually_released:tx.update(ref,{'dueAt':now()+timedelta(minutes=1),'blocked':'global_pause'});return None
-                if not job.get('automationId') and control.get('manualOnlyReleased') and not job.get('manualReleased'):
+                if 'operationMode' not in dest and not job.get('automationId') and control.get('manualOnlyReleased') and not job.get('manualReleased'):
                     tx.update(ref,{'dueAt':now()+timedelta(minutes=1),'blocked':'Aguardando comando manual para liberar esta oferta.'});return None
                 dest=self.dest.get(uid,tid,job['destinationId'],tx)
                 if not job.get('automationId') and dest.get('manualPaused'):
@@ -489,8 +518,8 @@ class Distribution:
                     check=self.dest.check(job['actor'],job['tenantId'],job['destinationId'],job['offerId'],tx=tx,workflow=job.get('workflow'))
                     offer=self.db.collection('tenants').document(job['tenantId']).collection('offers').document(job['offerId']).get(transaction=tx).to_dict()
                     if current.get('state')!='running' or current.get('fence')!=token:return
-                    manually_released=not job.get('automationId') and job.get('manualReleased') and control.get('manualOverride')
-                    if (control.get('paused',True) and not manually_released) or (not job.get('automationId') and dest.get('manualPaused')) or not self.destination_matches(job,dest) or offer['updatedAt']!=job['offerRevision'] or not check['rules_accepted']:
+                    manually_released=not job.get('automationId') and job.get('manualReleased') and (control.get('manualOverride') or dest.get('operationRun')==job.get('manualReleaseKey') and bool(dest.get('operationRun')))
+                    if not permits(dest,job) or (control.get('paused',True) and not manually_released) or (not job.get('automationId') and dest.get('manualPaused')) or not self.destination_matches(job,dest) or offer['updatedAt']!=job['offerRevision'] or not check['rules_accepted']:
                         simulated = job.get('simulated', True)
                         error = 'Pausa ou conteúdo alterados durante a simulação.' if simulated else 'Resultado incerto após alteração de pausa ou conteúdo. Sem repetição automática.'
                         tx.update(ref, {'state': 'review' if simulated else 'unknown', 'error': error})

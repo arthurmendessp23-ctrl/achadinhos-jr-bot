@@ -9,10 +9,14 @@ from . import models
 from .repository import AccessDenied,key,now
 from .operations import identifier
 from .presentation import normalized
+from .group_operation import mode, visible_mode
 
 
 class GroupInput(models.Command):
     local_sending: bool = False
+    automation_configured: bool = False
+    manual_count: int | None = Field(default=None,ge=1,le=500)
+    manual_continuous: bool = False
     manual_interval_minutes: int | None = Field(default=None,ge=1,le=10080)
     manual_start: str | None = Field(default=None,pattern=r'^([01][0-9]|2[0-3]):[0-5][0-9]$')
     manual_end: str | None = Field(default=None,pattern=r'^([01][0-9]|2[0-3]):[0-5][0-9]$')
@@ -44,6 +48,15 @@ class GroupInput(models.Command):
     expected_revision:str|None=None
 
 
+class OperationInput(models.Command):
+    mode: Literal['stopped','manual','automated']
+    expected_revision: str
+    replace: bool = False
+    continuous: bool = False
+    request_key: str | None = Field(default=None,pattern=r'^[a-f0-9]{32}$')
+    count: int | None = Field(default=None,ge=1,le=500)
+
+
 class Groups:
     def __init__(self,op):self.op=op;self.p=op.platform;self.db=op.db
     def eligible(self,uid,tid,cid,tx=None):
@@ -56,7 +69,7 @@ class Groups:
             return [{'id':g['id'],'name':g['name'],'simulated':False,'real_group':True} for g in state.get('groups',[])]
         if connection['provider']!='simulation' or connection['status']!='connected_simulation':return []
         return [{'id':'sandbox-offers','name':'Grupo demonstrativo local','simulated':True,'real_group':False}]
-    def save(self,uid,tid,data,did=None):
+    def save(self,uid,tid,data,did=None,*,operation=None,preferences=None):
         self.p.require(uid,tid,'destinations',owner=True,write=True)
         if data.offer_mode is not None and data.offer_mode!='separate':
             data = data.model_copy(update={
@@ -64,6 +77,7 @@ class Groups:
                 'collect': data.offer_mode=='scout' and data.enabled,
                 'prepared': data.offer_mode=='queue' and data.prepared,
             })
+        if data.enabled and data.prepared:raise ValueError('Escolha apenas um modo de envio para este grupo.')
         if data.start==data.end or data.minimum_cents>data.maximum_cents:raise ValueError('Revise os horários e a faixa de preço.')
         collect=data.enabled if data.collect is None else data.collect
         split=data.offer_mode=='separate'
@@ -79,6 +93,24 @@ class Groups:
             self.p.require(uid,tid,'destinations',owner=True,write=True,tx=tx)
             old=ref.get(transaction=tx).to_dict()
             if old and old.get('status')=='archived':raise ValueError('Este grupo foi removido.')
+            operating = {}
+            if operation is not None:
+                before = visible_mode(self.db,tid,did,old or {},tx)
+                if before == operation.mode and operation.mode != 'stopped':
+                    raise ValueError('Este modo já está em andamento neste grupo.')
+                if operation.mode != 'stopped' and before in {'manual','automated'} and before != operation.mode and not operation.replace:
+                    raise ValueError('Confirme a troca de modo para este grupo.')
+                if operation.mode != 'stopped' and before != operation.mode:
+                    query=self.db.collection('distributionJobs')
+                    for field,value in [('tenantId',tid),('destinationId',did),('state','running')]:
+                        query=query.where(filter=firestore.FieldFilter(field,'==',value))
+                    if list(query.where(filter=firestore.FieldFilter('leaseUntil','>',now())).limit(1).stream(transaction=tx)):
+                        raise ValueError('Aguarde o envio em andamento antes de trocar de modo.')
+                operating={'operationMode':operation.mode,'operationStartedAt':now(),'operationRun':operation.request_key if operation.mode=='manual' and not operation.continuous else None,
+                           'manualPaused':False}
+            elif old and old.get('operationMode') in {'manual','automated'} and not data.local_sending and old.get('channel')=='whatsapp_group':
+                operating={'operationMode':'stopped','operationRun':None}
+            if preferences is not None:operating['operationPreferences']=preferences
             previous=(old or {}).get('groupConfig') or {}
             if split:
                 data_manual = {
@@ -89,7 +121,7 @@ class Groups:
             else:
                 data_manual = {}
             same_binding=(previous.get('connection_id'),previous.get('external_id'))==(data.connection_id,data.external_id)
-            activation = ((data.enabled and not previous.get('enabled')) or
+            activation = (operation is not None and operation.mode!='stopped') or ((data.enabled and not previous.get('enabled')) or
                           (data.prepared and not previous.get('prepared')) or
                           (collect and not previous.get('collect')))
             if (not same_binding or activation) and not any(
@@ -98,7 +130,7 @@ class Groups:
             from .private_bot import PrivateBot
             connection=PrivateBot(self.op).connection(uid,tid,data.connection_id,tx)
             real=connection['provider']=='whatsapp_web'
-            if real and (data.enabled or data.prepared) and not data.local_sending:raise ValueError('Autorize os envios locais deste grupo antes de ativar a rotina.')
+            if real and (activation or data.enabled or data.prepared) and not data.local_sending:raise ValueError('Autorize os envios locais deste grupo antes de ativar a rotina.')
             bound=binding.get(transaction=tx).to_dict()
             if old and old.get('revision')!=data.expected_revision:raise ValueError('O grupo mudou. Reabra a configuração antes de salvar.')
             if not old and data.expected_revision:raise AccessDenied
@@ -145,7 +177,7 @@ class Groups:
             manual_fields = ('prepared','consent','local_sending','manual_interval_minutes','manual_start','manual_end','manual_daily_limit')
             refresh_scout = not same_split or any(previous.get(field)!=config.get(field) for field in scout_fields)
             refresh_manual = not same_split or any(previous.get(field)!=config.get(field) for field in manual_fields)
-            tx.set(ref,{**(old or {}),**destination.model_dump(),**common,'groupConfig':config,'scout_profile_id':pid})
+            tx.set(ref,{**(old or {}),**destination.model_dump(),**common,**operating,'groupConfig':config,'scout_profile_id':pid})
             tx.set(tenant.collection('niches').document(nid),{'name':data.niche,'keywords':[data.niche],'active':True,**common})
             tx.set(tenant.collection('nicheNames').document(key(normalized(data.niche))),{'id':nid})
             if refresh_scout:
@@ -161,8 +193,40 @@ class Groups:
                 tx.set(self.db.collection('automationSchedules').document(key(tid+':'+library_id)),{'tenantId':tid,'actor':uid,'automationId':library_id,'enabled':data.prepared,'dueAt':now(),'revision':revision,'fence':secrets.token_hex(16),'cursor':None})
             if (data.enabled or data.prepared) and (control is None or 'paused' not in control):tx.set(control_ref,{'paused':False,'updatedAt':now(),'actor':uid},merge=True)
             tx.create(tenant.collection('audit').document(),{'actor':uid,'action':'group.saved.sandbox','resource':did,'at':firestore.SERVER_TIMESTAMP})
-            return {'id':did,'revision':revision,'groupConfig':config,'simulated':not real,'real_delivery':False}
+            return {'id':did,'revision':revision,**operating,'groupConfig':config,'simulated':not real,'real_delivery':False}
         return save(self.db.transaction())
+
+    def operate(self,uid,tid,did,operation):
+        from .distribution import Distribution
+        self.p.require(uid,tid,'destinations',owner=True,write=True)
+        distribution=Distribution(self.op)
+        group=distribution.dest.get(uid,tid,did)
+        config=group.get('groupConfig')
+        if not config:raise ValueError('Cadastre novamente a conexão deste grupo para usar o controle de envio.')
+        if operation.mode=='manual':
+            operation=operation.model_copy(update={'continuous':config.get('manual_continuous',False),'count':config.get('manual_count')})
+        if operation.mode=='automated' and not (config.get('automation_configured') or config.get('enabled') or
+                                                 config.get('offer_mode') in {'scout','separate'} and group.get('updatedAt') and 'operationMode' not in group):
+            raise ValueError('Salve as preferências do garimpo antes de iniciar.')
+        finite=operation.mode=='manual' and not operation.continuous
+        if finite and not operation.request_key:raise ValueError('Atualize a tela e tente iniciar novamente.')
+        if group.get('operationRun')==operation.request_key and finite and group.get('operationMode')=='manual':
+            result={'id':did,'revision':group['revision'],'groupConfig':config,'operationMode':'manual'}
+        else:
+            data=GroupInput(**{**config,'offer_mode':'separate','enabled':operation.mode=='automated',
+                'collect':operation.mode=='automated','prepared':operation.mode=='manual' and operation.continuous,
+                'automation_configured':config.get('automation_configured') or operation.mode=='automated',
+                'consent':config.get('consent') or group['channel']=='simulation','expected_revision':operation.expected_revision})
+            result=self.save(uid,tid,data,did,operation=operation)
+        if finite:
+            try:
+                outcome=distribution.release(uid,tid,models.QueueRelease(
+                    destination_id=did,count=operation.count,request_key=operation.request_key,workflow='manual'))
+                result['released']=sum(row['state']=='released' for row in outcome['results'])
+            except (ValueError,AccessDenied):
+                distribution.finish_group_command(uid,tid,did,operation.request_key)
+                raise
+        return result
 
     def archive(self, uid, tid, did):
         self.p.require(uid,tid,'destinations',owner=True,write=True)
@@ -182,7 +246,7 @@ class Groups:
             existing=[ref for ref in refs if ref.get(transaction=tx).exists]
             automations=tenant.collection('automations')
             existing_automations=[candidate for candidate in (automations.document(rid) for _,rid in resources[1:]) if candidate.get(transaction=tx).exists]
-            tx.update(ref,{'status':'archived','revision':revision,
+            tx.update(ref,{'status':'archived','revision':revision,'operationMode':'stopped','operationRun':None,
                            'groupConfig':{**config,'enabled':False,'prepared':False,'collect':False}})
             for schedule in existing:
                 tx.update(schedule,{'enabled':False,'fence':secrets.token_hex(16),'revision':revision})
@@ -202,6 +266,27 @@ def install(app,current_session):
     def create(tid:str,data:GroupInput,session=Depends(current_session)):return service().save(session['uid'],tid,data)
     @app.put('/api/v1/workspaces/{tid}/groups/{did}')
     def save(tid:str,did:str,data:GroupInput,session=Depends(current_session)):return service().save(session['uid'],tid,data,did)
+    @app.put('/api/v1/workspaces/{tid}/groups/{did}/operation')
+    def operate(tid:str,did:str,data:OperationInput,session=Depends(current_session)):
+        return service().operate(session['uid'],tid,did,data)
+    @app.get('/api/v1/workspaces/{tid}/groups/{did}/operation')
+    def status(tid:str,did:str,session=Depends(current_session)):
+        from .distribution import Distribution
+        from .destinations import Destinations
+        from .local_delivery import allowed
+        uid=session['uid']
+        group=Destinations(app.state.operations).get(session['uid'],tid,did)
+        db=app.state.operations.db
+        current=visible_mode(db,tid,did,group)
+        blocker=None
+        if current in {'manual','automated'}:
+            if not allowed(app.state.operations,uid,tid,group):
+                blocker='WhatsApp desconectado ou envio sem autorização.'
+            elif current=='automated' and not db.collection('tenants').document(tid).collection('connections').document('shopee').get().exists:
+                blocker='Conecte a Shopee para começar a buscar produtos.'
+            elif (current=='automated' or not group.get('operationRun')) and Distribution(app.state.operations).control(uid,tid).get('paused',True):
+                blocker='Envios pausados na operação.'
+        return {'mode':current,'revision':group['revision'],'blocker':blocker}
     @app.delete('/api/v1/workspaces/{tid}/groups/{did}')
     def remove(tid:str,did:str,session=Depends(current_session)):return service().archive(session['uid'],tid,did)
     @app.get('/api/v1/workspaces/{tid}/groups/{did}/activity')
@@ -215,9 +300,19 @@ def install(app,current_session):
             jobs=jobs.where(filter=firestore.FieldFilter(field,'==',value))
         profile=key('group-scout:'+did)[:32]
         found=tenant.collection('scoutCandidates').where(filter=firestore.FieldFilter('profileId','==',profile))
+        aid=key('group-automation:'+did)[:32]
+        schedule=distribution.db.collection('automationSchedules').document(key(tid+':'+aid)).get().to_dict() or {}
+        recent=schedule.get('lastResult') or {}
+        search_schedule=distribution.db.collection('scoutSchedules').document(key(tid+':'+profile)).get().to_dict() or {}
+        waiting=jobs.where(filter=firestore.FieldFilter('state','==','pending')).order_by('dueAt').limit(1).get()
         return {
             'found':found.count().get()[0][0].value,
             'queued':jobs.where(filter=firestore.FieldFilter('state','in',['review','pending','running'])).count().get()[0][0].value,
             'sent':jobs.where(filter=firestore.FieldFilter('state','==','sent')).count().get()[0][0].value,
             'simulated':jobs.where(filter=firestore.FieldFilter('state','==','simulated')).count().get()[0][0].value,
+            'review':jobs.where(filter=firestore.FieldFilter('state','==','review')).count().get()[0][0].value,
+            'next':waiting[0].to_dict().get('dueAt') if waiting else None,
+            'last':{k:recent.get(k,0) for k in ('queued','duplicates','rejected','errors','attempted')},
+            'search_status':search_schedule.get('lastStatus'),
+            'reasons':recent.get('reasons',{}),
         }

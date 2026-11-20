@@ -61,29 +61,44 @@ class LocalDeliveryTest(unittest.TestCase):
         self.assertEqual(updated['automationId'],aid)
         self.assertEqual(len(queue.page(uid,self.ta,destination_id=group['id'])['items']),1)
 
-    def test_split_mode_preserves_manual_jobs_and_does_not_reset_scout(self):
+    def test_managed_operation_switch_is_exclusive_and_keeps_both_queues(self):
+        from server.groups import OperationInput
+        from server.group_operation import permits,visible_mode
         from server.repository import key
         uid, _, group, _ = self.fixture()
-        config = {**group['groupConfig'],'offer_mode':'separate','enabled':True,'collect':True,'expected_revision':group['revision']}
-        service=Groups(self.operations)
-        first=service.save(uid,self.ta,GroupInput(**config),group['id'])
+        groups=Groups(self.operations)
+        desired={**group['groupConfig'],'offer_mode':'separate','automation_configured':True,'manual_count':1,'expected_revision':group['revision']}
+        initial=groups.save(uid,self.ta,GroupInput(**desired),group['id'])
         queue=Distribution(self.operations)
-        oid=self.operations.save_draft(uid,self.ta,models.Draft(name='Manual',price_cents=1000),origin='manual_link')['id']
-        task=queue.enqueue(uid,self.ta,models.DistributionRequest(offer_id=oid,destination_id=group['id'],stage_only=True))
-        aid=key('group-automation:'+group['id'])[:32]
-        ref=self.repo.db.collection('tenants').document(self.ta).collection('automations').document(aid)
-        scout_revision=ref.get().to_dict()['revision']
-        manual={**first['groupConfig'],'prepared':True,'expected_revision':first['revision']}
-        second=service.save(uid,self.ta,GroupInput(**manual),group['id'])
-        self.assertEqual(scout_revision,ref.get().to_dict()['revision'])
-        self.assertTrue(second['groupConfig']['enabled'])
-        self.assertEqual(queue.page(uid,self.ta,destination_id=group['id'],workflow='automated')['items'],[])
-        self.assertEqual(queue.page(uid,self.ta,destination_id=group['id'],workflow='manual')['items'][0]['id'],task['id'])
-        auto_oid=self.operations.save_draft(uid,self.ta,models.Draft(name='Automática',price_cents=1000,niche='Casa'),origin='auto_scout')['id']
-        automatic=queue.enqueue(uid,self.ta,models.DistributionRequest(offer_id=auto_oid,destination_id=group['id']),automation_id=aid)
-        release=queue.release(uid,self.ta,models.QueueRelease(destination_id=group['id'],count=None,request_key='1'*32,workflow='manual'))
-        self.assertEqual([row['id'] for row in release['results']],[task['id']])
-        self.assertEqual(queue.job(uid,self.ta,automatic['id'])['state'],'review')
+        did=group['id']
+        manual_offer=self.operations.save_draft(uid,self.ta,models.Draft(name='Manual',price_cents=1000),origin='manual_link')['id']
+        request=models.DistributionRequest(offer_id=manual_offer,destination_id=did,stage_only=True)
+        manual_job=queue.enqueue(uid,self.ta,request)
+        key_one='1'*32
+        manual=groups.operate(uid,self.ta,did,OperationInput(mode='manual',expected_revision=initial['revision'],request_key=key_one))
+        self.assertEqual(visible_mode(self.repo.db,self.ta,did,queue.dest.get(uid,self.ta,did)),'manual')
+        with self.assertRaises(ValueError):
+            groups.operate(uid,self.ta,did,OperationInput(mode='automated',expected_revision=manual['revision']))
+        with self.assertRaises(ValueError):
+            groups.operate(uid,self.ta,did,OperationInput(mode='automated',expected_revision=initial['revision'],replace=True))
+        job_ref=self.repo.db.collection('distributionJobs').document(manual_job['id'])
+        job_ref.update({'state':'running','leaseUntil':now()+timedelta(minutes=1)})
+        with self.assertRaisesRegex(ValueError,'Aguarde o envio'):
+            groups.operate(uid,self.ta,did,OperationInput(mode='automated',expected_revision=manual['revision'],replace=True))
+        job_ref.update({'state':'pending'})
+        automatic=groups.operate(uid,self.ta,did,OperationInput(mode='automated',expected_revision=manual['revision'],replace=True))
+        self.assertTrue(automatic['groupConfig']['enabled'])
+        self.assertFalse(automatic['groupConfig']['prepared'])
+        self.assertFalse(permits(queue.dest.get(uid,self.ta,did),queue.job(uid,self.ta,manual_job['id'])))
+        auto_offer=self.operations.save_draft(uid,self.ta,models.Draft(name='Automática',price_cents=1000,niche='Casa'),origin='auto_scout')['id']
+        aid=key('group-automation:'+did)[:32]
+        auto_job=queue.enqueue(uid,self.ta,models.DistributionRequest(offer_id=auto_offer,destination_id=did),automation_id=aid)
+        self.assertEqual(len(queue.page(uid,self.ta,destination_id=did,workflow='automated')['items']),1)
+        self.assertEqual(len(queue.page(uid,self.ta,destination_id=did,workflow='manual')['items']),1)
+        self.assertEqual(queue.job(uid,self.ta,auto_job['id'])['state'],'review')
+        stopped=groups.operate(uid,self.ta,did,OperationInput(mode='stopped',expected_revision=automatic['revision']))
+        self.assertEqual(stopped['operationMode'],'stopped')
+        self.assertFalse(permits(queue.dest.get(uid,self.ta,did),queue.job(uid,self.ta,auto_job['id'])))
 
     def test_scout_mode_filters_and_gives_preferred_product_queue_priority(self):
         from unittest.mock import patch

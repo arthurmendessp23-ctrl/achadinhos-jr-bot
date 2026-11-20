@@ -1,5 +1,6 @@
 """Development-only dispatch authorization; consent is per group, never inferred."""
 from .repository import AccessDenied, now
+from .group_operation import permits
 
 
 def authorize(op, uid, tid, destination, tx=None):
@@ -46,9 +47,9 @@ def prepare(op, job):
         dest = distribution.dest.get(uid, tid, current['destinationId'], tx)
         connection = authorize(op, uid, tid, dest, tx)
         control = tenant.collection('settings').document('distribution').get(transaction=tx).to_dict() or {}
-        manual = not current.get('automationId') and current.get('manualReleased') and control.get('manualOverride')
+        manual = not current.get('automationId') and current.get('manualReleased') and (control.get('manualOverride') or bool(dest.get('operationRun') and dest['operationRun']==current.get('manualReleaseKey')))
         offer = tenant.collection('offers').document(current['offerId']).get(transaction=tx).to_dict() or {}
-        if (control.get('paused', True) and not manual) or (not current.get('automationId') and dest.get('manualPaused')) or not distribution.destination_matches(current,dest) or offer.get('updatedAt') != current['offerRevision'] or current['expiresAt'] <= now():
+        if not permits(dest,current) or (control.get('paused', True) and not manual) or (not current.get('automationId') and dest.get('manualPaused')) or not distribution.destination_matches(current,dest) or offer.get('updatedAt') != current['offerRevision'] or current['expiresAt'] <= now():
             raise ValueError('Pausa, conteúdo ou autorização alterados antes do envio.')
         if not distribution.dest.check(uid, tid, current['destinationId'], current['offerId'], tx=tx, workflow=current.get('workflow'))['rules_accepted']:raise AccessDenied
         tx.update(ref, {'dispatchAttemptedAt': now()})

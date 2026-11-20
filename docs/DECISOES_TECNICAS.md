@@ -1,3 +1,7 @@
+## Controles simplificados e landing (20/11/2026)
+
+O estado operacional por grupo é atualizado na mesma transação que os controles do agendador. O lote finito tem uma referência idempotente. A confirmação e a revisão evitam sobrescrita por outra aba. Trocas aguardam leases ativas, sem transferir ofertas nem apagar histórico. Guards em claim e IPC bloqueiam o fluxo pausado. Conflitos de dados antigos exigem escolha explícita do modo.
+
 ## Operação manual e garimpo automático separados (20/11/2026)
 
 Fila unificada com workflow manual/automated e origem explícita manual_link/manual_scout/auto_scout. A ativação da fila manual não reinicia o agendamento do garimpo. Os fluxos compartilham a reserva de publicação por destino e produto. A remoção do grupo arquiva o grupo e interrompe os agendamentos sem apagar dados.

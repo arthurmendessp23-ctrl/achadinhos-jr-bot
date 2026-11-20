@@ -185,6 +185,9 @@ class Scout:
         if profile.destination_id:
             from .destinations import Destinations
             destination=Destinations(self.op).get(uid,tid,profile.destination_id)
+            if automatic:
+                from .group_operation import permits
+                if not permits(destination,{'workflow':'automated'}):raise ValueError('Garimpo pausado neste grupo.')
             if destination.get('status')!='active':raise ValueError('O destino deste perfil está pausado ou arquivado.')
             destination_niches=[s.to_dict() for s in self.db.get_all([tenant.collection('niches').document(nid) for nid in destination.get('niche_ids',[])]) if s.exists] if destination.get('niche_ids') else []
         terms=list(dict.fromkeys(k.strip() for k in profile.keywords if k.strip())) or [profile.niche.strip()]

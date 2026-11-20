@@ -4,6 +4,7 @@ import secrets
 from google.cloud import firestore
 from . import models
 from .distribution import Distribution
+from .group_operation import permits
 from .local_delivery import allowed
 from .destinations import Destinations
 from .scout import Scout,explain
@@ -69,6 +70,12 @@ class Automations:
             control=tenant.collection('settings').document('distribution').get(transaction=tx).to_dict() or {'paused':True}
             if not current['enabled'] or not current['consent'] or current['revision']!=config['revision'] or control.get('paused',True):raise ValueError('Automação ou consentimento alterado. Revise a configuração.')
             if state.get('leaseUntil',now())>now():raise ValueError('A automação já está em execução.')
+            if config.get('queueOnly') or config.get('rankedSelection'):
+                workflow='manual' if config.get('queueOnly') else 'automated'
+                for did in config['destination_ids']:
+                    destination=Destinations(self.op).get(uid,tid,did,tx)
+                    if not permits(destination,{'workflow':workflow}):
+                        raise ValueError('Este grupo está usando outro modo.')
             usage=tenant.collection('usage').document('automation-'+now().strftime('%Y-%m-%d'))
             day=usage.get(transaction=tx).to_dict() or {}
             if day.get('runs',0)>=self.p.features(tid,tx)['limits'].get('automation_runs_day',100):raise ValueError('Orçamento diário de execuções atingido.')
@@ -82,7 +89,9 @@ class Automations:
             state=schedule.get(transaction=tx).to_dict() or {}
             control=tenant.collection('settings').document('distribution').get(transaction=tx).to_dict() or {'paused':True}
             if not current['enabled'] or current['revision']!=config['revision'] or state.get('fence')!=fence or control.get('paused',True):raise ValueError('Automação pausada ou alterada durante a execução.')
-        result={'at':now(),'automationId':aid,'actor':uid,'queued':0,'duplicates':0,'rejected':0,'errors':0,'attempted':0,'simulated':True,'real_delivery':False}
+        result={'at':now(),'automationId':aid,'actor':uid,'queued':0,'duplicates':0,'rejected':0,'errors':0,'attempted':0,'simulated':True,'real_delivery':False,'reasons':{}}
+        def note(reason):
+            result['reasons'][reason]=result['reasons'].get(reason,0)+1
         consumed=None
         try:
             if config.get('queueOnly'):
@@ -90,7 +99,12 @@ class Automations:
                     result['queued']=self.queue.promote_group_queue(uid,tid,config['destination_ids'][0],aid,guard,config['max_per_run'])
                 query=None
             elif config['source']=='scout':
-                if config.get('collectOnRun',True):Scout(self.op).search(uid,tid,config['scout_profile_id'],automatic=True)
+                if config.get('collectOnRun',True):
+                    found=Scout(self.op).search(uid,tid,config['scout_profile_id'],automatic=True)
+                    result['rejected']+=found.get('rejected',0)
+                    result['invalid']=found.get('invalid',0)
+                    if found.get('rejected'):result['reasons']['Filtros da busca']=found['rejected']
+                    if found.get('invalid'):result['reasons']['Dados incompletos da Shopee']=found['invalid']
                 collection=tenant.collection('scoutCandidates')
                 query=collection.where(filter=firestore.FieldFilter('profileId','==',config['scout_profile_id'])).order_by('foundAt',direction='DESCENDING').order_by('__name__')
                 if config.get('rankedSelection'):
@@ -109,7 +123,12 @@ class Automations:
                 self.p.actor_active(uid)
                 consumed={'id':row.id,'offset':0};item=row.to_dict()
                 _,failed=explain(item,model)
-                if failed or (config['niches'] and normalized(item.get('niche','')) not in {normalized(n) for n in config['niches']}):result['rejected']+=1;continue
+                outside_niche=config['niches'] and normalized(item.get('niche','')) not in {normalized(n) for n in config['niches']}
+                if failed or outside_niche:
+                    result['rejected']+=1
+                    for reason in failed:note(reason)
+                    if outside_niche:note('Nicho fora das preferências')
+                    continue
                 if config['source']=='scout':
                     # Preparing a draft is allowed by this explicit automation consent;
                     # final simulation still waits for review when configured.
@@ -117,7 +136,10 @@ class Automations:
                     def validate(tx):guard(tx)
                     validate(self.db.transaction())
                     approval=Scout(self.op).approve(uid,tid,[row.id],guard=guard,refresh=config.get('rankedSelection',False))['results'][0]
-                    if approval['status']=='error':result['errors']+=1;continue
+                    if approval['status']=='error':
+                        result['errors']+=1
+                        note('Produto não confirmado na preparação')
+                        continue
                     oid=approval['offer_id']
                 else:oid=row.id
                 destination_ids=list(dict.fromkeys(config['destination_ids']))
@@ -138,14 +160,20 @@ class Automations:
                         priority = 101 - result['attempted'] if config.get('rankedSelection') else config['priority']
                         task=self.queue.enqueue(uid,tid,models.DistributionRequest(offer_id=oid,destination_id=did,require_review=config['require_review'],
                             art=config['art'],send_photo=config.get('sendPhoto',False),format=config['format'],priority=max(0,priority)),guard=guard,automation_id=aid)
-                        if task.get('createdAt',now())<result['at']:result['duplicates']+=1
+                        if task.get('createdAt',now())<result['at']:
+                            result['duplicates']+=1
+                            note('Oferta já registrada na fila')
                         else:result['queued']+=1
-                    except ValueError:result['errors']+=1
+                    except ValueError:
+                        result['errors']+=1
+                        note('Fila indisponível para este produto ou grupo')
                     if result['attempted']>=config['max_per_run']:
                         consumed={'id':row.id,'offset':index+1 if index+1<len(destination_ids) else 0};break
                 if exhausted or result['attempted']>=config['max_per_run']:break
             if len(rows)<50 and consumed and consumed['id']==(rows[-1].id if rows else None) and consumed['offset']==0 and not consumed.get('resume'):consumed=None
-        except (ValueError,AccessDenied):result['errors']+=1
+        except (ValueError,AccessDenied):
+            result['errors']+=1
+            note('Busca ou operação temporariamente indisponível')
         @firestore.transactional
         def finish(tx):
             state=schedule.get(transaction=tx).to_dict() or {}

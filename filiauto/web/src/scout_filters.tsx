@@ -32,6 +32,10 @@ const orders = [
   ['rating', 'Melhores avaliações'],
 ]
 
+export function scoutOrderLabel(order?:string) {
+  return orders.find(([id])=>id===(order==='popularity'?'sales':order))?.[1]||orders[0][1]
+}
+
 export function ScoutFilters({value, change, requireNiche=false,collapseExtras=false}:{
   value: ScoutCriteria
   change: (value: ScoutCriteria) => void

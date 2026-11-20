@@ -1,3 +1,7 @@
+## Controles simplificados e landing (20/11/2026)
+
+Modo único por grupo, lote finito ou contínuo em Ofertas manuais, preferências recolhidas na Automação e landing reconstruída. 36 testes, 3 reexecutados, build e navegador passaram com emuladores e grupo demonstrativo. A alegação de superioridade no título requer validação antes de uma publicação comercial.
+
 ## Operação manual e garimpo automático separados (20/11/2026)
 
 Ofertas manuais, Garimpo e Automação agora têm destinos claros no menu. A fila persistente registra origem e fluxo. Consultas, comandos e agendamentos mantêm o recorte por grupo. Integrações passou para Configurações. Mensagem padrão distingue preço único, preço anterior verificado e faixa confirmada. Build, navegador e 41 testes de backend passaram. Sem disparos externos.

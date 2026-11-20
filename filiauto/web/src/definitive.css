@@ -73,3 +73,31 @@
 .automation-kpis>div{background:#221b30;border-radius:9px;padding:10px}
 .automation-kpis strong,.automation-kpis small{display:block}
 .automation-kpis strong{color:#ceafff;margin-bottom:4px}
+
+.offers-reference{max-width:1240px;width:100%}
+.operation-summary{display:grid;gap:12px}
+.operation-group{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:12px}
+.operation-group label{margin:0}
+.operation-state{padding-top:14px;border-top:1px solid var(--line)}
+.operation-state strong{font-size:1.3rem}
+.operation-state small{display:block;margin-top:4px;color:var(--muted)}
+.operation-state p{margin:0;font-size:.86rem;color:var(--muted)}
+.operation-facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:0}
+.operation-facts div{padding:10px 12px;background:#1e1b29;border-radius:9px}
+.operation-facts dt,.operation-caption{color:var(--muted);font-size:.86rem}
+.operation-facts dd{margin:4px 0 0;font-weight:650}
+.operation-summary .operation-pill{border-radius:24px;display:flex;align-items:center;justify-content:center;gap:7px}
+.operation-start{color:#16131d;background:#f0edf6;border:1px solid transparent;min-height:44px;font-weight:700}
+.operation-start:not(:disabled):hover{background:#ddcaff}
+.operation-caption{text-align:center}
+.operation-preferences{border:1px solid var(--line);border-radius:12px;padding:14px}
+.operation-menu summary{list-style:none;display:inline-grid;place-items:center;min-width:44px;min-height:44px;color:var(--muted);cursor:pointer}
+.operation-menu summary::-webkit-details-marker{display:none}
+.operation-menu:not([open]){float:right;margin:0}
+.operation-menu[open]{border:1px solid var(--line);border-radius:8px;padding:0 8px 8px}
+@media(max-width:560px){.operation-facts{grid-template-columns:1fr}.operation-state{align-items:flex-start;gap:10px}.operation-state p{text-align:right}}
+
+@media(min-width:1080px){
+ .operation-wide{grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start}
+ .operation-wide>:not(.operation-summary,.operation-queue){grid-column:1/-1}
+}
