@@ -6,7 +6,7 @@ from tests import test_web_whatsapp as web_harness
 from server import models
 from server.groups import Groups, GroupInput
 from server.distribution import Distribution
-from server.local_delivery import prepare, authorize
+from server.local_delivery import DispatchRejected, prepare, authorize
 from server.repository import AccessDenied, now
 
 
@@ -384,6 +384,31 @@ class LocalDeliveryTest(unittest.TestCase):
             raise ValueError('Paused before transport')
         dist,job=self.queue(group,oid,transport);dist.tick(tenant_id=self.ta,actor=uid)
         self.assertNotIn('dispatchAttemptedAt',dist.job(uid,self.ta,job['id']))
+
+    def test_gateway_rejection_releases_group_for_a_different_offer(self):
+        uid, _, group, oid = self.fixture()
+        reason = 'O grupo não estava disponível para publicação.'
+
+        def transport(job):
+            prepare(self.operations, job)
+            if job['offerId'] == oid:
+                raise DispatchRejected(reason)
+            return {'state': 'sent', 'transport_accepted': True}
+
+        dist, job = self.queue(group, oid, transport)
+        self.assertTrue(dist.tick(tenant_id=self.ta, actor=uid))
+        rejected = dist.job(uid, self.ta, job['id'])
+        self.assertEqual((rejected['state'], rejected['error']), ('review', reason))
+        self.assertNotIn('dispatchAttemptedAt', rejected)
+        group_ref = self.repo.db.collection('tenants').document(self.ta).collection('destinations').document(group['id'])
+        self.assertNotIn('leaseUntil', group_ref.collection('settings').document('dispatch').get().to_dict())
+        self.assertEqual(list(group_ref.collection('productPublications').stream()), [])
+        second = self.operations.save_draft(uid, self.ta, models.Draft(
+            name='Outra oferta', price_cents=1590, url='https://shopee.com.br/product/1/3', niche='Casa'))
+        next_job = dist.enqueue(uid, self.ta, models.DistributionRequest(
+            offer_id=second['id'], destination_id=group['id'], require_review=False))
+        self.assertTrue(dist.tick(tenant_id=self.ta, actor=uid))
+        self.assertEqual(dist.job(uid, self.ta, next_job['id'])['state'], 'sent')
 
     def test_prepared_automation_creates_local_job_after_explicit_consent(self):
         from server.automations import Automations

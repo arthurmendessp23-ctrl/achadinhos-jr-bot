@@ -10,7 +10,7 @@ from . import models
 from .destinations import Destinations,evaluate,message,open_window,publication_capacity,workflow_settings
 from .operations import identifier
 from .repository import now,key,AccessDenied
-from .local_delivery import allowed
+from .local_delivery import DispatchRejected, allowed
 from .scout_niches import classify,known as known_niche
 from .shopee import RequestWait
 
@@ -452,7 +452,9 @@ class Distribution:
         lane=group.collection('settings').document('dispatch').get().to_dict() or {}
         if lane.get('leaseUntil',current)>current:
             running=self.db.collection('distributionJobs').document(lane['jobId']).get().to_dict() or {}
-            return {**output,'status':'sending' if running.get('state')=='running' else 'waiting_transport'}
+            sending=running.get('state')=='running'
+            return {**output,'status':'sending' if sending else 'waiting_transport',
+                    'reservation_until':lane['leaseUntil'],'previous_uncertain':running.get('state')=='unknown'}
         control=tenant.collection('settings').document('distribution').get().to_dict() or {}
         root=self.group_queue(tid,did,workflow)
         pending=root.where(filter=firestore.FieldFilter('state','==','pending')).order_by('dueAt').order_by('priority',direction='DESCENDING').limit(500).get()
@@ -998,6 +1000,26 @@ class Distribution:
                     tx.update(ref,{'state':receipt['state'],'receipt':receipt,'completedAt':confirmed,'real_delivery':False})
                     tx.create(self.db.collection('tenants').document(job['tenantId']).collection('audit').document(),{'actor':job['actor'],'action':'distribution.'+receipt['state'],'resource':row.id,'at':firestore.SERVER_TIMESTAMP})
                 finish(self.db.transaction())
+            except DispatchRejected as error:
+                reason=str(error)
+                @firestore.transactional
+                def reject(tx):
+                    current=ref.get(transaction=tx).to_dict() or {}
+                    if current.get('state')!='running' or current.get('fence')!=token:return
+                    tenant=self.db.collection('tenants').document(current['tenantId'])
+                    group=tenant.collection('destinations').document(current['destinationId'])
+                    lane_ref=group.collection('settings').document('dispatch')
+                    publication=group.collection('productPublications').document(publication_key(current['snapshot']))
+                    lane=lane_ref.get(transaction=tx).to_dict() or {}
+                    ledger=publication.get(transaction=tx).to_dict() or {}
+                    if lane.get('jobId')!=row.id or lane.get('fence')!=token or ledger.get('jobId')!=row.id or ledger.get('fence')!=token:
+                        return
+                    tx.update(lane_ref,{'jobId':firestore.DELETE_FIELD,'fence':firestore.DELETE_FIELD,'leaseUntil':firestore.DELETE_FIELD})
+                    if ledger.get('previous'):tx.set(publication,ledger['previous'])
+                    else:tx.delete(publication)
+                    tx.update(ref,{'state':'review','error':reason,'dispatchAttemptedAt':firestore.DELETE_FIELD})
+                    tx.create(tenant.collection('audit').document(),{'actor':current['actor'],'action':'distribution.rejected','resource':row.id,'at':firestore.SERVER_TIMESTAMP})
+                reject(self.db.transaction())
             except (ValueError,AccessDenied,OSError):
                 @firestore.transactional
                 def uncertain(tx):

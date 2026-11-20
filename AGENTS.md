@@ -1,5 +1,7 @@
 ## Central de automações Pro
 
+- No transporte local, libere a reserva imediatamente só com recusa anterior à chamada de envio confirmada pelo gateway, validando sessão, revisão e fence. Falha ambígua continua sem repetição automática. Nunca exponha erros brutos do SDK, QR, mensagens ou destinatários nos diagnósticos.
+
 - A central usa o destino ativo como vínculo exclusivo e reaproveita a rotina canônica `group-automation`, o worker, o avanço de busca e as filas separadas por operação. Criação pausada e limite administrativo são validados na transação de grupos. Não criar um processo por grupo nem criar uma segunda rotina para um destino gerenciado.
 - Mudanças de estado são por grupo e exigem versão atual. Expiração dos benefícios Pro mantém preferências, fila e histórico, bloqueia despachos e pausa a rotina no agendador. A retomada exige início explícito após a regularização.
 - Teste dirigido em `filiauto/tests/test_automation_center.py`. Aceitação no Chrome sem capturas em `filiauto/tools/check_automations_center.py`, com reinicialização opcional só do backend de desenvolvimento.

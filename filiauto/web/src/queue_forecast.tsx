@@ -11,6 +11,8 @@ export type Schedule = {
   advance_ids: string[]
   advance_blockers?: Record<string,string>
   expedited_id?: string|null
+  reservation_until?: string
+  previous_uncertain?: boolean
 }
 
 const states: Record<string,string> = {
@@ -43,7 +45,10 @@ export function QueueForecast({schedule, offset}:{schedule:Schedule;offset:numbe
   },[next,schedule.status])
   const remaining=next?Math.max(0,Math.ceil((Date.parse(next)-clock-offset)/1000)):0
   if(schedule.status!=='scheduled'||!next) {
-    return <div className="queue-forecast"><p role="status">{states[schedule.status]||states.empty}</p></div>
+    return <div className="queue-forecast"><p role="status">
+      {schedule.previous_uncertain?'A tentativa anterior ficou sem confirmação. Confira o histórico e o grupo.':states[schedule.status]||states.empty}</p>
+      {schedule.reservation_until&&<small>Reserva do envio até {predictedTime(schedule.reservation_until,schedule.timezone,schedule.server_time)}</small>}
+    </div>
   }
   const display=[Math.floor(remaining/3600),Math.floor(remaining/60)%60,remaining%60]
     .map(value=>String(value).padStart(2,'0')).join(':')

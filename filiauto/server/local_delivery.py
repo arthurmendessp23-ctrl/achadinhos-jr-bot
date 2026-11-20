@@ -3,6 +3,10 @@ from .repository import AccessDenied, now
 from .group_operation import permits
 
 
+class DispatchRejected(ValueError):
+    """The local gateway confirmed that it did not call the send API."""
+
+
 def authorize(op, uid, tid, destination, tx=None):
     if op.platform.profile.name != 'development':
         raise ValueError('Envio WhatsApp Web disponível somente no desenvolvimento local.')

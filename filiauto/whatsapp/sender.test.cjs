@@ -1,6 +1,6 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {sendOffer}=require('./sender.cjs');
+const {sendOffer,PreflightError}=require('./sender.cjs');
 function setup(){
  const calls=[];const value={revision:'a'.repeat(32),request_id:'b'.repeat(32)+':'+ 'c'.repeat(32),recipient:'123456789@g.us',message:'Produto R$ 10 https://shopee.com.br/product/1/2'};
  const entry={revision:value.revision,ready:true,client:{getState:async()=> 'CONNECTED',getChatById:async id=>({id:{_serialized:id},isGroup:true}),sendMessage:async(...args)=>{calls.push(args);return {id:{}};}}};
@@ -18,7 +18,14 @@ test('stale revision, private recipient, read-only group and disconnection canno
 });
 test('ambiguous provider exception is never automatically repeated',async()=>{
  const x=setup();let attempts=0;x.entry.client.sendMessage=async()=>{attempts++;throw Error('uncertain')};
- await assert.rejects(sendOffer(x.entry,x.value));await assert.rejects(sendOffer(x.entry,x.value));assert.equal(attempts,1);
+ await assert.rejects(sendOffer(x.entry,x.value),error=>!(error instanceof PreflightError));
+ await assert.rejects(sendOffer(x.entry,x.value));assert.equal(attempts,1);
+});
+test('group lookup rejection is distinct from a send with unknown result',async()=>{
+ const x=setup();
+ x.entry.client.getChatById=async()=>{throw Error('private provider details')};
+ await assert.rejects(sendOffer(x.entry,x.value),{name:'Error',message:'group_unavailable'});
+ assert.equal(x.calls.length,0);
 });
 test('PNG uses caption without mutating commercial message',async()=>{
  const x=setup();x.value.media='iVBORw0KGgoAAA==';

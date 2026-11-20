@@ -1,3 +1,9 @@
+## Reserva de envio após recusa do WhatsApp
+
+O diagnóstico local encontrou três tentativas com foto sem confirmação, com cerca de um segundo entre a reserva e a falha. A versão anterior descartava o motivo retornado pelo adaptador e mantinha a reserva mesmo para recusas anteriores ao envio. O histórico antigo não informa em que etapa essas três falhas ocorreram.
+
+O adaptador diferencia recusas comprovadas antes da chamada de publicação e resultados ambíguos. Recusas comprovadas liberam a reserva e deixam a oferta em revisão com o motivo. A fila informa até quando a reserva está ativa e sinaliza resultado incerto. Ofertas incertas continuam bloqueadas para repetição automática. Validação com transporte simulado.
+
 ## Automações independentes do Pro
 
 A central reúne rotinas por grupo, com indicadores, preferências, previsão e links para fila e histórico. Cadastre o grupo em Meus grupos e use **Automações → Adicionar automação**. A rotina nasce pausada. A cota é administrativa e uma rotina por grupo é validada no backend. Pausar ou remover conserva as ofertas e o histórico. A perda do Pro bloqueia despachos e pausa as rotinas preservadas quando o agendador as processa.

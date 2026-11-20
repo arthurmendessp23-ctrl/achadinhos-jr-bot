@@ -13,8 +13,17 @@ from google.cloud import firestore
 from fastapi import Depends
 from pydantic import Field
 from .models import Command
+from .local_delivery import DispatchRejected
 from .repository import AccessDenied,now
 from .operations import identifier
+
+REJECTIONS = {
+    'disconnected': 'O WhatsApp estava desconectado antes do envio.',
+    'group_unavailable': 'O grupo não estava disponível para publicação. Confira o acesso e a permissão de postar no grupo.',
+    'invalid_message': 'A mensagem foi recusada antes do envio. Confira o texto da oferta.',
+    'invalid_media': 'A fotografia foi recusada antes do envio. Revise a imagem da oferta.',
+    'invalid_request': 'A solicitação de envio foi recusada pelo serviço local.',
+}
 
 
 class Connect(Command):
@@ -167,6 +176,7 @@ class WebRunner:
         if not done.wait(45):
             box['expired']=True
             raise ValueError('Resultado incerto; confira o grupo antes de qualquer nova tentativa.')
+        if box.get('rejected'):raise DispatchRejected(box['rejected'])
         if box.get('error'):raise ValueError('Envio não confirmado. Sem repetição automática.')
         return box['receipt']
 
@@ -228,8 +238,12 @@ class WebRunner:
                 pending=self.receipts.pop(event['request_id'],None)
                 if pending:
                     done,box,session_key,revision=pending
-                    if event.get('key')!=session_key or event.get('revision')!=revision or event.get('state')!='sent':box['error']=True
-                    else:box['receipt']={'id':event['request_id'],'state':'sent','real_delivery':False,'transport_accepted':True}
+                    if event.get('key')!=session_key or event.get('revision')!=revision:box['error']=True
+                    elif event.get('state')=='rejected' and event.get('reason') in REJECTIONS:
+                        box['rejected']=REJECTIONS[event['reason']]
+                    elif event.get('state')=='sent':
+                        box['receipt']={'id':event['request_id'],'state':'sent','real_delivery':False,'transport_accepted':True}
+                    else:box['error']=True
                     done.set()
                 continue
             try:self.service.event(event)
