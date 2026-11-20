@@ -1,3 +1,9 @@
+## Estado atual da homologação
+
+- QR, sessão e envio local via WhatsApp Web têm implementação experimental. Validação de entrega ponta a ponta, estabilidade, elegibilidade e autorização comercial de grupos com o fornecedor permanecem pendentes. O bot privado externo está pendente; o fluxo atual é simulado. Sub ID precisa ser incluído na geração do link pela Shopee.
+- Shopee e IA precisam de credenciais autorizadas do cliente para ensaio externo. O catálogo, os relatórios e as respostas de limitação testados com fixtures demonstram contrato local. Preço anual, cotas comerciais definitivas, PSP, piloto, jurídico e infraestrutura de produção estão pendentes.
+- A branch padrão remota `main` continua sendo a do Achadinhos JR. Para o Filiauto, abra [codex/filiauto](https://github.com/arthurmendessp23-ctrl/achadinhos-jr-bot/tree/codex/filiauto). As seções abaixo preservam o histórico.
+
 ## Limites de validação da especificação definitiva
 
 - Publicação autorizada, foto e reconexão de uma conta real no WhatsApp, consulta Shopee com credencial própria e disponibilidade de metadados exigem homologação externa. Bot privado externo permanece dependente de transporte autorizado. Google OAuth depende de configuração oficial.

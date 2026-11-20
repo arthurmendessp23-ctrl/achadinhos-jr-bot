@@ -1,3 +1,7 @@
+## Documentação e branch de entrega
+
+O Filiauto é publicado em `codex/filiauto`. O GitHub abre `main`, que contém o Achadinhos JR. Mantenha o [README do Filiauto](filiauto/README.md) e o [guia de instalação](filiauto/INSTALL.md) como referência de uso e configuração atuais. Os documentos de planejamento conservam contexto histórico. Confira o [checkpoint](docs/CHECKPOINT_FILIAUTO.md) para decisões posteriores e não interprete referências visuais como estado de integrações.
+
 ## Finalidade do produto e fila manual
 
 `scout_niches` é o classificador comum. Preserve a precedência da finalidade específica, das categorias textuais quando fornecidas e da evidência de tipo. Campos do contrato Shopee continuam restritos à seleção validada. Nunca atribua nomes a IDs de categoria sem taxonomia homologada. IA de Garimpo tem opt-in próprio, cache por evidência e orçamento BYOK existente. A sugestão não libera produto incerto nem altera preço, link ou fila.
@@ -44,13 +48,13 @@ Ofertas manuais e Automação usam a mesma infraestrutura de fila e mantêm flux
 
 O usuário removeu a alternativa Meta da interface e autorizou implementar/testar envio automático local via whatsapp-web.js. Isso substitui o veto anterior à implementação do transporte, não autoriza disparos de teste para destinatários não especificados. Não executar mensagens externas nesta validação. Cada grupo exige local_sending + consent explícitos, desligados por padrão; vincular QR nunca ativa envio. local_delivery.py revalida tenant/owner/sessão/grupo/fence/pausa/conteúdo e reserva dispatchAttemptedAt antes do IPC. Resultado incerto nunca repete. sent significa aceito pelo aparelho, não entregue/lido; real_delivery continua false sem ACK comprovado. Worker acompanha conexão numa thread independente; quatro serviços preservados. Sessões/QR permanecem privados, sem capturas/logs. Meta removida da UI; contratos históricos internos/dados não foram apagados. Fontes visuais permanecem docs/referencias-visuais/. Resultado corrente no topo de PROGRESSO/CHECKPOINT.
 
-## Atualização vigente — WhatsApp Web local e Integrações (19/11/2026)
+## WhatsApp Web local e Integrações
 
-Pedido posterior autoriza adaptação local de whatsapp-web.js (não oficial), sem reutilizar sessão Achadinhos, sem envios e sem equiparar consentimento do dono à aprovação do fornecedor. Cloud API é alternativa. Nova área Integrações na sidebar foi explicitamente solicitada e substitui a restrição anterior de exatamente sete áreas. WhatsApp/Shopee/IA ficam em Integrações; marca/mensagens/segurança em Configurações. Referências integrais em docs/REFERENCIAS_DEFINITIVAS.md e imagens em docs/referencias-visuais/. Prioridade continua funcionamento antes de refinamento.
+WhatsApp/Shopee/IA ficam em Integrações. Marca, mensagens e segurança ficam em Configurações. WhatsApp Web por QR é experimental e somente no desenvolvimento. A Cloud API não é oferecida na interface atual. O consentimento do proprietário não equivale à homologação pelo fornecedor. Referências históricas em docs/REFERENCIAS_DEFINITIVAS.md e docs/referencias-visuais/.
 
-Node gateway stdio do worker, sem comandos de envio, sessões em volume whatsapp-state privado do worker (não fazer backup/ler/imprimir seus arquivos); QR/número/inventário cifrados no Firestore, leitura apenas owner, TTL e revisão. Nunca registrar QR ou capturar telas que o contenham. Banco/owner/MFA preservados, quatro serviços. Estado real em PROGRESSO/CHECKPOINT. Não marcar conexão do número real ou publicação comprovada sem escaneamento/retorno real. Não gerar QR de exemplo como se real.
+Gateway Node via stdio privado do worker. A distribuição por aparelho só é elegível no desenvolvimento, com vínculo, grupo e consentimento revalidados. Testes continuam simulados sem autorização externa específica. Sessões ficam em volume whatsapp-state, separado do legado e fora dos backups. QR, número e inventário são cifrados no Firestore. Nunca registre o QR, as sessões ou dados dos grupos. Diferencie aceite pelo aparelho de confirmação de entrega. O bot privado permanece simulado.
 
-## Prioridade vigente — reconstrução operacional aprovada (19/11/2026)
+## Histórico — reconstrução operacional aprovada (19/11/2026)
 
 Pedido integral em docs/PEDIDO_RECONSTRUCAO_OPERACIONAL.md. Substitui a prioridade anterior: núcleo funcional → automação → complementos → experiência → preparação comercial. Achadinhos é referência comportamental, nunca importar seus módulos/configurações. Operação autorizada com credenciais próprias cadastradas no painel; testes externos somente com consentimento específico. Sem envios/cobranças/despesas/produção. Não solicitar segredos no chat. Sete páginas e segurança preservadas. Esta execução reconstrói Ofertas com backend persistente; docs/PROGRESSO_FILIAUTO.md registra o estado real, sem declarar integrações homologadas. Nova demo em namespace demoSessions e arquivos demo separados, nunca tenants/results/billing; PNG usa compositor real, sessão HttpOnly própria, sem login ou credenciais reais.
 
@@ -68,7 +72,7 @@ Pedido integral em docs/PEDIDO_RECONSTRUCAO_OPERACIONAL.md. Substitui a priorida
 
 ## Histórico técnico preservado
 
-## Direção vigente — especificação definitiva (19/11/2026)
+## Histórico — especificação definitiva (19/11/2026)
 
 Leia docs/ESPECIFICACAO_DEFINITIVA_FILIAUTO.md (integral e prioritária para produto). Sete páginas: Início, Meus grupos, Garimpo, Ofertas, Criar arte, Resultados, Configurações. Somente tema escuro; Gratuito permanente e Filiauto Pro demonstrativo 29,90/mês, trial 3 dias, anual a definir. Bot privado: 1 oferta / 2 arte. Preservar proprietário/MFA, históricos/snapshots/dados e engenharia interna necessária. Trechos anteriores incompatíveis abaixo são históricos/superados, não requisitos ativos. Sem screenshots, subagentes, envios reais, cobranças ou produção.
 

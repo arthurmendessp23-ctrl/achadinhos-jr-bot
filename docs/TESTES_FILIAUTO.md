@@ -1,3 +1,8 @@
+## Instalação documentada
+
+- Verificação em Docker Engine 29.9.3 e Compose v5.7.0. `config --quiet` passou. Projeto isolado `filiauto-docs-check`, com volumes próprios, subiu os quatro serviços usando as imagens locais e portas alternativas. A API respondeu no host e todos os serviços informaram healthcheck saudável.
+- `pip check`, seis testes Node dos emuladores e build TypeScript/Vite passaram. O projeto de verificação foi encerrado preservando volumes. Nenhuma publicação externa, chamada comercial ou checkout foi realizado nesta revisão de documentação.
+
 ## Classificação por finalidade e controles da fila manual
 
 - 44 casos distintos passaram entre a regressão e as reexecuções dirigidas. O classificador anterior aceitou o título relatado de depilação. O novo rejeitou esse título no nicho Cozinha, brinquedos e itens de alimentação infantil. Panela de uso culinário e teclado foram aceitos. Tênis, xampu e colchão continuaram fora de Tecnologia. As respostas de categoria, atributos e IA foram simuladas.

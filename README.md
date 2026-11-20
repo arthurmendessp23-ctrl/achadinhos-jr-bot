@@ -2,6 +2,10 @@
 
 Painel de ofertas, bot de WhatsApp e extensões de Chrome para leitura de anúncios da Shopee e criação de artes de Story.
 
+## Filiauto
+
+O Filiauto tem aplicação e Docker Compose próprios. A versão atual está na [branch codex/filiauto](https://github.com/arthurmendessp23-ctrl/achadinhos-jr-bot/tree/codex/filiauto). Consulte o [README do Filiauto](filiauto/README.md) para instalar e acessar o sandbox na porta 8769.
+
 ## Executar com Docker
 
 **Pré-requisitos:** Docker com Compose, um projeto Firebase com Cloud Firestore Standard criado em modo nativo e credenciais para o processo do bot.
