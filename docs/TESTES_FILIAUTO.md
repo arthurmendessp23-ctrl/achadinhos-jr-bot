@@ -1,3 +1,9 @@
+## Modelo de mensagem Pro e reserva preventiva (20/11/2026)
+
+- 38 testes de modelos, leitura, bot privado, fila, Garimpo e limites de IA passaram. Na rodada final, quatro verificações passaram, incluindo trial Pro com retorno ao Gratuito preservando a configuração. Total de 39 casos distintos.
+- O cenário de Garimpo passou por duas páginas com repetidos e itens excluídos, preencheu a fila usando o modelo do grupo e repôs a reserva enquanto ainda havia uma tarefa pendente. A segunda publicação permaneceu bloqueada pelo intervalo. O teste de 429 comprovou cache de espera e texto local sem nova chamada.
+- Build TypeScript/Vite e jornada no Chrome aprovados. A jornada confirmou bloqueio no Gratuito, teste Pro no sandbox, formatação da prévia, persistência após recarga e layout móvel. Catálogo, bot e transporte foram simulados. Nenhuma cobrança ou publicação externa foi realizada.
+
 ## Garimpo automático por nicho (20/11/2026)
 
 - 33 testes dirigidos em Docker passaram. Dois foram reexecutados após ampliar as verificações de cota, fila abastecida e pausa. O teste do motor usa primeira página com produto já publicado, calçado incompatível e produto acima do preço. A segunda página prepara duas ofertas de cozinha sem aprovação individual, com ordem por vendas e preservação das tarefas legadas. Cobre retomada com nova instância, falha temporária, preço revalidado, confirmação simulada, cota e pausa.

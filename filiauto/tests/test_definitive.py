@@ -35,12 +35,18 @@ class DefinitiveTest(unittest.TestCase):
   ids=self.pro();billing=Billing(self.repo);ref=billing.subscription(self.ta);sub=ref.get().to_dict()
   self.assertAlmostEqual((sub['trial_end']-now()).total_seconds()/86400,3,places=3)
   self.assertTrue(self.repo.features(self.ta)['features']['automations'])
+  model='/workspaces/'+self.ta+'/message-preference'
+  body='Texto do teste Pro: {nome}\n{link}'
+  self.assertEqual(self.call(model,{'body':body},'PUT').status_code,200)
   offer=self.operations.save_draft(self.a['localId'],self.ta,models.Draft(name='Preservar oferta',price_cents=1990))
   ref.update({'trial_end':now()-timedelta(seconds=1)})
   self.assertFalse(self.repo.features(self.ta)['features']['automations']);self.assertTrue(self.repo.features(self.ta)['features']['offers'])
   self.assertEqual(self.operations.draft(self.a['localId'],self.ta,offer['id'])['price_cents'],1990)
   self.assertEqual(billing.portal(self.a['localId'],self.ta)['free_fallback']['id'],ids['free_plan_id'])
   self.assertEqual(ref.get().to_dict()['plan_snapshot']['id'],ids['pro_plan_id'])
+  self.assertFalse(self.call(model,method='GET').json()['enabled'])
+  self.assertEqual(self.call(model,{'body':body,'revision':1},'PUT').status_code,404)
+  self.assertEqual(self.repo.db.collection('tenants').document(self.ta).collection('messagePreferences').document('default').get().to_dict()['body'],body)
  def test_seed_archives_for_new_keeps_snapshots_and_is_create_once(self):
   old=self.repo.db.collection('plans').document('f'*32);old.set({'name':'Histórico','active':True,'version':4,'monthly_cents':5990})
   self.repo.control.document('commercial').set({'published_plan_ids':[old.id],'support_whatsapp':'5511999990000'})

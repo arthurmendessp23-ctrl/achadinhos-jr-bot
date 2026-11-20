@@ -527,8 +527,9 @@ class Distribution:
             usage=day.get(transaction=tx).to_dict() or {}
             if usage.get('requests',0)>=self.p.features(tid,tx)['limits'].get('distribution_requests_day',1000):raise ValueError('Limite diário de tarefas atingido.')
             from .templates import Templates
-            snapshot=Templates(self.op).presentation(uid,tid,canonical,current,tx)
-            if not automation_id and canonical.get('message'):snapshot['message']=canonical['message']
+            snapshot=Templates(self.op).presentation(uid,tid,canonical,current,tx,group=did)
+            explicit=not automation_id and canonical.get('message') and not canonical.get('messageGenerated')
+            if explicit:snapshot['message']=canonical['message']
             for mid in {snapshot.get('photo_asset'),snapshot.get('logo_asset')}-{None}:
                 meta=tenant.collection('media').document(mid).get(transaction=tx).to_dict()
                 if not meta or meta.get('state','active')!='active':raise ValueError('Mídia indisponível.')
@@ -537,7 +538,7 @@ class Distribution:
                 'priority':data.priority,'snapshot':snapshot,'offerRevision':offer['updatedAt'],'destinationRevision':current['revision'],
                 'request':data.model_dump(mode='json'),'message':snapshot['message'],
                 'simulated':dest['channel']=='simulation','real_delivery':False,'fence':secrets.token_hex(16),'attempts':0,'automationId':automation_id,
-                **({'operatorMessage':canonical['message']} if not automation_id and canonical.get('message') else {})}
+                **({'operatorMessage':canonical['message']} if explicit else {})}
             value['expiresAt']=expires
             value['groupBinding']=self.queue_binding(current)
             value['workflow']=workflow
@@ -580,9 +581,9 @@ class Distribution:
                 if not check['rules_accepted']:raise ValueError('Revise a oferta: '+'; '.join(check['rejected_reasons']))
                 offer=self.op.collection(uid,tid,'offers').document(data['offerId']).get(transaction=tx).to_dict()
                 from .templates import Templates
-                snapshot=Templates(self.op).presentation(uid,tid,offer,dest,tx)
-                if data.get('operatorMessage') and data['offerRevision']==offer['updatedAt']:
-                    snapshot['message']=data['operatorMessage']
+                snapshot=Templates(self.op).presentation(uid,tid,offer,dest,tx,group=data['destinationId'])
+                if data['offerRevision']==offer['updatedAt']:
+                    snapshot['message']=data.get('operatorMessage') or data['message']
                 retry_count=data.get('retries',0)+int(action=='retry')
                 due=max(now().replace(second=0,microsecond=0),__import__('datetime').datetime.fromisoformat(data['request']['scheduled_at']) if data['request'].get('scheduled_at') else now().replace(second=0,microsecond=0))
                 if action=='retry':due=max(due,now()+timedelta(seconds=min(900,30*2**min(retry_count-1,5))))

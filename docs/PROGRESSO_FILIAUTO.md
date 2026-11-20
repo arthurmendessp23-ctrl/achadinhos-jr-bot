@@ -1,3 +1,10 @@
+## Modelo de mensagem Pro e reserva preventiva (20/11/2026)
+
+- Modelo padrão e override por grupo em Configurações, com revisão otimista, variáveis e prévia renderizada pelo servidor. Pro e trial ativo podem salvar. Gratuito continua com geração padrão e pode corrigir textos individuais. Após perda do benefício, a configuração permanece e o padrão do Filiauto é aplicado a novas gerações.
+- Leitura, Ofertas manuais, Garimpo, Automação e bot privado simulado compartilham a renderização. A fila dá preferência ao texto explicitamente editado quando aplicável. Ofertas existentes não são regravadas e tarefas conservam o snapshot da mensagem. A prévia só usa imagem e dados de demonstração.
+- A reserva interna é de até 30, limitada pelo máximo diário e pelo horizonte de validade. Abaixo ou no meio da reserva, o worker inicia reabastecimento. Rodadas com resultados parciais voltam em 30 s. Rodadas vazias, indisponibilidade e cota têm esperas distintas. A Shopee usa o contrato já validado no adaptador e os filtros comerciais complementares são locais.
+- Sugestões de texto continuam sob demanda com chave do cliente, cache, limites de chamadas e tokens e espera compartilhada após 429. O Garimpo mantém classificação local e reaproveita candidatos persistidos, sem chamadas pagas de IA em segundo plano.
+
 ## Motor de Garimpo automático por nicho (20/11/2026)
 
 - Diagnóstico no emulador: os oito registros recentes do grupo observado consultavam a página 1, mesmo com `has_next` verdadeiro. A rotina consultava sempre o índice inicial e marcava o candidato com o nicho configurado sem reconhecer seu tipo. A inspeção utilizou somente estado e contagens já armazenados.

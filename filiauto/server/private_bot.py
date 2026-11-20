@@ -44,6 +44,8 @@ class PrivateBot:
             current=self.read_settings(tenant,tx)
             if current['revision']!=data.expected_revision:raise ValueError('As preferências mudaram. Atualize antes de salvar novamente.')
             for kind,rid in [('arts',data.art_template_id),('messages',data.message_template_id)]:
+                if kind=='messages' and rid!=current.get('message_template_id') and rid:
+                    self.p.require(uid,tid,'custom_messages',owner=True,write=True,tx=tx)
                 if rid:templates.get(uid,tid,kind,rid,tx)
             value={**data.model_dump(exclude={'expected_revision'}),'revision':current['revision']+1}
             tx.set(tenant.collection('settings').document('privateBot'),value)
@@ -269,6 +271,7 @@ class PrivateBot:
             if not oid:
                 fresh=self.op.lookup(uid,tid,job['link'])
                 fields={k:v for k,v in fresh.items() if k in models.Draft.model_fields}
+                fields['message']=''
                 brand=self.db.collection('tenants').document(tid).collection('settings').document('brand').get().to_dict() or {}
                 fields.update({k:v for k,v in brand.items() if k in models.Brand.model_fields})
                 from .templates import Templates,render_message
@@ -276,6 +279,7 @@ class PrivateBot:
                 preferences=job.get('preferences',{})
                 for kind,rid in [('arts',preferences.get('art_template_id')),('messages',preferences.get('message_template_id'))]:
                     if not rid or (kind=='arts' and job['mode']!='art'):continue
+                    if kind=='messages' and not self.p.features(tid)['features'].get('custom_messages',False):continue
                     template=templates.get(uid,tid,kind,rid)
                     template_versions[kind]=(rid,template['version'])
                     if kind=='arts':

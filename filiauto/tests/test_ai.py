@@ -72,6 +72,7 @@ class AITest(unittest.TestCase):
         with patch('server.ai.httpx.Client',return_value=httpx.Client(transport=httpx.MockTransport(reject))):
             limited=self.generate('Outro Fone Bluetooth').json()
         self.assertEqual(limited['mode'],'deterministic')
+        self.assertIn('espera após 429',limited['reason'])
         self.assertEqual(len(calls),2)
 
     def test_timeout_and_invalid_commercial_output_fallback(self):

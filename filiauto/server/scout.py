@@ -337,7 +337,7 @@ class Scout:
                 fields={k:fresh[k] for k in models.Draft.model_fields if k in fresh}
                 brand=tenant.collection('settings').document('brand').get().to_dict() or {}
                 fields.update({k:v for k,v in brand.items() if k in models.Brand.model_fields})
-                fields.update({'niche':p.get('niche',''),'import_key':import_key})
+                fields.update({'niche':p.get('niche',''),'import_key':import_key,'message':existing.get('message','') if existing else ''})
                 destination_revision=None
                 if p.get('destination_id'):
                     from .destinations import Destinations,evaluate

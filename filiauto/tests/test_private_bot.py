@@ -50,6 +50,8 @@ class PrivateBotTest(unittest.TestCase):
         self.assertEqual(self.client.get('/api/v1/workspaces/'+self.ta+'/private/whitelist').status_code,404)
 
     def test_option_before_link_message_reuses_offer_service_and_deduplicates(self):
+        from server.message_preferences import MessagePreferences,DraftTemplate
+        MessagePreferences(self.repo).save(self.a['localId'],self.ta,'',DraftTemplate(body='Vitrine do bot: {nome}\n{preco}\n{link}'))
         cid,pid=self.fixture();self.send(cid,'1');self.send(cid,'https://shopee.com.br/product/1/2','repeatable-event')
         self.send(cid,'https://shopee.com.br/product/1/2','repeatable-event')
         conversation=self.conversations(cid)[0];jid=conversation['busyJob']
@@ -59,6 +61,7 @@ class PrivateBotTest(unittest.TestCase):
         self.assertEqual(job['state'],'completed');self.assertFalse(job['real_delivery'])
         reply=self.conversations(cid)[0]['replies'][-1]
         self.assertIn('R$ 19,90',reply['text'])
+        self.assertIn('Vitrine do bot:',reply['text'])
         self.assertIn('https://shopee.com.br/product/1/2',reply['text'])
         self.assertIsNotNone(reply['offerId'])
 

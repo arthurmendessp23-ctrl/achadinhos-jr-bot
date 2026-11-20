@@ -47,6 +47,50 @@ class TemplatesTest(unittest.TestCase):
         with self.assertRaises(ValueError):models.Draft(name='Produto',price_cents=100,conditions={'previous_price_cents':90,'confirmed':True})
         with self.assertRaises(ValueError):self.service().save(self.a['localId'],self.ta,'messages',models.MessageTemplate(name='Variável indevida',body='{segredo}'))
 
+    def test_message_preference_owner_group_fallback_and_saved_queue(self):
+        uid=self.a['localId']
+        path='/workspaces/'+self.ta+'/message-preference'
+        body='Minha vitrine: *{nome}*\n{descricao}\n{preco}\nDe ~{preco_original}~\nCupom {cupom}\n{link}'
+        self.assertEqual(self.call(path,{'body':'Sem link'},'PUT').status_code,400)
+        response=self.call(path,{'body':body},'PUT')
+        self.assertEqual(response.status_code,200,response.text)
+        self.assertEqual(self.call(path,{'body':body},'PUT').status_code,400)
+        preview=self.call(path+'/preview',{'body':body}).json()['message']
+        self.assertIn('~R$ 89,90~',preview)
+        self.assertNotIn('Cupom',preview)
+
+        group=Destinations(self.operations).save(uid,self.ta,models.Destination(name='Grupo simulado',status='active',channel='simulation'))
+        other=Destinations(self.operations).save(uid,self.ta,models.Destination(name='Outro destino',status='active',channel='simulation'))
+        scoped=path+'?group='+group['id']
+        self.assertEqual(self.call(scoped,{'body':'Grupo: {nome}\n{link}'},'PUT').status_code,200)
+        original='https://s.shopee.com.br/exemplo?utm=valor%2Boriginal'
+        draft=models.Draft(name='Produto de teste',price_cents=1990,url=original)
+        offer=self.operations.save_draft(uid,self.ta,draft)
+        self.assertIn('Minha vitrine',offer['message'])
+        self.assertTrue(offer['messageGenerated'])
+        self.assertIn(original,offer['message'])
+        self.assertNotIn('{',offer['message'])
+        distribution=Distribution(self.operations)
+        def enqueue(oid,did):
+            return distribution.enqueue(uid,self.ta,models.DistributionRequest(offer_id=oid,destination_id=did))
+        job=enqueue(offer['id'],group['id'])
+        self.assertIn('Grupo:',job['message'])
+        self.assertIn('Minha vitrine',enqueue(offer['id'],other['id'])['message'])
+        edited=self.operations.save_draft(uid,self.ta,draft.model_copy(update={'message':'Texto individual '+original}))
+        self.assertEqual(enqueue(edited['id'],group['id'])['message'],'Texto individual '+original)
+        self.assertEqual(self.call(scoped,{'body':None,'revision':1},'PUT').status_code,200)
+        self.assertEqual(distribution.job(uid,self.ta,job['id'])['message'],job['message'])
+
+        tenant=self.repo.db.collection('tenants').document(self.ta)
+        tenant.update({'features':{'custom_messages':False}})
+        self.assertFalse(self.call(path,method='GET').json()['enabled'])
+        self.assertEqual(self.call(path,{'body':body,'revision':1},'PUT').status_code,404)
+        self.assertNotIn('Minha vitrine',self.operations.save_draft(uid,self.ta,draft)['message'])
+        tenant.update({'features':{'custom_messages':True}})
+        self.assertEqual(self.call(path,method='GET').json()['body'],body)
+        self.login(self.b)
+        self.assertEqual(self.call(path,method='GET').status_code,404)
+
     def test_offer_application_defaults_and_queue_keep_verified_product(self):
         template=self.service().save(self.a['localId'],self.ta,'arts',models.ArtTemplate(name='Eletrônicos',config=models.ArtConfig(family='eletronicos')))
         copy=self.service().save(self.a['localId'],self.ta,'messages',models.MessageTemplate(name='Texto',body='{chamada}\n{nome}\n{preco}\n{cupom}\n{link}'))

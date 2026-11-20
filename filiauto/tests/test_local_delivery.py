@@ -194,6 +194,8 @@ class LocalDeliveryTest(unittest.TestCase):
             saved=groups.save(uid,self.ta,GroupInput(**{**stopped['groupConfig'],'maximum_cents':25000,'expected_revision':stopped['revision']}),group['id'])
             started=groups.operate(uid,self.ta,group['id'],OperationInput(mode='automated',expected_revision=saved['revision']))
             self.assertFalse(started['groupConfig']['approval'])
+            from server.message_preferences import MessagePreferences,DraftTemplate
+            MessagePreferences(self.repo).save(uid,self.ta,group['id'],DraftTemplate(body='Automação da cozinha: {nome}\n{link}'))
             ledger.document(publication_key(candidate(published))).set({'state':'sent','price_cents':10000,'verified':True})
             process = Automations(self.operations).run(uid,self.ta,aid)
             self.assertEqual([call.args[:2] for call in search.call_args_list[1:]],[('panela',1),('panela',2),('frigideira',1)])
@@ -206,10 +208,12 @@ class LocalDeliveryTest(unittest.TestCase):
         self.assertEqual(process['matched'],3)
         ordered = sorted(tasks,key=lambda job:-job['priority'])
         self.assertEqual([job['snapshot']['sales'] for job in ordered],[50,10])
+        self.assertTrue(all('Automação da cozinha:' in job['message'] for job in ordered))
         schedule=self.repo.db.collection('automationSchedules').document(key(self.ta+':'+aid))
+        self.assertLessEqual((schedule.get().to_dict()['dueAt']-now()).total_seconds(),30)
         position=schedule.get().to_dict()['scan']
         self.assertEqual(position,{'page':1,'keyword_index':2})
-        with patch('server.automations.QUEUE_CAP',4),patch('server.shopee.search') as provider:
+        with patch('server.automations.QUEUE_CAP',2),patch('server.shopee.search') as provider:
             self.assertEqual(Automations(self.operations).run(uid,self.ta,aid)['status'],'stocked')
             provider.assert_not_called()
         self.assertEqual(schedule.get().to_dict()['scan'],position)
@@ -230,6 +234,20 @@ class LocalDeliveryTest(unittest.TestCase):
         self.assertEqual(dist.job(uid,self.ta,first['id'])['state'],'pending')
         self.assertTrue(dist.tick(tenant_id=self.ta,actor=uid))
         self.assertEqual(dist.job(uid,self.ta,first['id'])['state'],'sent')
+        # The second offer is still pending when the next catalogue cycle tops up.
+        self.assertEqual(Automations(self.operations).active_jobs(self.ta,group['id']).count().get()[0][0].value,1)
+        replacement=node(18,productName='Kit de talheres inox')
+        nodes.append(replacement)
+        def refill(keyword,page,_credentials):
+            return {'nodes':[replacement] if (keyword,page)==('kit talheres',1) else [],'has_next':False}
+        with patch('server.shopee.search',side_effect=refill),patch.object(self.operations,'lookup',side_effect=lookup):
+            cycle=Automations(self.operations).run(uid,self.ta,aid)
+        self.assertEqual(cycle['queued'],1)
+        self.assertEqual(cycle['status'],'refilling')
+        self.assertEqual(Automations(self.operations).active_jobs(self.ta,group['id']).count().get()[0][0].value,2)
+        dist.tick(tenant_id=self.ta,actor=uid)
+        self.assertEqual(dist.transport.call_count,1)
+        position=schedule.get().to_dict()['scan']
         profile=key('group-scout:'+group['id'])[:32]
         tenant.collection('scoutProfiles').document(profile).update({'daily_requests':1})
         with patch('server.shopee.search') as provider:

@@ -191,7 +191,7 @@ class Links:
             # Inherit only this tenant's saved identity, never another customer's.
             brand=self.db.collection('tenants').document(tid).collection('settings').document('brand').get().to_dict() or {}
             allowed={k:v for k,v in {**item,**brand}.items() if k in models.Draft.model_fields}
-            product=models.Draft(**{**allowed,'niche':value.get('niche',''),'url':value['url'],'original_url':value['url'],'import_key':'links:'+ref.id,'pending_id':value.get('legacyPendingId')})
+            product=models.Draft(**{**allowed,'message':'','niche':value.get('niche',''),'url':value['url'],'original_url':value['url'],'import_key':'links:'+ref.id,'pending_id':value.get('legacyPendingId')})
             self.p.actor_active(uid)
             def guard(tx):
                 current=ref.get(transaction=tx).to_dict() or {}

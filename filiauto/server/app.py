@@ -248,6 +248,8 @@ def create_app():
     install_calendar(app,current_session)
     from .templates import install as install_templates
     install_templates(app,current_session)
+    from .message_preferences import install as install_message_preferences
+    install_message_preferences(app,current_session)
     from .imports import install as install_imports
     install_imports(app,current_session)
     from .results import install as install_results

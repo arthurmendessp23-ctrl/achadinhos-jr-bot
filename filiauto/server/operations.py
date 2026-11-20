@@ -39,6 +39,7 @@ def promotional_message(data):
         f"🔥 *Olha esse achado da Shopee!*\n🛍️ *{data['name']}*\n\n{price_line}\n\n"
         f"🛒 *COMPRE AQUI*\n{data.get('url','')}\n\n"
         "⚠️ Preço e disponibilidade podem mudar a qualquer momento."
+        + ("\nLink de afiliado." if data.get('url') else "")
     )
 
 
@@ -147,7 +148,8 @@ class Operations:
                 # The catalogue can confirm a product even when its photo is unavailable.
                 pass
         item["brand"] = self.platform.tenant_context(uid, tid).display_name
-        item["message"] = promotional_message(item)
+        from .message_preferences import MessagePreferences
+        item["message"] = MessagePreferences(self.platform).render(tid,item)
         item["verifiedAt"] = now()
         verified_id = secrets.token_hex(16)
         self.platform.actor_active(uid)
@@ -187,7 +189,7 @@ class Operations:
                 value["verification_id"] = verification
                 value['verifiedAt'] = snapshot.get('verifiedAt',now())
                 value['maximum_price_cents']=snapshot.get('maximum_price_cents')
-        value["message"] = value["message"] or promotional_message(value)
+        supplied_message=value['message']
         value["updatedAt"] = now()
         value["status"] = "draft"
         if commercial is not None:value['commercial']=commercial
@@ -220,7 +222,10 @@ class Operations:
                 value['art_config']=ArtConfig(**defaults.get('config',{})).model_dump()
             from .templates import Templates
             for field,kind in (('art_template_id','arts'),('message_template_id','messages')):
-                if value.get(field):Templates(self).get(uid,tid,kind,value[field],tx,allow_archived=(previous or {}).get(field)==value[field])
+                if value.get(field):
+                    retained=(previous or {}).get(field)==value[field]
+                    if kind=='messages' and not retained:self.platform.require(uid,tid,'custom_messages',write=True,tx=tx)
+                    Templates(self).get(uid,tid,kind,value[field],tx,allow_archived=retained)
             for asset in {value.get('photo_asset'),value.get('logo_asset')}-{None}:
                 meta=self.db.collection('tenants').document(tid).collection('media').document(asset).get(transaction=tx).to_dict()
                 if not meta or meta.get('state','active')!='active':raise ValueError('O arquivo não está disponível para uso.')
@@ -236,6 +241,14 @@ class Operations:
                 raise ValueError("O limite de rascunhos desta operação foi atingido.")
             if not existing:value['createdAt']=value['updatedAt']
             elif previous.get('createdAt'):value['createdAt']=previous['createdAt']
+            from .message_preferences import MessagePreferences
+            generated=MessagePreferences(self.platform).render(tid,value,tx)
+            if not supplied_message:
+                value.update(message=generated,messageGenerated=True)
+            elif previous and supplied_message==previous.get('message'):
+                value.update(message=supplied_message,messageGenerated=previous.get('messageGenerated',False))
+            else:
+                value.update(message=supplied_message,messageGenerated=not existing and supplied_message in {generated,promotional_message(value)})
             stored={**value}
             if value['source']!='shopee':
                 stored.update({'verification_id':firestore.DELETE_FIELD,'verifiedAt':firestore.DELETE_FIELD,'maximum_price_cents':firestore.DELETE_FIELD})
@@ -422,7 +435,7 @@ class Operations:
         old_price=f"{item['price_cents']/100:.2f}"
         if item['price_cents']!=payload['price_cents'] and (re.search(r'R\$|%',payload.get('headline',''),re.I) or old_price in payload.get('headline','') or old_price.replace('.',',') in payload.get('headline','')):
             payload['headline']=''
-        payload['message']=promotional_message(payload)
+        payload['message']=''
         self.save_draft(uid,tid,Draft(**payload),oid,expected_revision=item.get('updatedAt'),
                         commercial={'state':'verified','review_required':False,'checkedAt':commercial['checkedAt'],'approvedAt':now()})
         self.history(uid,tid,'offer.review.accepted',oid)

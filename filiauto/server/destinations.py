@@ -129,7 +129,8 @@ class Destinations:
         except ZoneInfoNotFoundError:raise ValueError('Escolha um fuso horário IANA válido.')
         if data.minimum_cents>data.maximum_cents:raise ValueError('Preço mínimo maior que o máximo.')
         if any(w.start==w.end or any(d not in range(7) for d in w.weekdays) for w in data.windows):raise ValueError('Revise os dias e horários. Para funcionar o dia inteiro, não configure janelas.')
-        if re.search(r'\{(?!nome\}|preco\}|link\}|nicho\})',data.message_template):raise ValueError('Use somente {nome}, {preco}, {link} e {nicho} no modelo.')
+        from .message_preferences import validate_body
+        validate_body(data.message_template)
         @firestore.transactional
         def save(tx):
             self.tenant(uid,tid,True,tx)
@@ -175,7 +176,7 @@ class Destinations:
         if lane.get('confirmedAt'):usage['lastAt']=lane['confirmedAt']
         result=evaluate(destination,offer,niches,usage,at)
         from .templates import Templates
-        result['message_preview']=Templates(self.op).presentation(uid,tid,offer,destination,tx)['message']
+        result['message_preview']=Templates(self.op).presentation(uid,tid,offer,destination,tx,group=did)['message']
         return result
 
 

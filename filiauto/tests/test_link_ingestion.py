@@ -63,6 +63,8 @@ class LinkTest(unittest.TestCase):
         self.assertFalse(self.submit(['https://shopee.com.br/product/1/3'],'b'*32)['results'][0]['accepted'])
 
     def test_worker_persists_product_message_original_and_continues_after_failure(self):
+        from server.message_preferences import MessagePreferences,DraftTemplate
+        MessagePreferences(self.repo).save(self.a['localId'],self.ta,'',DraftTemplate(body='Modelo da leitura: {nome}\n{link}'))
         first='https://shopee.com.br/product/1/2?affiliate=exact%2Bvalue'
         second='https://shopee.com.br/product/1/3'
         self.submit([first,second])
@@ -76,6 +78,7 @@ class LinkTest(unittest.TestCase):
         ready=next(r for r in items if r['url']==second)
         self.assertEqual(failed['state'],'needs_input');self.assertNotIn('private diagnostic',failed['error'])
         self.assertEqual(ready['state'],'ready');self.assertIn(second,ready['product']['message'])
+        self.assertIn('Modelo da leitura:',ready['product']['message'])
         self.assertEqual(ready['product']['id'],ready['offerId'])
         group=Destinations(self.operations).save(self.a['localId'],self.ta,models.Destination(name='Contrato',status='active',channel='simulation'))
         job=Distribution(self.operations).enqueue(self.a['localId'],self.ta,models.DistributionRequest(offer_id=ready['product']['id'],destination_id=group['id']))

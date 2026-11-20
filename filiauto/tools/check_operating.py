@@ -138,6 +138,26 @@ def main():
             page.goto(BASE+'/app?area=integrations')
             expect(page.get_by_role('button',name='Conectar WhatsApp',exact=True)).to_be_visible()
             expect(page.get_by_role('link',name='Conectar pela API oficial')).to_have_count(0)
+            page.goto(BASE+'/app?area=brand&panel=messages')
+            preference=page.request.get(root+'/message-preference').json()
+            if not preference['enabled']:
+                expect(page.get_by_role('link',name='Ver opções do Pro')).to_be_visible()
+                catalog=page.request.get(root+'/billing/catalog').json()['plans']
+                pro=next(plan for plan in catalog if plan['access_type']!='free' and plan['trial_days']>0)
+                checkout=page.request.post(root+'/billing/checkout',headers=headers,data={
+                    'plan_id':pro['id'],'plan_version':pro['version'],'interval':'monthly','request_key':uuid4().hex})
+                assert checkout.ok,checkout.status
+                page.reload()
+            editor=page.get_by_role('textbox',name='Seu modelo')
+            editor.fill('Oferta do painel: *{nome}*\nDe ~{preco_original}~\n{link}')
+            expect(page.get_by_label('Prévia da mensagem').locator('strong',has_text='Fone de ouvido')).to_be_visible()
+            expect(page.get_by_label('Prévia da mensagem').locator('s')).to_have_text('R$ 89,90')
+            page.get_by_role('button',name='Salvar modelo',exact=True).click()
+            expect(page.get_by_text('Modelo salvo para os próximos envios.')).to_be_visible()
+            page.reload()
+            expect(editor).to_have_value('Oferta do painel: *{nome}*\nDe ~{preco_original}~\n{link}')
+            page.set_viewport_size({'width':390,'height':844})
+            assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
             page.goto(BASE+'/app?area=results')
             expect(page.locator('.results-kpis section')).to_have_count(4)
             expect(page.get_by_role('heading',name='Evolução das comissões',exact=True)).to_be_visible()

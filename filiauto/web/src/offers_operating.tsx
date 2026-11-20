@@ -16,6 +16,7 @@ type Activity={found:number;queued:number;sent:number;simulated:number;phase?:st
 function activityStatus(activity:Activity,niche?:string){
  if(activity.phase==='searching')return niche?'Buscando produtos para '+niche+'…':'Encontrando novas oportunidades…'
  if(activity.phase==='preparing')return 'Preparando ofertas…'
+ if(activity.phase==='refilling')return 'Reabastecendo a fila.'
  if(activity.phase==='disconnected')return 'Aguardando conexão do grupo.'
  if(activity.phase==='provider')return 'Aguardando disponibilidade da Shopee.'
  if(activity.phase==='quota')return 'Limite diário atingido. Aguardando renovação.'
@@ -46,7 +47,7 @@ export function OffersOperating({workspace,initialLink='',initialTab='products',
  const [operation,setOperation]=useState<Operation|null>(null)
  const [forecast,setForecast]=useState<{group:string;schedule:Schedule;offset:number}|null>(null)
  const [preferencesOpen,setPreferencesOpen]=useState(false),[continuous,setContinuous]=useState(false)
- const [photo,setPhoto]=useState(false),[daily,setDaily]=useState(10),[template,setTemplate]=useState(''),[criteria,setCriteria]=useState<ScoutCriteria>(emptyScoutCriteria),[interval,setIntervalMinutes]=useState(30),[start,setStart]=useState('08:00'),[end,setEnd]=useState('22:00')
+ const [photo,setPhoto]=useState(false),[daily,setDaily]=useState(10),[criteria,setCriteria]=useState<ScoutCriteria>(emptyScoutCriteria),[interval,setIntervalMinutes]=useState(30),[start,setStart]=useState('08:00'),[end,setEnd]=useState('22:00')
  const [legacy,setLegacy]=useState<Job[]>([])
  const [legacyCursor,setLegacyCursor]=useState<string|null>(null)
  const [activity,setActivity]=useState<Activity|null>(null)
@@ -81,7 +82,7 @@ export function OffersOperating({workspace,initialLink='',initialTab='products',
   setIntervalMinutes((automation?config?.interval_minutes:config?.manual_interval_minutes||config?.interval_minutes)||30)
   setPhoto(!!config?.image)
   setCount(config?.manual_count??0);setContinuous(!!config?.manual_continuous)
-  setDaily((automation?config?.daily_limit:config?.manual_daily_limit||config?.daily_limit)||10);setTemplate(config?.message_template||'')
+  setDaily((automation?config?.daily_limit:config?.manual_daily_limit||config?.daily_limit)||10)
   setStart((automation?config?.start:config?.manual_start||config?.start)||'08:00')
   setEnd((automation?config?.end:config?.manual_end||config?.end)||'22:00')
   setCriteria(config?{niche:config.niche,minimum:config.minimum_cents?String(config.minimum_cents/100):'',maximum:config.maximum_cents<100000000?String(config.maximum_cents/100):'',rate:config.minimum_rate_percent?String(config.minimum_rate_percent):'',order:config.order||'relevance',discounted:!!config.minimum_discount_percent}:emptyScoutCriteria)
@@ -147,7 +148,7 @@ export function OffersOperating({workspace,initialLink='',initialTab='products',
   if(!selected||!config||!operation)return
   const settings=automation?{
    ...scoutPayload(criteria),interval_minutes:interval,start,end,daily_limit:daily,image:photo,
-   ...(template?{message_template:template}:{}),automation_configured:true,
+   automation_configured:true,
   }:{manual_interval_minutes:interval,manual_count:continuous?null:count||null,manual_continuous:continuous,manual_start:start,manual_end:end,manual_daily_limit:daily}
   const saved=await api<{groupConfig:GroupConfig;revision:string}>(root+'/groups/'+group,'PUT',{
    ...config,manual_interval_minutes:config.manual_interval_minutes||config.interval_minutes,
@@ -220,7 +221,7 @@ export function OffersOperating({workspace,initialLink='',initialTab='products',
     {preferencesOpen&&config&&<form className="operation-preferences" onSubmit={e=>{e.preventDefault();run(savePreferences)}}>
       {automation?<><ScoutFilters value={criteria} change={setCriteria} requireNiche/><div className="form-grid"><label>Horário inicial<input required type="time" value={start} onChange={e=>setStart(e.target.value)}/></label><label>Horário final<input required type="time" value={end} onChange={e=>setEnd(e.target.value)}/></label></div>
        <label>Limite diário<input type="number" min="1" max="10000" value={daily} onChange={e=>setDaily(Number(e.target.value))}/></label>
-       <label>Modelo de mensagem<textarea maxLength={2000} value={template} onChange={e=>setTemplate(e.target.value)}/></label>
+       <a href="/app?area=brand&panel=messages">Editar modelo de mensagem em Configurações</a>
        <label className="check"><input type="checkbox" checked={photo} onChange={e=>setPhoto(e.target.checked)}/>Enviar fotografia do produto</label>
       </>:<>
        <fieldset className="offers-quantity" disabled={continuous}><legend>Quantas ofertas deseja enviar?</legend>

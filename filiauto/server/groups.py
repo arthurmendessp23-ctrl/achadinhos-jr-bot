@@ -152,9 +152,9 @@ class Groups:
                 count=tenant.collection('automations').count().get(transaction=tx)[0][0].value
                 existing_scout=tenant.collection('automations').document(aid).get(transaction=tx).exists
                 if count+(0 if existing_scout else 1)>=features['limits'].get('automations',20):raise ValueError('Limite de rotinas deste plano atingido.')
-            from .templates import VARIABLES
-            import re
-            if set(re.findall(r'\{([^{}]*)\}',data.message_template))-{'nome','preco','link','nicho'}:raise ValueError('Use nome, preco, link e nicho no modelo.')
+            if data.message_template!=standard and data.message_template!=(old or {}).get('message_template'):
+                from .message_preferences import validate_body
+                validate_body(data.message_template)
             destination=models.Destination(name=data.name,address=data.external_id if real else '',channel='whatsapp_group' if real else 'simulation',status='active',niche_ids=[nid],
                 timezone=(old or {}).get('timezone','America/Sao_Paulo'),
                 repeat_min_delta_cents=data.repeat_min_delta_cents,repeat_min_delta_percent=data.repeat_min_delta_percent,

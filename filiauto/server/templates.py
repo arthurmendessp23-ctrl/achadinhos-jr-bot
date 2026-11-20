@@ -9,7 +9,7 @@ from .repository import AccessDenied,now,key
 from .presentation import normalized
 
 
-VARIABLES={'nome','preco','preco_anterior','desconto','cupom','link','marca','chamada','nicho'}
+VARIABLES={'nome','descricao','preco','preco_original','preco_anterior','desconto','cupom','link','marca','chamada','nicho'}
 
 
 def reais(cents):return f'R$ {Decimal(cents)/100:,.2f}'.replace(',','_').replace('.',',').replace('_','.')
@@ -22,18 +22,23 @@ def render_message(body,offer):
     discount=offer.get('discount_percent') if offer.get('source')=='shopee' else None
     if prior and prior>offer['price_cents']:
         discount=(Decimal(prior-offer['price_cents'])*100/Decimal(prior)).quantize(Decimal('0.01'))
-    values={'nome':offer['name'],'preco':reais(offer['price_cents']),
-        'preco_anterior':reais(prior) if prior else '', 'desconto':str(discount).replace('.',',')+'%' if discount else '',
-        'cupom':coupon,'link':offer.get('url',''),'marca':offer.get('brand',''),'chamada':offer.get('headline',''),'nicho':offer.get('niche','')}
+    price=reais(offer['price_cents'])
+    if (offer.get('maximum_price_cents') or 0)>offer['price_cents']:price='a partir de '+price
+    previous=reais(prior) if prior and prior>offer['price_cents'] else ''
+    values={'nome':offer['name'],'descricao':offer.get('description'),'preco':price,
+        'preco_anterior':previous,'preco_original':previous,'desconto':str(discount).replace('.',',')+'%' if discount and discount>0 else '',
+        'cupom':coupon,'link':offer.get('url',''),'marca':offer.get('brand',''),
+        'chamada':offer.get('headline') or 'Olha esse achado da Shopee!','nicho':offer.get('niche','')}
     result=[]
     for line in body.splitlines():
         variables=re.findall(r'\{([a-z_]+)\}',line)
         # Omit the whole optional line: never leave a false "De ... por ..." label.
         if any(not values.get(v) for v in variables):continue
         result.append(re.sub(r'\{([a-z_]+)\}',lambda m:values.get(m[1],''),line))
-    text='\n'.join(result).strip()
+    text=re.sub(r'\n{3,}','\n\n','\n'.join(result)).strip()
     if values['preco'] not in text:text+='\n\n'+values['preco']
     if values['link'] and values['link'] not in text:text+='\n\n'+values['link']
+    if values['link'] and 'link de afiliado' not in text.casefold():text+='\n\nLink de afiliado.'
     if len(text)>3000:raise ValueError('O modelo expandido excede 3.000 caracteres. Encurte o texto sem remover o link de afiliado.')
     return text.strip()
 
@@ -43,6 +48,7 @@ class Templates:
     def tenant(self,uid,tid,kind,write=False,tx=None):
         if kind not in {'arts','messages'}:raise AccessDenied
         self.p.require(uid,tid,'templates',write=write,tx=tx)
+        if kind=='messages' and write:self.p.require(uid,tid,'custom_messages',write=True,tx=tx)
         self.p.require(uid,tid,'arts' if kind=='arts' else 'offers',write=write,tx=tx)
         return self.db.collection('tenants').document(tid)
     def collection(self,uid,tid,kind,write=False,tx=None):return self.tenant(uid,tid,kind,write,tx).collection('artTemplates' if kind=='arts' else 'messageTemplates')
@@ -63,9 +69,8 @@ class Templates:
         col=self.collection(uid,tid,kind,True);tenant=self.db.collection('tenants').document(tid)
         ref=col.document(identifier(rid) if rid else secrets.token_hex(16))
         if kind=='messages':
-            matches=re.findall(r'\{([^{}]*)\}',data.body)
-            remainder=re.sub(r'\{(?:'+'|'.join(VARIABLES)+r')\}','',data.body)
-            if set(matches)-VARIABLES or '{' in remainder or '}' in remainder:raise ValueError('Use somente as variáveis disponíveis no editor.')
+            from .message_preferences import validate_body
+            validate_body(data.body)
             # Literal numbers remain explicitly customer-authored copy, never AI claims.
         @firestore.transactional
         def save(tx):
@@ -107,7 +112,7 @@ class Templates:
         if not link:return {}
         value=tenant.collection('niches').document(link['id']).get(transaction=tx).to_dict() or {}
         return value if value.get('active') else {}
-    def presentation(self,uid,tid,offer,destination,tx=None):
+    def presentation(self,uid,tid,offer,destination,tx=None,*,group=''):
         snapshot={**offer};defaults=self.niche_defaults(uid,tid,offer.get('niche',''),tx)
         aid=destination.get('art_template_id') or (defaults.get('art_template_id') if not offer.get('art_template_id') else None)
         mid=destination.get('message_template_id') or (defaults.get('message_template_id') if not offer.get('message_template_id') else None)
@@ -125,11 +130,9 @@ class Templates:
             body=template['body'];snapshot['message_template_id']=mid;snapshot['message_template_version']=template['version']
         # Destination's basic variables are a subset of the full message library.
         standard = models.Destination(name='Padrão').message_template
-        if not mid and body == standard:
-            from .operations import promotional_message
-            snapshot['message']=promotional_message(snapshot)
-        else:
-            snapshot['message']=render_message(body,snapshot)
+        from .message_preferences import MessagePreferences
+        snapshot['message']=MessagePreferences(self.p).render(tid,snapshot,tx,group=group,
+            legacy_body=body if mid or body!=standard else None)
         return snapshot
     def apply(self,uid,tid,oid,aid=None,mid=None,use_niche=False):
         offer=self.op.draft(uid,tid,oid,write=True)
@@ -144,9 +147,11 @@ class Templates:
             if template.get('identity'):data.update(template['identity'])
             if template.get('headline'):data['headline']=template['headline']
         if mid:
+            self.p.require(uid,tid,'custom_messages',write=True)
             template=self.get(uid,tid,'messages',mid);revisions['messages']=(mid,template['version'])
             data.update({'message':render_message(template['body'],data),'message_template_id':mid})
         def guard(tx):
+            if mid:self.p.require(uid,tid,'custom_messages',write=True,tx=tx)
             for kind,(rid,version) in revisions.items():
                 if self.get(uid,tid,kind,rid,tx)['version']!=version:raise ValueError('O modelo mudou. Aplique novamente a versão atual.')
         return self.op.save_draft(uid,tid,models.Draft(**data),oid,expected_revision=offer['updatedAt'],guard=guard)

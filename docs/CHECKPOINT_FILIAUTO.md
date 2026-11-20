@@ -1,3 +1,7 @@
+## Modelo de mensagem Pro e reserva preventiva (20/11/2026)
+
+Editor em Configurações com modelo por operação e grupo, variáveis, prévia WhatsApp, restauração e validação do benefício no backend. Novas mensagens usam a preferência quando elegíveis. Fila automática reabastece preventivamente entre rodadas. IA opcional aguarda após 429 e mantém o texto local disponível. Consulte PROGRESSO e TESTES.
+
 ## Motor de Garimpo automático (20/11/2026)
 
 Classificação determinística por tipo e varredura persistente por termos e páginas para grupos em automação gerenciada. O worker separa abastecimento do intervalo de publicação e continua após páginas repetidas. A telemetria distingue busca, preparação, fila abastecida, disponibilidade e limite diário. Veja PROGRESSO para diagnóstico e TESTES para evidências.

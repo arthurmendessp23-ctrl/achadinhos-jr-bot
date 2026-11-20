@@ -15,9 +15,10 @@ from .repository import now,key,AccessDenied
 
 SEARCH_PAGES_PER_ROUND=3
 DETAIL_CHECKS_PER_ROUND=5
-REFILL_MINUTES=2
-EMPTY_RETRY_MINUTES=10
-QUEUE_CAP=8
+REFILL_SECONDS=30
+EMPTY_RETRY_MINUTES=3
+PROVIDER_RETRY_MINUTES=10
+QUEUE_CAP=30
 
 
 class Automations:
@@ -74,7 +75,8 @@ class Automations:
         managed=ranked and len(config['destination_ids'])==1 and not config['require_review']
         target=Destinations(self.op).get(uid,tid,did) if managed else None
         managed=bool(managed and target.get('operationMode')=='automated')
-        desired=min(QUEUE_CAP,config['daily_tasks'])
+        interval=(target or {}).get('interval_minutes',1)
+        desired=min(QUEUE_CAP,config['daily_tasks'],max(1,1440//interval))
         @firestore.transactional
         def claim(tx):
             self.tenant(uid,tid,True,True,tx)
@@ -91,15 +93,17 @@ class Automations:
                         raise ValueError('Este grupo está usando outro modo.')
             if managed:
                 pending=self.active_jobs(tid,did).count().get(transaction=tx)[0][0].value
-                phase='stocked' if pending and pending*2>=desired else 'disconnected' if not allowed(self.op,uid,tid,target,tx) else None
+                refilling=state.get('refilling',False)
+                phase='stocked' if pending>=desired or pending*2>desired and not refilling else 'disconnected' if not allowed(self.op,uid,tid,target,tx) else None
                 if phase:
-                    tx.set(schedule,{**state,'phase':phase,'dueAt':now()+timedelta(minutes=REFILL_MINUTES),'leaseUntil':now()})
+                    tx.set(schedule,{**state,'phase':phase,'dueAt':now()+timedelta(seconds=REFILL_SECONDS),
+                                     'leaseUntil':now(),'refilling':False if phase=='stocked' else refilling})
                     return None,phase
             usage=tenant.collection('usage').document('automation-'+now().strftime('%Y-%m-%d'))
             day=usage.get(transaction=tx).to_dict() or {}
             if day.get('runs',0)>=self.p.features(tid,tx)['limits'].get('automation_runs_day',100):raise ValueError('Orçamento diário de execuções atingido.')
             tx.set(usage,{**day,'runs':day.get('runs',0)+1})
-            tx.set(schedule,{**state,'fence':fence,'leaseUntil':now()+timedelta(minutes=5),
+            tx.set(schedule,{**state,'fence':fence,'leaseUntil':now()+timedelta(minutes=5),'refilling':managed,
                              'dueAt':now()+timedelta(minutes=5 if managed else config['interval_minutes'])})
             return state.get('cursor'),None
         cursor,idle=claim(self.db.transaction())
@@ -114,7 +118,7 @@ class Automations:
         def note(reason):
             result['reasons'][reason]=result['reasons'].get(reason,0)+1
         attempt_limit=config['max_per_run']
-        next_delay=config['interval_minutes']
+        next_delay=timedelta(minutes=config['interval_minutes'])
         consumed=None
         try:
             if config.get('queueOnly'):
@@ -125,11 +129,8 @@ class Automations:
                 if managed:
                     pending=self.active_jobs(tid,did).count().get()[0][0].value
                     attempt_limit=min(attempt_limit,max(0,desired-pending))
-                    next_delay=REFILL_MINUTES
-                    if pending and pending*2>=desired:
-                        result['status']='stocked'
-                        attempt_limit=0
-                    elif not allowed(self.op,uid,tid,target):
+                    next_delay=timedelta(seconds=REFILL_SECONDS)
+                    if not allowed(self.op,uid,tid,target):
                         result['status']='disconnected'
                         attempt_limit=0
                     if attempt_limit:
@@ -263,14 +264,15 @@ class Automations:
             result['errors']+=1
             note('Busca ou operação temporariamente indisponível')
         if managed and 'status' not in result:
-            result['status']='stocked' if result['queued'] else 'quota' if result.get('quota') else 'provider' if result.get('search_failed') else 'empty'
-            if not result['queued']:next_delay=EMPTY_RETRY_MINUTES
+            result['status']='refilling' if result['queued'] else 'quota' if result.get('quota') else 'provider' if result.get('search_failed') else 'empty'
+            if not result['queued']:
+                next_delay=timedelta(minutes=PROVIDER_RETRY_MINUTES if result['status']=='provider' else EMPTY_RETRY_MINUTES)
         @firestore.transactional
         def finish(tx):
             state=schedule.get(transaction=tx).to_dict() or {}
             if state.get('fence')!=fence:return
             current=now()
-            next_run=current+timedelta(minutes=next_delay)
+            next_run=current+next_delay
             if result.get('status')=='quota':
                 next_run=(current+timedelta(days=1)).replace(hour=0,minute=0,second=0,microsecond=0)
             tx.update(schedule,{'leaseUntil':current,'lastAt':current,'lastResult':result,'cursor':consumed,
