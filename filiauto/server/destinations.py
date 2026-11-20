@@ -34,11 +34,15 @@ def workflow_settings(destination,workflow):
     if workflow!='manual' or config.get('offer_mode')!='separate':return destination
     manual={**destination,'niche_ids':[],'minimum_cents':0,'maximum_cents':100000000,
             'minimum_rate_percent':0,'minimum_discount_percent':0,'minimum_commission_cents':0,
-            'interval_minutes':config.get('manual_interval_minutes') or 30,
-            'daily_limit':config.get('manual_daily_limit') or destination['daily_limit']}
+            'interval_minutes':config.get('manual_interval_minutes') or 30}
     if config.get('manual_start') and config.get('manual_end'):
         manual['windows']=[{'start':config['manual_start'],'end':config['manual_end'],'weekdays':list(range(7))}]
     return manual
+
+
+def publication_capacity(rules, count):
+    # Managed groups no longer use legacy customer-configured publication caps.
+    return bool(rules.get('groupConfig')) or count() < rules['daily_limit']
 
 
 def message(template,offer):
@@ -68,7 +72,7 @@ def evaluate(destination,offer,niches,usage=None,at=None):
         if normalized(term) in title:failed.append('Palavra bloqueada: '+term)
     local=at.astimezone(ZoneInfo(rules.timezone));timing=[]
     if not open_window(destination.get('windows',[]),local):timing.append('Fora do horário de funcionamento no fuso '+rules.timezone)
-    if usage.get('count',0)>=rules.daily_limit:timing.append('Limite diário do destino atingido')
+    if not publication_capacity(destination,lambda:usage.get('count',0)):timing.append('Limite diário do destino atingido')
     if usage.get('lastAt') and usage['lastAt']+timedelta(minutes=rules.interval_minutes)>at:timing.append('Intervalo entre publicações ainda não cumprido')
     channel=capability(rules.channel)
     return {'rules_accepted':not failed,'ready':not failed and not timing and channel['automatic'],

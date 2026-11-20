@@ -43,7 +43,7 @@ function GroupRow({root,row,multiple,children}:{root:string;row:Row;multiple:boo
  </article>
 }
 
-export function GroupsSimple({workspace}:{workspace:Workspace}){
+export function GroupsSimple({workspace,suggestedNiche=''}:{workspace:Workspace;suggestedNiche?:string}){
  const root='/workspaces/'+workspace.tenant_id
  const [rows,setRows]=useState<Row[]>([]),[connections,setConnections]=useState<Connection[]>([]),[eligible,setEligible]=useState<Eligible[]>([])
  const [editing,setEditing]=useState<Config|null>(null),[current,setCurrent]=useState<Row|null>(null),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false)
@@ -65,7 +65,7 @@ export function GroupsSimple({workspace}:{workspace:Workspace}){
  async function run(action:()=>Promise<void>){setBusy(true);setNotice('');try{await action();await load()}catch(e){setNotice(errorMessage(e))}finally{setBusy(false)}}
  const real=connections.find(c=>c.id===editing?.connection_id)?.provider==='whatsapp_web'
  return <div className="offers-reference">
-  <div className="section-heading"><h2>Grupos cadastrados</h2>{owner&&<button className="primary" onClick={()=>{setCurrent(null);setEditing({connection_id:new URLSearchParams(location.search).get('connection')||'',external_id:'',name:'',niche:'Variedades',consent:false})}}>Adicionar grupo</button>}</div>
+  <div className="section-heading"><h2>Grupos cadastrados</h2>{owner&&<button className="primary" onClick={()=>{setCurrent(null);setEditing({connection_id:new URLSearchParams(location.search).get('connection')||'',external_id:'',name:'',niche:suggestedNiche||'Variedades',consent:false})}}>Adicionar grupo</button>}</div>
   {notice&&<p role="status" className="feedback">{notice}</p>}
   {!rows.length&&<section className="panel"><p>Nenhum grupo cadastrado.</p><a href="/app?area=integrations">Conectar WhatsApp</a></section>}
   {!!rows.length&&<section className="panel group-list">{rows.map(row=><GroupRow root={root} row={row} multiple={connections.filter(c=>c.provider==='whatsapp_web').length>1} key={row.id}>

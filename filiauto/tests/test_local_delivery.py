@@ -260,6 +260,82 @@ class LocalDeliveryTest(unittest.TestCase):
             Automations(self.operations).run(uid,self.ta,aid)
         provider.assert_not_called()
 
+    def test_simulated_kitchen_refills_past_legacy_limit(self):
+        from uuid import uuid4
+        from server.automations import Automations
+        from server.groups import OperationInput
+        from server.private_bot import PrivateBot
+        from server.repository import key
+        from server.scout import candidate
+        from tests.test_scout import node
+
+        uid = self.a['localId']
+        tenant = self.repo.db.collection('tenants').document(self.ta)
+        connection = PrivateBot(self.operations).save_connection(uid,self.ta,models.ChannelConnection(name='Simulador cozinha'))
+        self.operations.save_integration(uid,self.ta,models.Integration(provider='shopee',app_id='fixture',secret='simulated-only'))
+        groups = Groups(self.operations)
+        group = groups.save(uid,self.ta,GroupInput(connection_id=connection['id'],external_id='sandbox-offers',
+            name='Cozinha de teste',niche='Cozinha',consent=True,start='00:00',end='23:59',
+            minimum_cents=500,maximum_cents=15000,order='relevance',interval_minutes=5))
+        group = groups.operate(uid,self.ta,group['id'],OperationInput(mode='automated',expected_revision=group['revision']))
+        did = group['id']
+        aid = key('group-automation:'+did)[:32]
+        tenant.collection('destinations').document(did).update({'daily_limit':2,'groupConfig.daily_limit':2})
+        tenant.collection('automations').document(aid).update({'daily_tasks':2})
+        items = [node(201,productName='Panela de indução',priceMin='55.00'),
+                 node(202,productName='Chaleira elétrica',priceMin='90.00'),
+                 node(203,productName='Tênis feminino',priceMin='70.00'),
+                 node(204,productName='Air fryer digital',priceMin='299.00'),
+                 node(205,productName='Kit de talheres inox',priceMin='31.00')]
+        def lookup(_uid,_tid,url,**kwargs):
+            product = next(value for value in items if value['offerLink']==url)
+            snapshot = {**candidate(product),'source':'shopee','photo_asset':None,'verifiedAt':now()}
+            sid = uuid4().hex
+            tenant.collection('productSnapshots').document(sid).set(snapshot)
+            return {**snapshot,'verification_id':sid}
+
+        automation = Automations(self.operations)
+        distribution = Distribution(self.operations)
+        from server.automations import CATALOGUE_QUOTA, LEGACY_GROUP_QUOTA
+        schedule = self.repo.db.collection('automationSchedules').document(key(self.ta+':'+aid))
+        tomorrow = now()+timedelta(days=1)
+        schedule.update({'phase':'quota','dueAt':tomorrow,'lastResult':{'reasons':{CATALOGUE_QUOTA:1}}})
+        automation.restore_legacy_group_quota(tenant_id=self.ta)
+        self.assertEqual(schedule.get().to_dict()['dueAt'],tomorrow)
+        schedule.update({'lastResult':{'reasons':{LEGACY_GROUP_QUOTA:1}}})
+        automation.restore_legacy_group_quota(tenant_id=self.ta)
+        self.assertEqual(schedule.get().to_dict()['phase'],'waiting')
+        self.assertLess(schedule.get().to_dict()['dueAt'],tomorrow)
+        phase = 1
+        def feed(keyword,page,_credentials):
+            if phase==1 and (keyword,page)==('panela',1):
+                return {'nodes':items[:4],'has_next':True}
+            if phase==2 and (keyword,page)==('kit talheres',1):
+                return {'nodes':[items[0],items[4]],'has_next':False}
+            return {'nodes':[],'has_next':False}
+
+        with patch('server.shopee.search',side_effect=feed) as search, patch.object(self.operations,'lookup',side_effect=lookup):
+            first = automation.run(uid,self.ta,aid)
+            self.assertEqual(first['queued'],2)
+            self.assertGreaterEqual(first['rejected'],2)
+            phase = 2
+            later = automation.run(uid,self.ta,aid)
+            self.assertEqual(later['queued'],1)
+            self.assertGreater(len({(call.args[0],call.args[1]) for call in search.call_args_list}),1)
+        self.assertEqual(automation.active_jobs(self.ta,did).count().get()[0][0].value,3)
+        clock = now()
+        with patch('server.distribution.now',side_effect=lambda:clock), patch('server.destinations.now',side_effect=lambda:clock):
+            for index in range(3):
+                for _ in range(4):
+                    distribution.tick(tenant_id=self.ta,actor=uid)
+                simulated = distribution.page(uid,self.ta,destination_id=did,state='simulated')['items']
+                self.assertEqual(len(simulated),index+1)
+                self.assertTrue(all(not job.get('real_delivery',False) for job in simulated))
+                self.assertTrue(all(job['snapshot']['url'] in job['message'] for job in simulated))
+                clock += timedelta(minutes=5,seconds=2)
+        urls = {job['snapshot']['url'] for job in simulated}
+        self.assertEqual(urls, {items[index]['offerLink'] for index in (0,1,4)})
+
     def test_fenced_dispatch_receipt_and_no_duplicate(self):
         uid,conn,group,oid=self.fixture();commands=[]
         def transport(job):

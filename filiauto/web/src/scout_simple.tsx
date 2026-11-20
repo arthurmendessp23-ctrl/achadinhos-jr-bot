@@ -1,13 +1,14 @@
 import {ScoutFilters,emptyScoutCriteria,scoutPayload} from './scout_filters'
-import {useState} from 'react'
+import {useEffect,useState} from 'react'
 import {api,errorMessage,money,type Workspace,type Offer} from './api'
 import {ProductPhoto} from './ui'
 import './scout_list.css'
 type Candidate={id:string;name:string;price_cents:number;image_url?:string|null;commission_cents?:number|null;discount_percent:number|null;rate_percent:number|null;rating:number|null;product_url:string}
 const decimal = new Intl.NumberFormat('pt-BR',{maximumFractionDigits:2})
 
-export function ScoutPanel({workspace,onArt}:{workspace:Workspace;onArt:(offer:Offer)=>void}){
+export function ScoutPanel({workspace,onArt,suggestedNiche=''}:{workspace:Workspace;onArt:(offer:Offer)=>void;suggestedNiche?:string}){
  const root='/workspaces/'+workspace.tenant_id,[criteria,setCriteria]=useState(emptyScoutCriteria),[keyword,setKeyword]=useState(''),[items,setItems]=useState<Candidate[]>([]),[next,setNext]=useState<number|null>(null),[busy,setBusy]=useState(false),[notice,setNotice]=useState('')
+ useEffect(()=>{if(suggestedNiche)setCriteria(previous=>previous===emptyScoutCriteria?{...previous,niche:suggestedNiche}:previous)},[suggestedNiche])
  async function search(page=1){setBusy(true);setNotice('');try{const p=await api<{items:Candidate[];next:{page:number}|null}>(root+'/scout/discover','POST',{...scoutPayload(criteria),keyword,page});setItems(p.items);setNext(p.next?.page||null);if(!p.items.length)setNotice('Nenhum produto retornado para estes critérios. Ajuste o nicho ou palavra-chave.')}catch(e){setNotice(errorMessage(e))}finally{setBusy(false)}}
  async function prepare(id:string, art=false){setBusy(true);setNotice('');try{
   const p=await api<{results:{offer_id?:string;detail?:string}[]}>(root+'/scout/approve','POST',{ids:[id]})

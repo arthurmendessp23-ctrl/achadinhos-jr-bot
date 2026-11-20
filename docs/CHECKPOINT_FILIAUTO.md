@@ -1,3 +1,9 @@
+## Boas-vindas e continuidade da automação (20/11/2026)
+
+Apresentação em tela cheia com cinco etapas, confirmação, retomada e edição posterior em Configurações. A etapa de personalização reutiliza o editor de modelos Pro. Perfil dos afiliados em Administração agrega as respostas sob MFA. Garimpo e cadastro de novos grupos usam o nicho escolhido como sugestão.
+
+O limite diário de publicação por grupo deixou de controlar a fila e o preparo automático. A compatibilidade mantém as tarefas e os históricos de grupos existentes. No ambiente de desenvolvimento, a única rotina ativa registrada em estado de cota apontava o orçamento local de consultas Shopee. Veja PROGRESSO e TESTES para a validação simulada.
+
 ## Modelo de mensagem Pro e reserva preventiva (20/11/2026)
 
 Editor em Configurações com modelo por operação e grupo, variáveis, prévia WhatsApp, restauração e validação do benefício no backend. Novas mensagens usam a preferência quando elegíveis. Fila automática reabastece preventivamente entre rodadas. IA opcional aguarda após 429 e mantém o texto local disponível. Consulte PROGRESSO e TESTES.

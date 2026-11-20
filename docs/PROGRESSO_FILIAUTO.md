@@ -1,3 +1,10 @@
+## Boas-vindas e continuidade da automação (20/11/2026)
+
+- As telas de boas-vindas usam as referências anexadas e ocultam a navegação operacional. Respostas opcionais são persistidas por operação com revisão. Clientes antigos podem abrir a apresentação em Configurações. A conclusão sugere o nicho no Garimpo e em novos grupos sem alterar configurações ou iniciar uma rotina.
+- O editor de Configurações também renderiza a personalização nas boas-vindas. A ativação depende do benefício `custom_messages`, inclusive durante o trial Pro. Administração exibe somente dados agregados, com distribuição pelo plano no início. Abandono só aparece com pelo menos cinco ocorrências, incluindo pulos e fluxos sem atividade há sete dias.
+- O teto antigo de publicação foi removido da interface, do preparo e do cálculo de disponibilidade e despacho dos grupos gerenciados. Tarefas e históricos preservam compatibilidade. A inspeção agregada de desenvolvimento encontrou uma rotina ativa em cota de consultas Shopee e nenhuma bloqueada pelo limite legado. O status diferencia o orçamento de novas consultas das publicações já programadas.
+- A validação externa da Shopee e do WhatsApp continua no escopo da homologação. A aceitação deste incremento usou navegador local, emuladores e transporte simulado.
+
 ## Modelo de mensagem Pro e reserva preventiva (20/11/2026)
 
 - Modelo padrão e override por grupo em Configurações, com revisão otimista, variáveis e prévia renderizada pelo servidor. Pro e trial ativo podem salvar. Gratuito continua com geração padrão e pode corrigir textos individuais. Após perda do benefício, a configuração permanece e o padrão do Filiauto é aplicado a novas gerações.

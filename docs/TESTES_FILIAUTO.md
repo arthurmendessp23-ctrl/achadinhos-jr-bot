@@ -1,3 +1,9 @@
+## Boas-vindas e continuidade da automação (20/11/2026)
+
+- 36 testes passaram em Docker: boas-vindas, entrega local com adaptador controlado, distribuição, fila e planos. O cenário de Cozinha (R$ 5–150, relevância, cinco minutos) recebeu quatro resultados, enfileirou os dois elegíveis, repôs uma terceira oferta antes do primeiro envio e concluiu três ciclos simulados com relógio controlado, apesar do teto legado de dois. Verificou links na mensagem, duplicação, intervalo e recuperação de uma espera legada, preservando o adiamento por cota de consultas.
+- As verificações de janela, pausa, deduplicação e separação entre clientes passaram. O backend bloqueou a personalização no Gratuito, autorizou o trial Pro, aplicou o modelo às novas ofertas, preservou o modelo após expiração e restringiu os agregados administrativos ao dono com MFA.
+- Build TypeScript/Vite e Chrome local passaram. `python filiauto/tools/check_operating.py --welcome-only` percorreu as cinco etapas e a conclusão a 1440 e 390 px, incluindo recarga intermediária, escolha múltipla de nichos, prévia e salvamento pelo editor compartilhado. Não houve envio externo, cobrança ou consulta comercial adicional.
+
 ## Modelo de mensagem Pro e reserva preventiva (20/11/2026)
 
 - 38 testes de modelos, leitura, bot privado, fila, Garimpo e limites de IA passaram. Na rodada final, quatro verificações passaram, incluindo trial Pro com retorno ao Gratuito preservando a configuração. Total de 39 casos distintos.

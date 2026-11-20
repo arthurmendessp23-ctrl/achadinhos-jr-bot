@@ -5,7 +5,7 @@ from .group_operation import permits,visible_mode
 import secrets
 from google.cloud import firestore
 from . import models
-from .destinations import Destinations,message,open_window,workflow_settings
+from .destinations import Destinations,message,open_window,publication_capacity,workflow_settings
 from .operations import identifier
 from .repository import now,key,AccessDenied
 from .local_delivery import allowed
@@ -42,7 +42,7 @@ def forecast_slot(earliest, expires, rules, timezone, usage):
         day=local.date()
         tomorrow=datetime.combine(day+timedelta(days=1),time.min,tzinfo=timezone)
         next_slot=tomorrow
-        if usage(day.isoformat())<rules['daily_limit']:
+        if publication_capacity(rules,lambda:usage(day.isoformat())):
             windows=rules.get('windows',[])
             if open_window(windows,local):return current
             for window in windows:
@@ -376,7 +376,7 @@ class Distribution:
         last=lane.get('confirmedAt') or daily(today).get('lastAt')
         earliest=max(current,last+interval) if last else current
         may_advance=(earliest<=current and open_window(rules.get('windows',[]),current.astimezone(timezone))
-                     and usage(today)<rules['daily_limit'])
+                     and publication_capacity(rules,lambda:usage(today)))
         output['status']='approval' if review else 'empty'
         authorized={}
         for row in pending:
@@ -401,7 +401,7 @@ class Distribution:
             output['slots'][row.id]=slot
             if output['next_id'] is None:
                 output['next_id']=row.id
-                output['status']='scheduled' if open_window(rules.get('windows',[]),current.astimezone(timezone)) and usage(today)<rules['daily_limit'] else 'window'
+                output['status']='scheduled' if open_window(rules.get('windows',[]),current.astimezone(timezone)) and publication_capacity(rules,lambda:usage(today)) else 'window'
             day=slot.astimezone(timezone).date().isoformat()
             consumed[day]=consumed.get(day,0)+1
             earliest=slot+interval

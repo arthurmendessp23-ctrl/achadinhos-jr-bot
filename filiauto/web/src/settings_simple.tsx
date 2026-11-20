@@ -8,7 +8,7 @@ import {Security,type PlatformStatus} from './security'
 import {AISettingsPanel} from './ai'
 import {PrivateBotPanel} from './private_bot'
 import {MessagePreferences} from './message_preferences'
-export function SettingsSimple({workspace,status,refresh,scope='integrations',initial=scope==='settings'?'brand':new URLSearchParams(location.search).get('provider')==='shopee'?'shopee':'whatsapp'}:{workspace:Workspace;status:PlatformStatus;refresh:()=>void;scope?:'integrations'|'settings';initial?:string}){
+export function SettingsSimple({workspace,status,refresh,onWelcome,scope='integrations',initial=scope==='settings'?'brand':new URLSearchParams(location.search).get('provider')==='shopee'?'shopee':'whatsapp'}:{workspace:Workspace;status:PlatformStatus;refresh:()=>void;onWelcome?:()=>void;scope?:'integrations'|'settings';initial?:string}){
  const root='/workspaces/'+workspace.tenant_id,[tab,setTab]=useState(initial==='cloud'?'whatsapp':initial),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[appId,setAppId]=useState(''),[secret,setSecret]=useState(''),[provider,setProvider]=useState('openai')
  const [connections,setConnections]=useState<{id:string;name:string;status:string;diagnostic:string;provider:string;number?:string;revision:string}[]>([]),[features,setFeatures]=useState<Record<string,boolean>>({}),[integrations,setIntegrations]=useState<{provider:string;status:string}[]>([])
  async function load(){const [c,p,i]=await Promise.all([api<typeof connections>(root+'/channels'),api<{features:typeof features}>(root+'/policy'),api<typeof integrations>(root+'/integrations')]);setConnections(c);setFeatures(p.features);setIntegrations(i)}
@@ -25,5 +25,6 @@ export function SettingsSimple({workspace,status,refresh,scope='integrations',in
  {tab==='shopee'&&<ShopeeProbe workspace={workspace}/>}
  {tab==='ai'&&<><section className="panel"><h2>Texto automático funciona sem IA</h2><p>IA é opcional; gera chamadas sem alterar produto, preço, desconto ou link. Chamadas externas podem consumir saldo e exigem sua autorização.</p><form onSubmit={e=>{e.preventDefault();run(async()=>{await api(root+'/integrations','PUT',{provider,secret});setSecret('');setNotice('Chave de IA cifrada salva.')})}}><label>Provedor<select value={provider} onChange={e=>setProvider(e.target.value)}><option value="openai">OpenAI</option><option value="gemini">Google Gemini</option></select></label><label>Chave própria de teste<input type="password" required value={secret} onChange={e=>setSecret(e.target.value)}/></label><button className="secondary" disabled={busy}>Salvar chave opcional</button></form></section><AISettingsPanel workspace={workspace}/></>}
  {tab==='brand'&&<BrandEditor workspace={workspace}/>} {tab==='security'&&<Security workspace={workspace} status={status} refresh={refresh}/>} {tab==='messages'&&<MessagePreferences workspace={workspace}/>}
+ {scope==='settings'&&onWelcome&&<button type="button" className="secondary" onClick={onWelcome}>Editar preferências de boas-vindas</button>}
  </div>
 }

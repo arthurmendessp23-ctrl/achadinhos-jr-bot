@@ -116,7 +116,6 @@ class Groups:
                 data_manual = {
                     'manual_start': data.manual_start or previous.get('manual_start') or previous.get('start') or data.start,
                     'manual_end': data.manual_end or previous.get('manual_end') or previous.get('end') or data.end,
-                    'manual_daily_limit': data.manual_daily_limit or previous.get('manual_daily_limit') or previous.get('daily_limit') or data.daily_limit,
                 }
             else:
                 data_manual = {}
@@ -158,7 +157,7 @@ class Groups:
             destination=models.Destination(name=data.name,address=data.external_id if real else '',channel='whatsapp_group' if real else 'simulation',status='active',niche_ids=[nid],
                 timezone=(old or {}).get('timezone','America/Sao_Paulo'),
                 repeat_min_delta_cents=data.repeat_min_delta_cents,repeat_min_delta_percent=data.repeat_min_delta_percent,
-                interval_minutes=data.interval_minutes,daily_limit=data.daily_limit,minimum_cents=data.minimum_cents,maximum_cents=data.maximum_cents,
+                interval_minutes=data.interval_minutes,daily_limit=(old or {}).get('daily_limit',10),minimum_cents=data.minimum_cents,maximum_cents=data.maximum_cents,
                 minimum_commission_cents=data.minimum_commission_cents,minimum_rate_percent=data.minimum_rate_percent,minimum_discount_percent=data.minimum_discount_percent,message_template=data.message_template,
                 windows=[models.TimeWindow(weekdays=list(range(7)),start=data.start,end=data.end)])
             profile=models.ScoutProfile(name=data.name,niche=data.niche,keywords=[data.niche],destination_id=did,
@@ -166,16 +165,19 @@ class Groups:
                 minimum_rate_percent=data.minimum_rate_percent,minimum_discount_percent=data.minimum_discount_percent,order=data.order,
                 automatic=collect,interval_minutes=max(15,data.interval_minutes),daily_requests=min(20,features['limits'].get('scout_requests_day',20)))
             automation=models.Automation(name=data.name,source='scout',scout_profile_id=pid,destination_ids=[did],enabled=data.enabled,
-                consent=data.consent,require_review=data.approval and not split,art=data.image and not split,interval_minutes=max(15,data.interval_minutes),daily_tasks=data.daily_limit)
+                consent=data.consent,require_review=data.approval and not split,art=data.image and not split,interval_minutes=max(15,data.interval_minutes))
             library=models.Automation(name=data.name[:95]+' · ofertas preparadas',source='library',destination_ids=[did],niches=[data.niche],enabled=data.prepared,
-                consent=data.consent,require_review=data.approval and not split,art=data.image and not split,interval_minutes=max(15,data.manual_interval_minutes or data.interval_minutes),daily_tasks=data.daily_limit)
+                consent=data.consent,require_review=data.approval and not split,art=data.image and not split,interval_minutes=max(15,data.manual_interval_minutes or data.interval_minutes))
             # All reads precede all writes; no partially configured group becomes executable.
             common={'actor':uid,'updatedAt':now(),'revision':revision}
-            config={**data.model_dump(exclude={'expected_revision'}),**data_manual}
+            config={**data.model_dump(exclude={'expected_revision','daily_limit','manual_daily_limit'}),**data_manual}
+            # Retain the old revision input for queued jobs. It no longer limits publications.
+            if 'manual_daily_limit' in previous:
+                config['manual_daily_limit']=previous['manual_daily_limit']
             same_split = split and previous.get('offer_mode')=='separate' and same_binding
             scout_fields = ('enabled','collect','consent','local_sending','niche','minimum_cents','maximum_cents','minimum_rate_percent',
-                            'minimum_commission_cents','minimum_discount_percent','order','interval_minutes','daily_limit','start','end','image','approval','message_template')
-            manual_fields = ('prepared','consent','local_sending','manual_interval_minutes','manual_start','manual_end','manual_daily_limit')
+                            'minimum_commission_cents','minimum_discount_percent','order','interval_minutes','start','end','image','approval','message_template')
+            manual_fields = ('prepared','consent','local_sending','manual_interval_minutes','manual_start','manual_end')
             refresh_scout = not same_split or any(previous.get(field)!=config.get(field) for field in scout_fields)
             refresh_manual = not same_split or any(previous.get(field)!=config.get(field) for field in manual_fields)
             tx.set(ref,{**(old or {}),**destination.model_dump(),**common,**operating,'groupConfig':config,'scout_profile_id':pid})

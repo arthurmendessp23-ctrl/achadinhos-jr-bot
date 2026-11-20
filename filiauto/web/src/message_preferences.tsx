@@ -10,7 +10,7 @@ const variables = [
  ['chamada','Chamada promocional'],['cupom','Cupom'],
 ]
 
-function WhatsAppText({message}:{message:string}){
+export function WhatsAppText({message}:{message:string}){
  return <div className="message-chat-text">{message.split(/(\*[^*\n]+\*|_[^_\n]+_|~[^~\n]+~|```[^`]+```)/g).map((part,index)=>{
    if(part.startsWith('```')&&part.endsWith('```')&&part.length>6)return <code key={index}>{part.slice(3,-3)}</code>
    if(part.length>2&&part[0]===part.at(-1)){
@@ -22,7 +22,7 @@ function WhatsAppText({message}:{message:string}){
  })}</div>
 }
 
-export function MessagePreferences({workspace}:{workspace:Workspace}){
+export function MessagePreferences({workspace,preset}:{workspace:Workspace;preset?:string}){
  const root='/workspaces/'+workspace.tenant_id
  const [groups,setGroups]=useState<Group[]>([]),[group,setGroup]=useState('')
  const [settings,setSettings]=useState<Preference|null>(null),[draft,setDraft]=useState<string|null>(null)
@@ -50,10 +50,10 @@ export function MessagePreferences({workspace}:{workspace:Workspace}){
   let active=true
   setSettings(null);setPreview('');setWarning('');setNotice('')
   api<Preference>(scope).then(value=>{
-   if(active){setSettings(value);setDraft(value.body)}
+   if(active){setSettings(value);setDraft(value.enabled&&!group&&preset?preset:value.body)}
   }).catch(error=>{if(active)setNotice(errorMessage(error))})
   return()=>{active=false}
- },[scope])
+ },[scope,group,preset])
  const body=draft??settings?.inherited??settings?.default??''
  useEffect(()=>{
   if(!settings?.enabled)return

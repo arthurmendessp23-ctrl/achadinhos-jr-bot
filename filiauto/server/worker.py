@@ -42,9 +42,15 @@ def main():
     results = Results(operations)
     notifications = Notifications(operations)
     automation_thread = None
+    legacy_quota_checked = False
     def run_automation():
+        nonlocal legacy_quota_checked
         try:
-            Automations(operations).tick()
+            automations = Automations(operations)
+            if not legacy_quota_checked:
+                automations.restore_legacy_group_quota()
+                legacy_quota_checked = True
+            automations.tick()
             Scout(operations).tick()
         except (GoogleAPICallError,ValueError,AccessDenied,sqlite3.Error):
             print('Automação aguardando recuperação ou revisão; nenhum transporte real disponível.',flush=True)

@@ -76,7 +76,7 @@ class Repository:
             transaction.create(user, {"createdAt": firestore.SERVER_TIMESTAMP, "schemaVersion": 1,**(profile or {}),'email':account['email']})
             transaction.create(tenant, {
                 "displayName": "Minha operação", "status": "active",
-                "schemaVersion": 1, "createdAt": firestore.SERVER_TIMESTAMP,
+                "schemaVersion": 1, "createdAt": firestore.SERVER_TIMESTAMP, "welcomeEligible": True,
                 **({'billingManaged':True,'acquisition':acquisition} if acquisition is not None else {}),
                 **({'freeEligible':True} if acquisition and acquisition.get('free_fallback') else {}),
             })

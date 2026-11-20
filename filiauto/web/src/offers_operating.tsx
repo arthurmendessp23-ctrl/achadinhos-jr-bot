@@ -9,7 +9,7 @@ import {GroupAvatar,useGroupIdentity} from './groups_simple'
 
 type Row={origin?:string;niche?:string;id:string;url:string;state:string;fence:string;error?:string;product:Offer|null}
 type Mode='manual'|'queue'|'scout'|'separate'
-type GroupConfig={offer_mode?:Mode|null; enabled?:boolean; prepared?:boolean; collect?:boolean; consent?:boolean; local_sending?:boolean; approval?:boolean; niche:string; interval_minutes:number; manual_interval_minutes?:number|null; manual_start?:string|null; manual_end?:string|null; manual_daily_limit?:number|null; manual_count?:number|null; manual_continuous?:boolean; automation_configured?:boolean; daily_limit?:number; image?:boolean; message_template?:string; start:string; end:string; minimum_cents:number; maximum_cents:number; minimum_rate_percent?:number; minimum_discount_percent?:number; order?:string}
+type GroupConfig={offer_mode?:Mode|null; enabled?:boolean; prepared?:boolean; collect?:boolean; consent?:boolean; local_sending?:boolean; approval?:boolean; niche:string; interval_minutes:number; manual_interval_minutes?:number|null; manual_start?:string|null; manual_end?:string|null; manual_count?:number|null; manual_continuous?:boolean; automation_configured?:boolean; image?:boolean; message_template?:string; start:string; end:string; minimum_cents:number; maximum_cents:number; minimum_rate_percent?:number; minimum_discount_percent?:number; order?:string}
 type Group={id:string;name:string;channel:string;revision:string;manualPaused?:boolean;groupConfig?:GroupConfig}
 type Operation={mode:string;revision:string;blocker?:string|null;batch?:{state:string;releasedCount?:number|null}|null}
 type Activity={found:number;queued:number;sent:number;simulated:number;phase?:string;last_at?:string;next_search?:string;search_status?:string;reasons?:Record<string,number>;last:{queued:number;duplicates:number;rejected:number;errors:number;attempted:number}}
@@ -19,7 +19,9 @@ function activityStatus(activity:Activity,niche?:string){
  if(activity.phase==='refilling')return 'Reabastecendo a fila.'
  if(activity.phase==='disconnected')return 'Aguardando conexão do grupo.'
  if(activity.phase==='provider')return 'Aguardando disponibilidade da Shopee.'
- if(activity.phase==='quota')return 'Limite diário atingido. Aguardando renovação.'
+ if(activity.phase==='quota')return activity.reasons?.['Orçamento diário de consultas atingido']
+   ?'O orçamento de consultas à Shopee foi atingido. As ofertas na fila continuam seguindo o horário do grupo.'
+   :'O orçamento desta rotina foi atingido. Aguardando a próxima janela.'
  if(activity.queued)return 'Fila abastecida'
  if(activity.phase==='empty')return 'Nenhuma nova oferta compatível nesta rodada.'
  if(!activity.last_at)return 'Aguardando a primeira busca'
@@ -47,7 +49,7 @@ export function OffersOperating({workspace,initialLink='',initialTab='products',
  const [operation,setOperation]=useState<Operation|null>(null)
  const [forecast,setForecast]=useState<{group:string;schedule:Schedule;offset:number}|null>(null)
  const [preferencesOpen,setPreferencesOpen]=useState(false),[continuous,setContinuous]=useState(false)
- const [photo,setPhoto]=useState(false),[daily,setDaily]=useState(10),[criteria,setCriteria]=useState<ScoutCriteria>(emptyScoutCriteria),[interval,setIntervalMinutes]=useState(30),[start,setStart]=useState('08:00'),[end,setEnd]=useState('22:00')
+ const [photo,setPhoto]=useState(false),[criteria,setCriteria]=useState<ScoutCriteria>(emptyScoutCriteria),[interval,setIntervalMinutes]=useState(30),[start,setStart]=useState('08:00'),[end,setEnd]=useState('22:00')
  const [legacy,setLegacy]=useState<Job[]>([])
  const [legacyCursor,setLegacyCursor]=useState<string|null>(null)
  const [activity,setActivity]=useState<Activity|null>(null)
@@ -82,7 +84,6 @@ export function OffersOperating({workspace,initialLink='',initialTab='products',
   setIntervalMinutes((automation?config?.interval_minutes:config?.manual_interval_minutes||config?.interval_minutes)||30)
   setPhoto(!!config?.image)
   setCount(config?.manual_count??0);setContinuous(!!config?.manual_continuous)
-  setDaily((automation?config?.daily_limit:config?.manual_daily_limit||config?.daily_limit)||10)
   setStart((automation?config?.start:config?.manual_start||config?.start)||'08:00')
   setEnd((automation?config?.end:config?.manual_end||config?.end)||'22:00')
   setCriteria(config?{niche:config.niche,minimum:config.minimum_cents?String(config.minimum_cents/100):'',maximum:config.maximum_cents<100000000?String(config.maximum_cents/100):'',rate:config.minimum_rate_percent?String(config.minimum_rate_percent):'',order:config.order||'relevance',discounted:!!config.minimum_discount_percent}:emptyScoutCriteria)
@@ -147,9 +148,9 @@ export function OffersOperating({workspace,initialLink='',initialTab='products',
  async function savePreferences(){
   if(!selected||!config||!operation)return
   const settings=automation?{
-   ...scoutPayload(criteria),interval_minutes:interval,start,end,daily_limit:daily,image:photo,
+   ...scoutPayload(criteria),interval_minutes:interval,start,end,image:photo,
    automation_configured:true,
-  }:{manual_interval_minutes:interval,manual_count:continuous?null:count||null,manual_continuous:continuous,manual_start:start,manual_end:end,manual_daily_limit:daily}
+  }:{manual_interval_minutes:interval,manual_count:continuous?null:count||null,manual_continuous:continuous,manual_start:start,manual_end:end}
   const saved=await api<{groupConfig:GroupConfig;revision:string}>(root+'/groups/'+group,'PUT',{
    ...config,manual_interval_minutes:config.manual_interval_minutes||config.interval_minutes,
    ...settings,offer_mode:'separate',expected_revision:selected.revision,
@@ -220,7 +221,6 @@ export function OffersOperating({workspace,initialLink='',initialTab='products',
     <button className="secondary full operation-pill" type="button" disabled={busy||!owner||!config||(automation&&!policy.automations)} aria-expanded={preferencesOpen} onClick={()=>setPreferencesOpen(!preferencesOpen)}><Icon name="settings" size={16}/> {automation?'Editar preferências':'Configurar envio'}</button>
     {preferencesOpen&&config&&<form className="operation-preferences" onSubmit={e=>{e.preventDefault();run(savePreferences)}}>
       {automation?<><ScoutFilters value={criteria} change={setCriteria} requireNiche/><div className="form-grid"><label>Horário inicial<input required type="time" value={start} onChange={e=>setStart(e.target.value)}/></label><label>Horário final<input required type="time" value={end} onChange={e=>setEnd(e.target.value)}/></label></div>
-       <label>Limite diário<input type="number" min="1" max="10000" value={daily} onChange={e=>setDaily(Number(e.target.value))}/></label>
        <a href="/app?area=brand&panel=messages">Editar modelo de mensagem em Configurações</a>
        <label className="check"><input type="checkbox" checked={photo} onChange={e=>setPhoto(e.target.checked)}/>Enviar fotografia do produto</label>
       </>:<>
@@ -231,7 +231,6 @@ export function OffersOperating({workspace,initialLink='',initialTab='products',
        {count>1&&!continuous&&<label>Quantidade de ofertas<input type="number" min="2" max="500" required value={count} onChange={e=>setCount(Math.max(2,Number(e.target.value)))}/></label>}
        {policy.automations&&<label className="check"><input type="checkbox" checked={continuous} onChange={e=>setContinuous(e.target.checked)}/>Manter a fila aberta para novas ofertas que eu adicionar</label>}
        <div className="form-grid"><label>Horário inicial<input required type="time" value={start} onChange={e=>setStart(e.target.value)}/></label><label>Horário final<input required type="time" value={end} onChange={e=>setEnd(e.target.value)}/></label></div>
-       <label>Limite diário<input type="number" min="1" max="10000" required value={daily} onChange={e=>setDaily(Number(e.target.value))}/></label>
       </>}
       <label>Intervalo entre ofertas<select value={interval} onChange={e=>setIntervalMinutes(Number(e.target.value))}>{[...new Set([5,10,15,30,60,120,interval])].sort((a,b)=>a-b).map(n=><option key={n} value={n}>A cada {n} minutos</option>)}</select></label>
       <button className="primary" disabled={busy}>Salvar preferências</button>

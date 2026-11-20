@@ -7,6 +7,7 @@ from check_v2 import BASE,AUTH,call
 
 def main():
     uid=None
+    tid=None
     expect.set_options(timeout=30000)
     try:
         with sync_playwright() as p:
@@ -14,7 +15,7 @@ def main():
             context=browser.new_context(viewport={'width':1440,'height':1000})
             page=context.new_page();errors=[]
             page.on('pageerror',lambda _:errors.append('javascript_error'))
-            if '--app-only' not in __import__('sys').argv:
+            if not {'--app-only','--welcome-only'}.intersection(__import__('sys').argv):
                 page.goto(BASE+'/demo')
                 nav=page.get_by_role('navigation',name='Demonstração',exact=True)
                 nav.get_by_role('button',name='Ofertas',exact=True).click()
@@ -76,6 +77,57 @@ def main():
             expect(public_nav.get_by_role('link',name='Minha operação')).to_be_visible()
             page.goto(BASE+'/entrar')
             page.wait_for_url(BASE+'/app')
+            def verify_welcome(title,step):
+                expect(page.get_by_role('heading',name=title,exact=True)).to_be_visible()
+                expect(page.locator('.sidebar,.app-topbar,.main-shell')).to_have_count(0)
+                expect(page.locator('.welcome-progress .current')).to_have_count(step)
+                for width,height in ((390,844),(1440,900)):
+                    page.set_viewport_size({'width':width,'height':height})
+                    assert page.locator('.welcome-screen').evaluate('el=>el.getBoundingClientRect().height>=innerHeight-1')
+                    assert page.locator('.welcome-shell').evaluate('el=>Math.abs(el.getBoundingClientRect().left+el.getBoundingClientRect().right-innerWidth)<3')
+                    assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
+
+            verify_welcome('Bem-vindo ao Filiauto!',1)
+            page.get_by_role('button',name='Vamos começar').click()
+            verify_welcome('Você já trabalha como afiliado?',2)
+            page.get_by_text('Já sou afiliado',exact=True).click()
+            page.get_by_role('button',name='Continuar').click()
+            verify_welcome('Qual é o seu principal nicho?',3)
+            for niche in ('Casa e cozinha','Tecnologia','Outros'):
+                page.get_by_role('button',name=niche,exact=True).click()
+            page.get_by_label('Qual outro nicho?').fill('Nicho sintético')
+            page.get_by_label('Nicho principal').select_option('Tecnologia')
+            page.get_by_role('button',name='Continuar').click()
+            verify_welcome('Como você prefere suas mensagens?',4)
+            page.reload()
+            verify_welcome('Como você prefere suas mensagens?',4)
+            page.get_by_text('Simples e objetiva',exact=False).click()
+            expect(page.get_by_label('Prévia demonstrativa no WhatsApp').get_by_text('Fone Bluetooth sem fio')).to_be_visible()
+            page.get_by_text('Personalizada — Pro',exact=False).click()
+            expect(page.get_by_role('heading',name='Modelo de mensagem')).to_be_visible()
+            editor=page.get_by_label('Seu modelo')
+            if editor.count():
+                editor.fill('Modelo inicial DOM: *{nome}*\n{link}')
+                expect(page.get_by_label('Prévia da mensagem').get_by_text('Modelo inicial DOM:',exact=False)).to_be_visible()
+                page.get_by_role('button',name='Salvar modelo',exact=True).click()
+                expect(page.get_by_text('Modelo salvo para os próximos envios.')).to_be_visible()
+            else:
+                expect(page.get_by_role('link',name='Ver opções do Pro')).to_be_visible()
+            page.get_by_role('button',name='Continuar').click()
+            verify_welcome('O que você deseja alcançar?',5)
+            page.get_by_text('Economizar tempo',exact=True).click()
+            page.get_by_role('button',name='Continuar').click()
+            verify_welcome('Tudo pronto!',5)
+            page.get_by_role('button',name='Acessar Filiauto').click()
+            expect(page.locator('.main-shell')).to_be_visible()
+            page.reload()
+            expect(page.locator('.main-shell')).to_be_visible()
+            welcome=page.request.get(f'{BASE}/api/v1/workspaces/{tid}/welcome').json()
+            assert welcome['status']=='complete' and welcome['answers']['primary']=='Tecnologia'
+            if '--welcome-only' in __import__('sys').argv:
+                assert not errors
+                print('Boas-vindas DOM OK: cinco etapas e conclusão em 1440 e 390 px, recarga, múltiplos nichos, editor compartilhado e acesso ao painel.')
+                return
             expect(page.get_by_role('button',name='Primeiros passos')).to_have_count(0)
             root=BASE+'/api/v1/workspaces/'+tid
             headers={'Origin':BASE}
@@ -169,6 +221,15 @@ def main():
             browser.close()
         print('DOM app OK: lote parcial, correção inline, persistência após recarga, fila no grupo, WhatsApp sem Meta, Resultados desktop/mobile. Sem integrações externas.' if '--app-only' in __import__('sys').argv else 'DOM completo OK: demo isolada/PNG, ofertas, integrações e Resultados desktop/mobile. Sem integrações externas.')
     finally:
+        if tid:
+            from urllib.request import Request,urlopen
+            from urllib.error import HTTPError
+            url='http://127.0.0.1:18089/v1/projects/demo-filiauto-development/databases/(default)/documents/affiliateWelcome/'+tid
+            try:
+                with urlopen(Request(url,method='DELETE',headers={'Authorization':'Bearer owner'}),timeout=5):
+                    pass
+            except HTTPError as error:
+                if error.code!=404:raise
         if uid:call(AUTH+'update?key=emulator',{'localId':uid,'disableUser':True},{'Authorization':'Bearer owner'})
 
 

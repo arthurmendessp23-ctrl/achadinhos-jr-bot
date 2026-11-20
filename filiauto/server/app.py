@@ -250,6 +250,8 @@ def create_app():
     install_templates(app,current_session)
     from .message_preferences import install as install_message_preferences
     install_message_preferences(app,current_session)
+    from .welcome import install as install_welcome
+    install_welcome(app,current_session)
     from .imports import install as install_imports
     install_imports(app,current_session)
     from .results import install as install_results

@@ -19,6 +19,7 @@ const ResultsPanel=lazy(()=>import('./results').then(m=>({default:m.ResultsPanel
 import {ResultsSimple} from './results_simple'
 import {SupportContact} from './support_contact'
 import {BillingPanel2 as BillingPanel} from './billing2'
+import {Welcome,type WelcomeState} from './welcome'
 
 import {NavigationAreas,ContextTabs,ProfileMenu,areasFor} from './navigation'
 import './style.css'
@@ -45,6 +46,7 @@ export default function Application() {
   const [error, setError] = useState('')
   const [section, setSection] = useState(new URLSearchParams(location.search).get('area')|| (location.pathname.startsWith('/conta')?'billing':'home'))
   const [financialAccess,setFinancialAccess]=useState<boolean|null>(null)
+  const [checkedAcquisition,setCheckedAcquisition]=useState('')
   const [selected, setSelected] = useState('')
   const [editing, setEditing] = useState<Offer | null>(null)
   const [offers, setOffers] = useState<Offer[]>([])
@@ -59,11 +61,16 @@ export default function Application() {
   const [totals, setTotals] = useState({all_total: 0, favorite_total: 0, tenant_id: ''})
   const [dataBusy, setDataBusy] = useState(false)
   const [policy, setPolicy] = useState<Record<string, boolean> | null>(null)
+  const [welcome,setWelcome]=useState<{root:string;value:WelcomeState|null}|null>(null)
+  const [editWelcome,setEditWelcome]=useState(false)
   const workspace = account?.workspaces.find(row => row.tenant_id === selected) ?? account?.workspaces[0]
   const root = '/workspaces/' + workspace?.tenant_id
   const activeWorkspace = useRef(root)
   activeWorkspace.current = root
   const canWrite = workspace?.role !== 'reader' && policy?.offers === true
+  const welcomeState=welcome?.root===root?welcome.value:null
+  const welcomeAnswers=welcomeState?.answers
+  const suggestedNiche=welcomeAnswers?.primary==='Outros'?welcomeAnswers.other:welcomeAnswers?.primary||''
   useEffect(()=>{const back=()=>setSection(new URLSearchParams(location.search).get('area')||(location.pathname.startsWith('/conta')?'billing':'home'));addEventListener('popstate',back);return()=>removeEventListener('popstate',back)},[])
 
   async function refresh() {
@@ -96,10 +103,16 @@ export default function Application() {
     const timer = window.setInterval(loadPolicy, 30000)
     return () => {active = false; clearInterval(timer)}
   }, [workspace?.tenant_id])
-  useEffect(()=>{if(!workspace||workspace.role!=='owner'){setFinancialAccess(null);return}let active=true;api<{financial_access:boolean;selection:{plan_id:string|null;interval:string}|null}>(root+'/acquisition').then(r=>{if(!active)return;setFinancialAccess(r.financial_access);if(r.selection?.plan_id){sessionStorage.setItem('filiauto-plan',r.selection.plan_id);sessionStorage.setItem('filiauto-period',r.selection.interval)}if(!r.financial_access&&section==='home'&&!new URLSearchParams(location.search).has('invite'))setSection('billing')}).catch(()=>{if(active)setFinancialAccess(null)});return()=>{active=false}},[root,section])
+  useEffect(()=>{if(!workspace||workspace.role!=='owner'){setFinancialAccess(null);return}let active=true;api<{financial_access:boolean;selection:{plan_id:string|null;interval:string}|null}>(root+'/acquisition').then(r=>{if(!active)return;setFinancialAccess(r.financial_access);if(r.selection?.plan_id){sessionStorage.setItem('filiauto-plan',r.selection.plan_id);sessionStorage.setItem('filiauto-period',r.selection.interval)}if(!r.financial_access&&section==='home'&&!new URLSearchParams(location.search).has('invite'))setSection('billing')}).catch(()=>{if(active)setFinancialAccess(null)}).finally(()=>{if(active)setCheckedAcquisition(root)});return()=>{active=false}},[root,section,workspace?.role])
   useEffect(() => {window.scrollTo(0, 0)}, [section, workspace?.tenant_id])
+  useEffect(()=>{
+    if(location.pathname!=='/app'||workspace?.role!=='owner')return
+    let active=true
+    api<WelcomeState>(root+'/welcome').then(value=>{if(active)setWelcome({root,value})}).catch(()=>{if(active)setWelcome({root,value:null})})
+    return()=>{active=false}
+  },[root,workspace?.role])
   async function logout() {
-    try {await api('/auth/logout', 'POST', {}); setAccount(null); setOffers([]); setSection('home')}
+    try {await api('/auth/logout', 'POST', {}); setAccount(null); setOffers([]); setWelcome(null); setEditWelcome(false); setCheckedAcquisition(''); setSection('home')}
     catch (e) {setError(errorMessage(e))}
   }
   const navigate = (key: string) => {
@@ -131,6 +144,11 @@ export default function Application() {
   if (!account) return <><header className="simple-header"><a className="brand" href="/">Filiauto</a><a href={'/cadastro'+(invite?'?invite='+encodeURIComponent(invite):'')}>Conhecer planos e criar conta</a></header>
     {error && <p className="error page-notice" role="alert">{error}</p>}<Access registrationOpen={false} onLogin={refresh}/></>
   if(section==='billing'&&workspace?.role==='owner')return <div className="account-experience"><header className="simple-header"><a className="brand" href="/">Filiauto / Minha conta</a>{account.workspaces.length>1&&<select aria-label="Operação ativa" value={workspace.tenant_id} onChange={e=>{setSelected(e.target.value);setSection('home')}}>{account.workspaces.map(w=><option value={w.tenant_id} key={w.tenant_id}>{w.display_name}</option>)}</select>}<div className="row-actions"><a href="/app">Painel operacional</a><a href="/app?area=support">Suporte</a><button className="secondary" onClick={logout}>Sair</button></div></header><main className="content"><nav className="context-tabs" aria-label="Minha conta"><a href="/conta/assinatura">Plano, limites e faturas</a><a href="/conta/cancelar">Cancelamento</a><a href="/conta/recuperar">Regularizar assinatura</a><a href="/app?area=security">Dados e segurança</a></nav><BillingPanel key={workspace.tenant_id} workspace={workspace} onContinue={async()=>{const entry=await api<{financial_access:boolean}>(root+'/acquisition');if(!entry.financial_access)throw new ApiError(400,'Confirme seu teste ou pagamento no backend antes de continuar.');location.assign('/app')}}/></main></div>
+  const firstHome=location.pathname==='/app'&&section==='home'&&workspace?.role==='owner'&&!invite
+  if(firstHome&&(checkedAcquisition!==root||(financialAccess&&welcome?.root!==root)))return <main className="loading" role="status">Carregando sua operação…</main>
+  if(workspace?.role==='owner'&&welcomeState&&(editWelcome||(firstHome&&financialAccess&&welcomeState.eligible&&['new','in_progress'].includes(welcomeState.status))))return <Welcome
+    key={root} workspace={workspace} initial={welcomeState} manual={editWelcome} pro={policy?.custom_messages===true}
+    done={value=>{setWelcome({root,value});setEditWelcome(false)}}/>
   return <div className={"app-shell " + (collapsed ? "nav-collapsed" : "")}>
     <dialog ref={mobileDialog} aria-label="Navegar no Filiauto" className="navigation-dialog" onCancel={()=>setMenuOpen(false)} onClose={()=>setMenuOpen(false)}><div className="section-heading"><h2>Navegar no Filiauto</h2><button className="secondary" aria-label="Fechar navegação" onClick={()=>setMenuOpen(false)}>×</button></div><NavigationAreas areas={areas} section={section} navigate={navigate}/><ProfileMenu navigate={navigate} admin={platform.owner} logout={logout} workspace={workspace||undefined}/></dialog>
     <aside className="sidebar"><div className="brand-row"><Brand/>
@@ -157,9 +175,9 @@ export default function Application() {
         {section === 'security' && <><p className="muted">Sua conta: {account.email}</p><Security key={workspace?.tenant_id} workspace={workspace} status={platform} refresh={() => refresh().catch(e => setError(errorMessage(e)))}/></>}
         {section === 'admin' && <section className="panel"><h2>Administração global</h2><p>Clientes, planos e configurações da plataforma ficam em um ambiente próprio.</p><a className="primary inline" href="/admin">Abrir administração</a></section>}
         {workspace && section === 'integrations' && <SettingsSimple key={workspace.tenant_id+'integrations'} workspace={workspace} status={platform} refresh={refresh}/>}
-        {workspace && section === 'brand' && <SettingsSimple key={workspace.tenant_id+'settings'} workspace={workspace} status={platform} refresh={refresh} scope="settings" initial={new URLSearchParams(location.search).get('panel')==='messages'?'messages':'brand'}/>}
-        {workspace&&section==='scout'&&policy?.scout&&<ScoutPanel key={workspace.tenant_id} workspace={workspace} onArt={offer=>{setEditing(offer);setSection('studio')}}/>}
-        {workspace&&section==='destinations'&&policy?.destinations&&<GroupsSimple key={workspace.tenant_id} workspace={workspace}/>}
+        {workspace && section === 'brand' && <SettingsSimple key={workspace.tenant_id+'settings'} workspace={workspace} status={platform} refresh={refresh} scope="settings" onWelcome={welcomeState?()=>setEditWelcome(true):undefined} initial={new URLSearchParams(location.search).get('panel')==='messages'?'messages':'brand'}/>}
+        {workspace&&section==='scout'&&policy?.scout&&<ScoutPanel key={workspace.tenant_id} workspace={workspace} suggestedNiche={suggestedNiche} onArt={offer=>{setEditing(offer);setSection('studio')}}/>}
+        {workspace&&section==='destinations'&&policy?.destinations&&<GroupsSimple key={workspace.tenant_id} workspace={workspace} suggestedNiche={suggestedNiche}/>}
         {workspace&&section==='private_bot'&&workspace.role==='owner'&&policy?.private_bot&&<PrivateBotPanel key={workspace.tenant_id} workspace={workspace}/>}
         {section==='support'&&<section className="panel"><h2>Precisa de ajuda?</h2><SupportContact/></section>}
         {workspace&&section==='billing'&&workspace.role==='owner'&&<><nav className="tabs" aria-label="Minha conta"><a href="/conta/assinatura">Assinatura, plano e faturas</a><a href="/conta/cancelar">Cancelamento</a><a href="/conta/recuperar">Recuperar assinatura</a><button onClick={()=>navigate('security')}>Dados e segurança</button></nav><BillingPanel key={workspace.tenant_id} workspace={workspace} onContinue={async()=>{const entry=await api<{financial_access:boolean}>(root+'/acquisition');if(!entry.financial_access)throw new ApiError(400,'Confirme seu teste ou pagamento no backend antes de continuar.');const p=await api<{features:Record<string,boolean>}>(root+'/policy');setPolicy(p.features);setFinancialAccess(true);navigate('home')}}/></>}

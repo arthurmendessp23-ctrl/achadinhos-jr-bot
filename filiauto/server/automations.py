@@ -19,6 +19,8 @@ REFILL_SECONDS=30
 EMPTY_RETRY_MINUTES=3
 PROVIDER_RETRY_MINUTES=10
 QUEUE_CAP=30
+LEGACY_GROUP_QUOTA='Limite diário da rotina atingido'
+CATALOGUE_QUOTA='Orçamento diário de consultas atingido'
 
 
 class Automations:
@@ -76,7 +78,8 @@ class Automations:
         target=Destinations(self.op).get(uid,tid,did) if managed else None
         managed=bool(managed and target.get('operationMode')=='automated')
         interval=(target or {}).get('interval_minutes',1)
-        desired=min(QUEUE_CAP,config['daily_tasks'],max(1,1440//interval))
+        group_routine = aid in {key('group-automation:'+did)[:32], key('group-prepared:'+did)[:32]}
+        desired=min(QUEUE_CAP,QUEUE_CAP if group_routine else config['daily_tasks'],max(1,1440//interval))
         @firestore.transactional
         def claim(tx):
             self.tenant(uid,tid,True,True,tx)
@@ -222,7 +225,7 @@ class Automations:
                         result['errors']+=1
                         if approval.get('code')=='quota':
                             result['quota']=True
-                            note('Orçamento diário de consultas atingido')
+                            note(CATALOGUE_QUOTA)
                             break
                         note('Produto não confirmado na preparação')
                         continue
@@ -239,8 +242,8 @@ class Automations:
                         day=usage.get(transaction=tx).to_dict() or {};counts=day.get('tasks',{})
                         if counts.get(aid,0)>=config['daily_tasks']:return False
                         counts[aid]=counts.get(aid,0)+1;tx.set(usage,{**day,'tasks':counts});return True
-                    if not reserve(self.db.transaction()):
-                        note('Limite diário da rotina atingido')
+                    if not group_routine and not reserve(self.db.transaction()):
+                        note(LEGACY_GROUP_QUOTA)
                         if managed:result['quota']=True
                         consumed={'id':row.id,'offset':index,'resume':True};exhausted=True;break
                     result['attempted']+=1
@@ -312,7 +315,7 @@ class Automations:
                                    automatic=True,managed=True,guard=guard)
             except ScoutBudgetExhausted:
                 result['quota']=True
-                note('Orçamento diário de consultas atingido')
+                note(CATALOGUE_QUOTA)
                 break
             except ValueError:
                 result['errors']+=1
@@ -355,6 +358,30 @@ class Automations:
             if state.get('leaseUntil',now())>now():raise ValueError('Automação em execução. Aguarde o resultado.')
             tx.update(ref,{'dueAt':now()})
         request(self.db.transaction());return {'status':'queued','simulated':True,'real_delivery':False}
+
+    def restore_legacy_group_quota(self, *, tenant_id=None):
+        """Resume only schedules deferred by the removed group cap."""
+        query=self.db.collection('automationSchedules').where(filter=firestore.FieldFilter('phase','==','quota'))
+        if tenant_id:
+            query=query.where(filter=firestore.FieldFilter('tenantId','==',tenant_id))
+        for row in query.stream():
+            @firestore.transactional
+            def restore(tx):
+                current=row.reference.get(transaction=tx).to_dict() or {}
+                reasons=(current.get('lastResult') or {}).get('reasons',{})
+                instant=now()
+                if (not current.get('enabled') or current.get('phase')!='quota' or
+                        current.get('leaseUntil',instant)>instant or not reasons.get(LEGACY_GROUP_QUOTA) or
+                        reasons.get(CATALOGUE_QUOTA)):
+                    return
+                tid,aid=current['tenantId'],current['automationId']
+                tenant=self.db.collection('tenants').document(tid)
+                policy=tenant.collection('automations').document(aid).get(transaction=tx).to_dict() or {}
+                targets=policy.get('destination_ids',[])
+                if len(targets)==1 and aid==key('group-automation:'+targets[0])[:32]:
+                    tx.update(row.reference,{'dueAt':instant,'phase':'waiting'})
+            restore(self.db.transaction())
+
     def tick(self):
         rows=self.db.collection('automationSchedules').where(filter=firestore.FieldFilter('enabled','==',True)).where(
             filter=firestore.FieldFilter('dueAt','<=',now())).order_by('dueAt').limit(1).get()
