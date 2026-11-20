@@ -2,12 +2,12 @@
 from datetime import timedelta
 import secrets
 from google.cloud import firestore
-from . import models
+from . import models,shopee
 from .distribution import Distribution,publication_key
 from .group_operation import permits
 from .local_delivery import allowed
 from .destinations import Destinations
-from .scout import Scout,ScoutBudgetExhausted,explain,ranking
+from .scout import Scout,explain,ranking
 from .scout_niches import classify,terms as niche_terms
 from .presentation import normalized
 from .operations import identifier
@@ -21,6 +21,14 @@ PROVIDER_RETRY_MINUTES=10
 QUEUE_CAP=30
 LEGACY_GROUP_QUOTA='Limite diário da rotina atingido'
 CATALOGUE_QUOTA='Orçamento diário de consultas atingido'
+WAIT_REASONS={'plan_quota':'Limite diário de consultas do plano ou da operação',
+              'shopee_rate':'Limitação informada pela Shopee','shopee_busy':'Controle temporário de frequência do Filiauto'}
+
+
+def wait_for(result,code,retry_at,evidence=None):
+    result.update(status=code,retry_at=retry_at)
+    result['reasons'][WAIT_REASONS[code]]=1
+    if evidence:result['rate_evidence']=evidence
 
 
 class Automations:
@@ -104,7 +112,11 @@ class Automations:
                     return None,phase
             usage=tenant.collection('usage').document('automation-'+now().strftime('%Y-%m-%d'))
             day=usage.get(transaction=tx).to_dict() or {}
-            if day.get('runs',0)>=self.p.features(tid,tx)['limits'].get('automation_runs_day',100):raise ValueError('Orçamento diário de execuções atingido.')
+            run_limit=self.p.features(tid,tx)['limits'].get('automation_runs_day')
+            if run_limit is not None and day.get('runs',0)>=run_limit:
+                midnight=(now()+timedelta(days=1)).replace(hour=0,minute=0,second=0,microsecond=0)
+                tx.update(schedule,{'dueAt':midnight,'phase':'run_quota'})
+                return None,'run_quota'
             tx.set(usage,{**day,'runs':day.get('runs',0)+1})
             tx.set(schedule,{**state,'fence':fence,'leaseUntil':now()+timedelta(minutes=5),'refilling':managed,
                              'dueAt':now()+timedelta(minutes=5 if managed else config['interval_minutes'])})
@@ -141,6 +153,8 @@ class Automations:
                 elif config.get('collectOnRun',True):
                     try:
                         found=Scout(self.op).search(uid,tid,config['scout_profile_id'],automatic=True)
+                    except shopee.RequestWait as error:
+                        wait_for(result,error.code,error.retry_at,error.evidence)
                     except ValueError:
                         result['errors']+=1
                         note('Nova busca indisponível; verificando produtos já encontrados')
@@ -223,9 +237,8 @@ class Automations:
                     approval=Scout(self.op).approve(uid,tid,[row.id],guard=guard,refresh=config.get('rankedSelection',False),**kwargs)['results'][0]
                     if approval['status']=='error':
                         result['errors']+=1
-                        if approval.get('code')=='quota':
-                            result['quota']=True
-                            note(CATALOGUE_QUOTA)
+                        if approval.get('code') in WAIT_REASONS:
+                            wait_for(result,approval['code'],approval['retry_at'],approval.get('evidence'))
                             break
                         note('Produto não confirmado na preparação')
                         continue
@@ -275,9 +288,7 @@ class Automations:
             state=schedule.get(transaction=tx).to_dict() or {}
             if state.get('fence')!=fence:return
             current=now()
-            next_run=current+next_delay
-            if result.get('status')=='quota':
-                next_run=(current+timedelta(days=1)).replace(hour=0,minute=0,second=0,microsecond=0)
+            next_run=max(current+timedelta(seconds=2),result['retry_at']) if result.get('retry_at') else current+next_delay
             tx.update(schedule,{'leaseUntil':current,'lastAt':current,'lastResult':result,'cursor':consumed,
                                'phase':result.get('status'),'dueAt':next_run})
             tx.create(tenant.collection('automationRuns').document(secrets.token_hex(16)),result)
@@ -313,9 +324,8 @@ class Automations:
             try:
                 found=scout.search(uid,tid,pid,position['page'],position['keyword_index'],
                                    automatic=True,managed=True,guard=guard)
-            except ScoutBudgetExhausted:
-                result['quota']=True
-                note(CATALOGUE_QUOTA)
+            except shopee.RequestWait as error:
+                wait_for(result,error.code,error.retry_at,error.evidence)
                 break
             except ValueError:
                 result['errors']+=1
@@ -360,7 +370,7 @@ class Automations:
         request(self.db.transaction());return {'status':'queued','simulated':True,'real_delivery':False}
 
     def restore_legacy_group_quota(self, *, tenant_id=None):
-        """Resume only schedules deferred by the removed group cap."""
+        """Resume old internal-quota deferrals while keeping explicit plan limits and provider waits."""
         query=self.db.collection('automationSchedules').where(filter=firestore.FieldFilter('phase','==','quota'))
         if tenant_id:
             query=query.where(filter=firestore.FieldFilter('tenantId','==',tenant_id))
@@ -371,14 +381,20 @@ class Automations:
                 reasons=(current.get('lastResult') or {}).get('reasons',{})
                 instant=now()
                 if (not current.get('enabled') or current.get('phase')!='quota' or
-                        current.get('leaseUntil',instant)>instant or not reasons.get(LEGACY_GROUP_QUOTA) or
-                        reasons.get(CATALOGUE_QUOTA)):
+                        current.get('leaseUntil',instant)>instant or
+                        not (reasons.get(LEGACY_GROUP_QUOTA) or reasons.get(CATALOGUE_QUOTA))):
                     return
                 tid,aid=current['tenantId'],current['automationId']
                 tenant=self.db.collection('tenants').document(tid)
                 policy=tenant.collection('automations').document(aid).get(transaction=tx).to_dict() or {}
                 targets=policy.get('destination_ids',[])
                 if len(targets)==1 and aid==key('group-automation:'+targets[0])[:32]:
+                    if reasons.get(CATALOGUE_QUOTA):
+                        limit=self.p.features(tid,tx)['limits'].get('scout_requests_day')
+                        usage=tenant.collection('usage').document('scout-'+instant.strftime('%Y-%m-%d')).get(transaction=tx).to_dict() or {}
+                        if limit is not None and usage.get('requests',0)>=limit:
+                            tx.update(row.reference,{'phase':'plan_quota'})
+                            return
                     tx.update(row.reference,{'dueAt':instant,'phase':'waiting'})
             restore(self.db.transaction())
 

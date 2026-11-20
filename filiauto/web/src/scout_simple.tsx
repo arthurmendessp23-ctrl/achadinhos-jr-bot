@@ -8,8 +8,17 @@ const decimal = new Intl.NumberFormat('pt-BR',{maximumFractionDigits:2})
 
 export function ScoutPanel({workspace,onArt,suggestedNiche=''}:{workspace:Workspace;onArt:(offer:Offer)=>void;suggestedNiche?:string}){
  const root='/workspaces/'+workspace.tenant_id,[criteria,setCriteria]=useState(emptyScoutCriteria),[keyword,setKeyword]=useState(''),[items,setItems]=useState<Candidate[]>([]),[next,setNext]=useState<number|null>(null),[busy,setBusy]=useState(false),[notice,setNotice]=useState('')
+ const [cachedAt,setCachedAt]=useState<string|null>(null)
  useEffect(()=>{if(suggestedNiche)setCriteria(previous=>previous===emptyScoutCriteria?{...previous,niche:suggestedNiche}:previous)},[suggestedNiche])
- async function search(page=1){setBusy(true);setNotice('');try{const p=await api<{items:Candidate[];next:{page:number}|null}>(root+'/scout/discover','POST',{...scoutPayload(criteria),keyword,page});setItems(p.items);setNext(p.next?.page||null);if(!p.items.length)setNotice('Nenhum produto retornado para estes critérios. Ajuste o nicho ou palavra-chave.')}catch(e){setNotice(errorMessage(e))}finally{setBusy(false)}}
+ async function search(page=1){
+  setBusy(true);setNotice('')
+  try{
+   const p=await api<{items:Candidate[];next:{page:number}|null;cached:boolean;queried_at:string}>(root+'/scout/discover','POST',{...scoutPayload(criteria),keyword,page})
+   setItems(p.items);setNext(p.next?.page||null);setCachedAt(p.cached?p.queried_at:null)
+   if(!p.items.length)setNotice('Nenhum produto retornado para estes critérios. Ajuste o nicho ou palavra-chave.')
+  }catch(e){setItems([]);setNext(null);setCachedAt(null);setNotice(errorMessage(e))}
+  finally{setBusy(false)}
+ }
  async function prepare(id:string, art=false){setBusy(true);setNotice('');try{
   const p=await api<{results:{offer_id?:string;detail?:string}[]}>(root+'/scout/approve','POST',{ids:[id]})
   const oid=p.results[0]?.offer_id
@@ -33,6 +42,7 @@ export function ScoutPanel({workspace,onArt,suggestedNiche=''}:{workspace:Worksp
    </form>
   </section>
   {notice&&<p className="feedback" role="status">{notice} {notice.startsWith('Produto adicionado')&&<a href="/app?area=offers">Abrir Ofertas manuais</a>}</p>}
+  {cachedAt&&<p className="muted">Resultados em cache · consultados às {new Date(cachedAt).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}</p>}
   <div className="scout-product-list">{items.map(item=><article className="panel scout-product" key={item.id}>
    <ProductPhoto src={item.image_url?'/api/v1'+root+'/scout/candidates/'+item.id+'/image':null} name={item.name}/>
    <div className="scout-product-copy">

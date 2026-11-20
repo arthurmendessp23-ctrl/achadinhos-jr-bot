@@ -10,6 +10,7 @@ from .operations import identifier
 from .repository import now,key,AccessDenied
 from .local_delivery import allowed
 from .scout_niches import classify
+from .shopee import RequestWait
 
 
 def publication_key(offer):
@@ -457,6 +458,7 @@ class Distribution:
         original=offer_ref.get().to_dict() or {}
         terms=('price_cents','maximum_price_cents','rate_percent','commission_cents','discount_percent')
         verified=None
+        wait=None
         try:
             self.p.actor_active(uid)
             self.automation_guard(uid,tid,job.get('automationId'))
@@ -465,6 +467,8 @@ class Distribution:
                     and (job.get('workflow')!='automated' or not job.get('managedNiche') or classify(job['managedNiche'],fresh)=='compatible')
                     and all(fresh.get(k)==original.get(k) for k in terms)):
                 verified=fresh['verifiedAt']
+        except RequestWait as error:
+            wait=error
         except (KeyError,ValueError,AccessDenied):
             pass
         @firestore.transactional
@@ -478,6 +482,8 @@ class Distribution:
             if verified:
                 tx.update(offer_ref,{'verifiedAt':verified})
                 tx.update(ref,{'dueAt':job['dueAt']})
+            elif wait:
+                tx.update(ref,{'dueAt':max(now()+timedelta(seconds=2),wait.retry_at),'blocked':str(wait)})
             else:
                 tx.update(ref,{'state':'review','error':'Os dados comerciais mudaram ou não puderam ser confirmados. Revise a oferta.'})
         try:confirm(self.db.transaction())

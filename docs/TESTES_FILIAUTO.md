@@ -1,3 +1,9 @@
+## Correção dos limites do Garimpo
+
+- Regressão direcionada em Docker com Garimpo, entrega local simulada, fila, leitura de links, adaptadores, planos e administração. Busca manual com histórico acima dos tetos antigos consultou Cozinha e Tecnologia. Cache preservou o timestamp e não consumiu nova chamada. Uma cota explícita continuou negando consulta nova e aceitando cache.
+- Comparação no mesmo grupo e integração sintética (Cozinha, R$ 5–150, relevância, cinco minutos). Busca manual e automática selecionaram os mesmos dois produtos de quatro; a automação reutilizou o catálogo, avançou termos/páginas, repôs uma terceira oferta e concluiu três publicações simuladas. Cotas legadas de perfil e operação não interromperam o cenário.
+- HTTP 429 com `Retry-After: 47` e GraphQL `extensions.code: 10030` foram respostas controladas. A pausa foi compartilhada pelos fluxos da mesma operação e mantida isolada das demais. O backend reiniciou no Docker e a mesma fixture conservou o cache, o horário original e a espera sem acessar o provedor. Build TypeScript/Vite passou. Sem chamadas Shopee com credenciais reais ou publicações externas durante os testes.
+
 ## Boas-vindas e continuidade da automação (20/11/2026)
 
 - 36 testes passaram em Docker: boas-vindas, entrega local com adaptador controlado, distribuição, fila e planos. O cenário de Cozinha (R$ 5–150, relevância, cinco minutos) recebeu quatro resultados, enfileirou os dois elegíveis, repôs uma terceira oferta antes do primeiro envio e concluiu três ciclos simulados com relógio controlado, apesar do teto legado de dois. Verificou links na mensagem, duplicação, intervalo e recuperação de uma espera legada, preservando o adiamento por cota de consultas.

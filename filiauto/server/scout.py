@@ -12,11 +12,13 @@ from google.cloud import firestore
 from . import models, shopee
 from .operations import identifier
 from .repository import AccessDenied, key, now
-from .scout_niches import classify,terms as niche_terms
+from .scout_niches import classify,normalize,policy as niche_policy,terms as niche_terms
+from .shopee_gate import request_slot
 
 
-class ScoutBudgetExhausted(ValueError):
-    pass
+class ScoutBudgetExhausted(shopee.RequestWait):
+    def __init__(self):
+        super().__init__('plan_quota',(now()+timedelta(days=1)).replace(hour=0,minute=0,second=0,microsecond=0))
 
 
 def number(value, maximum):
@@ -133,18 +135,19 @@ class Scout:
     def profiles(self,uid,tid):
         return [{'id':s.id,**s.to_dict()} for s in self.tenant(uid,tid).collection('scoutProfiles').order_by('name').limit(100).stream()]
 
-    def reserve_catalogue(self,tx,tid,tenant,pid,daily_requests):
+    def reserve_catalogue(self,tx,tid,tenant,pid):
         day=now().strftime('%Y-%m-%d')
         usage=tenant.collection('usage').document('scout-'+day)
         value=usage.get(transaction=tx).to_dict() or {}
         requests=value.get('requests',0)
         profiles=value.get('profiles',{})
-        if requests>=self.p.features(tid,tx)['limits'].get('scout_requests_day',100) or profiles.get(pid,0)>=daily_requests:
-            raise ScoutBudgetExhausted('Orçamento diário de consultas do garimpo atingido. Cache continua disponível.')
+        limit=self.p.features(tid,tx)['limits'].get('scout_requests_day')
+        if limit is not None and requests>=limit:
+            raise ScoutBudgetExhausted()
         profiles[pid]=profiles.get(pid,0)+1
         tx.set(usage,{'requests':requests+1,'profiles':profiles,'day':day})
 
-    def cached_feed(self,uid,tid,pid,profile,revision,connection,keyword,page,*,automatic=False):
+    def cached_feed(self,uid,tid,pid,revision,connection,keyword,page,*,automatic=False,guard=None):
         tenant=self.tenant(uid,tid,True)
         cache=tenant.collection('scoutCache').document(key(json.dumps([keyword,page,key(connection['encrypted'])])))
         token=secrets.token_hex(16)
@@ -157,22 +160,29 @@ class Scout:
             cached=cache.get(transaction=tx).to_dict() or {}
             conn=tenant.collection('connections').document('shopee').get(transaction=tx).to_dict() or {}
             if conn.get('encrypted')!=connection['encrypted']:raise ValueError('A integração mudou. Refaça a pesquisa.')
-            if cached.get('expiresAt',now())>now():return cached['feed']
-            if cached.get('leaseUntil',now())>now():raise ValueError('Esta página já está sendo consultada. Aguarde um instante.')
-            self.reserve_catalogue(tx,tid,tenant,pid,profile.daily_requests)
+            if cached.get('expiresAt',now())>now():return cached
+            if cached.get('leaseUntil',now())>now():
+                raise shopee.RequestWait('shopee_busy',min(cached['leaseUntil'],now()+timedelta(seconds=2)))
             tx.set(cache,{'leaseUntil':now()+timedelta(seconds=45),'token':token,'expiresAt':now()})
             return None
         feed=reserve(self.db.transaction())
-        if feed is not None:return feed,True
-        credentials=json.loads(self.p.vault.decrypt(tid+':shopee',connection['encrypted']))
-        if automatic:self.p.require(uid,tid,'scout_automatic',write=True,owner=True)
-        try:feed=shopee.search(keyword,page,credentials)
-        except ValueError:
+        if feed is not None:
+            return feed['feed'],True,feed.get('queriedAt') or feed['expiresAt']-timedelta(minutes=15)
+        def admit(tx):
+            if guard:guard(tx)
+            if automatic:self.p.require(uid,tid,'scout_automatic',write=True,owner=True,tx=tx)
+            self.reserve_catalogue(tx,tid,tenant,pid)
+        try:
+            credentials=json.loads(self.p.vault.decrypt(tid+':shopee',connection['encrypted']))
+            with request_slot(self.p,uid,tid,connection['encrypted'],reserve=admit):
+                feed=shopee.search(keyword,page,credentials)
+        except (ValueError,AccessDenied):
             @firestore.transactional
             def release(tx):
                 data=cache.get(transaction=tx).to_dict() or {}
                 if data.get('token')==token:tx.delete(cache)
             release(self.db.transaction());raise
+        queried_at=now()
         @firestore.transactional
         def complete(tx):
             self.tenant(uid,tid,True,tx=tx)
@@ -181,11 +191,11 @@ class Scout:
             data=cache.get(transaction=tx).to_dict() or {}
             conn=tenant.collection('connections').document('shopee').get(transaction=tx).to_dict() or {}
             if data.get('token')!=token or conn.get('encrypted')!=connection['encrypted']:raise ValueError('A consulta perdeu a validade. Refaça a pesquisa.')
-            tx.set(cache,{'feed':feed,'expiresAt':now()+timedelta(minutes=15),'leaseUntil':now(),'token':token})
+            tx.set(cache,{'feed':feed,'queriedAt':queried_at,'expiresAt':queried_at+timedelta(minutes=15),'leaseUntil':now(),'token':token})
         complete(self.db.transaction())
-        return feed,False
+        return feed,False,queried_at
 
-    def search(self,uid,tid,pid,page=1,keyword_index=0,*,automatic=False,managed=False,guard=None):
+    def search(self,uid,tid,pid,page=1,keyword_index=0,*,automatic=False,managed=False,guard=None,strict_niche=False):
         self.p.actor_active(uid)
         if automatic:self.p.require(uid,tid,'scout_automatic',write=True,owner=True)
         tenant=self.tenant(uid,tid,True)
@@ -205,13 +215,13 @@ class Scout:
         if keyword_index>=len(terms):raise ValueError('Escolha uma palavra-chave existente no perfil.')
         connection=tenant.collection('connections').document('shopee').get().to_dict()
         if not connection:raise ValueError('Configure a credencial Shopee de teste autorizada. O catálogo não contém resultados simulados.')
-        feed,cached=self.cached_feed(uid,tid,pid,profile,value['revision'],connection,terms[keyword_index],page,automatic=automatic)
+        feed,cached,queried_at=self.cached_feed(uid,tid,pid,value['revision'],connection,terms[keyword_index],page,automatic=automatic,guard=guard)
         self.p.actor_active(uid)
         items=[];rejected=0;invalid=0;duplicates=0;relevance={}
         for node in feed['nodes']:
             item=candidate(node)
             if item is None:invalid+=1;continue
-            if managed:
+            if managed or strict_niche:
                 status=classify(profile.niche,item)
                 if status!='compatible' or not item['affiliate_link_provided']:
                     reason='Sem link de afiliado' if not item['affiliate_link_provided'] else {
@@ -241,7 +251,7 @@ class Scout:
                     if dest['revision']!=destination['revision']:raise ValueError('As regras do destino mudaram. Refaça a pesquisa.')
                 old=ref.get(transaction=tx).to_dict() or {}
                 result={**item,'profileId':pid,'niche':profile.niche,'destinationId':profile.destination_id,
-                    'reasons':passed,'foundAt':old.get('foundAt',now()),'lastSeenAt':now(),'apiPage':page,
+                    'reasons':passed,'foundAt':old.get('foundAt',queried_at),'lastSeenAt':max(old.get('lastSeenAt',queried_at),queried_at),'apiPage':page,
                     'profileRevision':value['revision'],'rankScore':max(-1_000_000_000,ranking(item,profile.order)),
                     'keyword':terms[keyword_index],'status':old.get('status','pending'),'offerId':old.get('offerId')}
                 tx.set(ref,result)
@@ -251,7 +261,7 @@ class Scout:
             items.append({'id':cid,**item})
         items.sort(key=lambda x:ranking(x,profile.order),reverse=True)
         run={'at':now(),'profileId':pid,'page':page,'keyword_index':keyword_index,'keyword':terms[keyword_index],
-             'accepted':len(items),'rejected':rejected,'invalid':invalid,'duplicates':duplicates,'cached':cached,
+             'accepted':len(items),'rejected':rejected,'invalid':invalid,'duplicates':duplicates,'cached':cached,'queried_at':queried_at,
              'relevance':relevance,
              'has_next':bool(feed['has_next']),'actor':uid,'ranking':'local_page','order':profile.order}
         tenant.collection('scoutRuns').document(secrets.token_hex(16)).create(run)
@@ -315,15 +325,15 @@ class Scout:
                 results.append({'id':ref.id,'offer_id':oid,'status':'existing'});continue
             try:
                 # Re-query at approval time: discovery never proves a current price/photo.
-                if managed:
-                    @firestore.transactional
+                lookup_options={}
+                if self.p.features(tid)['limits'].get('scout_requests_day') is not None:
                     def reserve_detail(tx):
-                        guard(tx)
-                        self.reserve_catalogue(tx,tid,tenant,item['profileId'],original_profile['daily_requests'])
-                    reserve_detail(self.db.transaction())
+                        if guard:guard(tx)
+                        self.reserve_catalogue(tx,tid,tenant,item['profileId'])
+                    lookup_options['reserve']=reserve_detail
                 # The authenticated product feed already binds the IDs to its affiliate link.
                 # Query the canonical address without replacing the original affiliate URL.
-                fresh=self.op.lookup(uid,tid,item['url'],catalogue_url=item.get('product_url'))
+                fresh=self.op.lookup(uid,tid,item['url'],catalogue_url=item.get('product_url'),**lookup_options)
                 self.tenant(uid,tid,True)
                 p=self.profile(uid,tid,item['profileId'])
                 if p['revision']!=original_profile['revision']:raise ValueError('O perfil mudou durante a aprovação. Revise os critérios.')
@@ -374,8 +384,8 @@ class Scout:
                     tx.update(ref,{'status':'approved','offerId':offer['id'],'approvedAt':now()})
                 mark(self.db.transaction())
                 results.append({'id':ref.id,'offer_id':offer['id'],'status':'approved'})
-            except ScoutBudgetExhausted as error:
-                results.append({'id':ref.id,'status':'error','code':'quota','detail':str(error)})
+            except shopee.RequestWait as error:
+                results.append({'id':ref.id,'status':'error','code':error.code,'retry_at':error.retry_at,'detail':str(error),'evidence':error.evidence})
             except ValueError as error:results.append({'id':ref.id,'status':'error','detail':str(error)})
         return {'results':results}
 
@@ -415,17 +425,18 @@ class Scout:
                     tx.update(ref,{'enabled':False,'lastStatus':'access_revoked'})
             disable(self.db.transaction());return
         if value is None:return
-        status='completed';result=None
+        status='completed';result=None;retry_at=None
         try:result=self.search(value['actor'],value['tenantId'],value['profileId'],value.get('page',1),value.get('keyword_index',0),automatic=True)
         except AccessDenied:status='access_revoked'
-        except ValueError:status='integration_or_budget_pending'
+        except shopee.RequestWait as error:status=error.code;retry_at=error.retry_at
+        except ValueError:status='provider_unavailable'
         @firestore.transactional
         def finish(tx):
             current=ref.get(transaction=tx).to_dict() or {}
             if current.get('fence')!=token:return
             profile=self.profile(value['actor'],value['tenantId'],value['profileId'],tx)
-            nxt=(result or {}).get('next') or {'page':1,'keyword_index':0}
-            tx.update(ref,{'lastStatus':status,'lastAt':now(),'dueAt':now()+timedelta(minutes=profile['interval_minutes']),**nxt})
+            nxt={} if retry_at else (result or {}).get('next') or {'page':1,'keyword_index':0}
+            tx.update(ref,{'lastStatus':status,'lastAt':now(),'dueAt':retry_at or now()+timedelta(minutes=profile['interval_minutes']),**nxt})
         try:finish(self.db.transaction())
         except AccessDenied:pass
 
@@ -438,9 +449,11 @@ def install(app,current_session):
     def discover(tid:str,data:models.ScoutDiscovery,session=Depends(current_session)):
         s=scout();uid=session['uid'];s.p.require(uid,tid,'scout',owner=True,write=True)
         pid=key('manual-discovery:'+uid)[:32]
-        s.save_profile(uid,tid,models.ScoutProfile(name='Pesquisa manual',niche=data.niche,keywords=[data.keyword] if data.keyword else [],
+        known_niche=bool(niche_policy(data.niche)) or normalize(data.niche) in {'variedades','geral'}
+        keyword=data.keyword.strip() or (niche_terms(data.niche,[])[0] if known_niche else data.niche.strip())
+        s.save_profile(uid,tid,models.ScoutProfile(name='Pesquisa manual',niche=data.niche,keywords=[keyword] if keyword else [],
             minimum_cents=data.minimum_cents,maximum_cents=data.maximum_cents,minimum_commission_cents=data.minimum_commission_cents,minimum_rate_percent=data.minimum_rate_percent,minimum_discount_percent=data.minimum_discount_percent,order=data.order),pid)
-        return s.search(uid,tid,pid,data.page)
+        return s.search(uid,tid,pid,data.page,strict_niche=known_niche)
     @app.get('/api/v1/workspaces/{tid}/scout/candidates/{cid}/image')
     def image(tid:str,cid:str,session=Depends(current_session)):return Response(scout().image(session['uid'],tid,cid),media_type='image/png')
     @app.get('/api/v1/workspaces/{tid}/scout/profiles')

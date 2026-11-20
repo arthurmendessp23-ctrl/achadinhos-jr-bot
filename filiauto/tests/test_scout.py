@@ -52,8 +52,9 @@ class ScoutTest(unittest.TestCase):
         self.assertEqual(result['next']['page'],2)
         again,calls=self.run_search(pid)
         self.assertEqual(calls,0);self.assertTrue(again['cached']);self.assertEqual(again['duplicates'],1)
-        with self.assertRaises(ValueError):self.run_search(pid,page=2)
-        self.assertEqual(self.scout().page(self.a['localId'],self.ta,'scoutCandidates')['items'][0]['id'],result['items'][0]['id'])
+        second,calls=self.run_search(pid,self.feed([node(4)]),page=2)
+        self.assertEqual(calls,1);self.assertFalse(second['cached'])
+        self.assertIn(result['items'][0]['id'],[row['id'] for row in self.scout().page(self.a['localId'],self.ta,'scoutCandidates')['items']])
         self.login(self.b)
         self.assertEqual(self.call('/workspaces/'+self.ta+'/scout/search',{'profile_id':pid}).status_code,404)
         self.assertEqual(self.client.get('/api/v1/workspaces/'+self.ta+'/scout/candidates').status_code,404)
@@ -143,7 +144,79 @@ class ScoutTest(unittest.TestCase):
             result=shopee.search('teste " seguro',1,{'app_id':'simulated','secret':'simulated'})
         self.assertTrue(result['has_next'])
         with patch('server.shopee.httpx.Client',side_effect=lambda **kw:real_client(transport=httpx.MockTransport(lambda req:httpx.Response(429,text='sensitive body')),**kw)):
-            with self.assertRaisesRegex(ValueError,'catálogo autorizado'):shopee.search('',1,{'app_id':'simulated','secret':'simulated'})
+            with self.assertRaisesRegex(shopee.RequestWait,'HTTP 429'):shopee.search('',1,{'app_id':'simulated','secret':'simulated'})
+
+    def test_manual_ignores_legacy_usage_and_labels_cached_results(self):
+        from server.product_policy import seed
+        uid=self.a['localId']
+        tenant=self.repo.db.collection('tenants').document(self.ta)
+        ids=seed(self.repo)
+        plan=self.repo.db.collection('plans').document(ids['free_plan_id'])
+        plan.update({'limits.scout_requests_day':10})
+        tenant.update({'billingManaged':True,'freeEligible':True})
+        self.make_profile()
+        usage=tenant.collection('usage').document('scout-'+now().strftime('%Y-%m-%d'))
+        usage.set({'requests':1000,'profiles':{key('manual-discovery:'+uid)[:32]:20}})
+        path='/workspaces/'+self.ta+'/scout/discover'
+        criteria={'niche':'Cozinha','minimum_cents':500,'maximum_cents':15000,'order':'relevance'}
+        def catalogue(keyword,page,_credentials):
+            if keyword=='panela':
+                return self.feed([node(12,productName='Panela de pressão'),node(13,productName='Mouse sem fio')],True)
+            return self.feed([node(14,productName='Fone de ouvido')])
+        with patch('server.shopee.search',side_effect=catalogue) as search:
+            first=self.call(path,criteria).json()
+            again=self.call(path,criteria).json()
+            second=self.call(path,{**criteria,'niche':'Tecnologia'}).json()
+            self.assertEqual([c.args[:2] for c in search.call_args_list],[('panela',1),('teclado',1)])
+        self.assertEqual([row['name'] for row in first['items']],['Panela de pressão'])
+        self.assertEqual(first['rejected'],1)
+        self.assertTrue(again['cached']);self.assertEqual(again['queried_at'],first['queried_at'])
+        self.assertEqual(second['items'][0]['name'],'Fone de ouvido')
+        tenant.update({'limits.scout_requests_day':1})
+        with patch('server.shopee.search') as search:
+            blocked=self.call(path,{**criteria,'page':2})
+            self.assertEqual(blocked.status_code,429)
+            self.assertEqual(blocked.json()['code'],'plan_quota')
+            self.assertTrue(self.call(path,criteria).json()['cached'])
+            search.assert_not_called()
+
+    def test_provider_wait_persists_and_does_not_block_another_tenant(self):
+        from server.shopee_gate import request_slot
+        from datetime import datetime,timezone
+        path='/workspaces/'+self.ta+'/scout/discover'
+        self.make_profile()
+        transport=httpx.MockTransport(lambda _:httpx.Response(429,headers={'Retry-After':'47'},text='private response'))
+        real_client=httpx.Client
+        real_search=shopee.search
+        def limited_search(*args):
+            with patch('server.shopee.httpx.Client',side_effect=lambda **kw:real_client(transport=transport,**kw)):
+                return real_search(*args)
+        with patch('server.shopee.search',side_effect=limited_search):
+            response=self.call(path,{'keyword':'panela'})
+        data=response.json()
+        self.assertEqual((response.status_code,data['evidence']),(429,'http_429'))
+        self.assertNotIn('private response',response.text)
+        self.assertGreater((datetime.fromisoformat(data['retry_at'])-datetime.now(timezone.utc)).total_seconds(),40)
+        with patch('server.shopee.search') as search:
+            recovered_instance=Scout(self.operations)
+            with self.assertRaises(shopee.RequestWait) as held:
+                profile=self.repo.db.collection('tenants').document(self.ta).collection('scoutProfiles').document(key('manual-discovery:'+self.a['localId'])[:32])
+                recovered_instance.search(self.a['localId'],self.ta,profile.id,page=2)
+            self.assertEqual(held.exception.evidence,'http_429')
+            search.assert_not_called()
+        self.operations.save_integration(self.b['localId'],self.tb,models.Integration(provider='shopee',app_id='other',secret='simulated-only'))
+        tenant=self.repo.db.collection('tenants').document(self.tb)
+        encrypted=tenant.collection('connections').document('shopee').get().to_dict()['encrypted']
+        with request_slot(self.repo,self.b['localId'],self.tb,encrypted):
+            with request_slot(self.repo,self.b['localId'],self.tb,encrypted):
+                with self.assertRaises(shopee.RequestWait) as busy:
+                    with request_slot(self.repo,self.b['localId'],self.tb,encrypted):pass
+                self.assertEqual(busy.exception.code,'shopee_busy')
+        graphql=httpx.MockTransport(lambda _:httpx.Response(200,json={'errors':[{'extensions':{'code':10030},'message':'private response'}]}))
+        with patch('server.shopee.httpx.Client',side_effect=lambda **kw:real_client(transport=graphql,**kw)):
+            with self.assertRaises(shopee.RequestWait) as limited:
+                shopee.lookup('https://shopee.com.br/product/1/2',{'app_id':'fixture','secret':'synthetic'})
+        self.assertEqual(limited.exception.evidence,'graphql_10030')
 
     def test_destination_rules_are_applied_and_rechecked_on_approval(self):
         from server.destinations import Destinations

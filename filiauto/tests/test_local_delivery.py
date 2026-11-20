@@ -248,12 +248,11 @@ class LocalDeliveryTest(unittest.TestCase):
         dist.tick(tenant_id=self.ta,actor=uid)
         self.assertEqual(dist.transport.call_count,1)
         position=schedule.get().to_dict()['scan']
-        profile=key('group-scout:'+group['id'])[:32]
-        tenant.collection('scoutProfiles').document(profile).update({'daily_requests':1})
+        tenant.update({'limits.scout_requests_day':1})
         with patch('server.shopee.search') as provider:
             limited=Automations(self.operations).run(uid,self.ta,aid)
             provider.assert_not_called()
-        self.assertEqual(limited['status'],'quota')
+        self.assertEqual(limited['status'],'plan_quota')
         self.assertEqual(schedule.get().to_dict()['scan'],position)
         groups.operate(uid,self.ta,group['id'],OperationInput(mode='stopped',expected_revision=started['revision']))
         with patch('server.shopee.search') as provider,self.assertRaises(ValueError):
@@ -299,13 +298,16 @@ class LocalDeliveryTest(unittest.TestCase):
         from server.automations import CATALOGUE_QUOTA, LEGACY_GROUP_QUOTA
         schedule = self.repo.db.collection('automationSchedules').document(key(self.ta+':'+aid))
         tomorrow = now()+timedelta(days=1)
-        schedule.update({'phase':'quota','dueAt':tomorrow,'lastResult':{'reasons':{CATALOGUE_QUOTA:1}}})
+        schedule.update({'phase':'shopee_rate','dueAt':tomorrow,'lastResult':{'rate_evidence':'http_429'}})
         automation.restore_legacy_group_quota(tenant_id=self.ta)
         self.assertEqual(schedule.get().to_dict()['dueAt'],tomorrow)
-        schedule.update({'lastResult':{'reasons':{LEGACY_GROUP_QUOTA:1}}})
+        schedule.update({'phase':'quota','lastResult':{'reasons':{LEGACY_GROUP_QUOTA:1,CATALOGUE_QUOTA:1}}})
         automation.restore_legacy_group_quota(tenant_id=self.ta)
         self.assertEqual(schedule.get().to_dict()['phase'],'waiting')
         self.assertLess(schedule.get().to_dict()['dueAt'],tomorrow)
+        pid=key('group-scout:'+did)[:32]
+        tenant.collection('scoutProfiles').document(pid).update({'daily_requests':1})
+        tenant.collection('usage').document('scout-'+now().strftime('%Y-%m-%d')).set({'requests':1000,'profiles':{pid:20}})
         phase = 1
         def feed(keyword,page,_credentials):
             if phase==1 and (keyword,page)==('panela',1):
@@ -315,9 +317,14 @@ class LocalDeliveryTest(unittest.TestCase):
             return {'nodes':[],'has_next':False}
 
         with patch('server.shopee.search',side_effect=feed) as search, patch.object(self.operations,'lookup',side_effect=lookup):
+            manual=self.call('/workspaces/'+self.ta+'/scout/discover',{'niche':'Cozinha','minimum_cents':500,
+                'maximum_cents':15000,'order':'relevance'}).json()
+            self.assertEqual(manual['keyword'],'panela')
+            self.assertEqual({item['url'] for item in manual['items']},{items[0]['offerLink'],items[1]['offerLink']})
             first = automation.run(uid,self.ta,aid)
             self.assertEqual(first['queued'],2)
             self.assertGreaterEqual(first['rejected'],2)
+            self.assertEqual(sum(call.args[:2]==('panela',1) for call in search.call_args_list),1)
             phase = 2
             later = automation.run(uid,self.ta,aid)
             self.assertEqual(later['queued'],1)
@@ -335,6 +342,13 @@ class LocalDeliveryTest(unittest.TestCase):
                 clock += timedelta(minutes=5,seconds=2)
         urls = {job['snapshot']['url'] for job in simulated}
         self.assertEqual(urls, {items[index]['offerLink'] for index in (0,1,4)})
+        from server.shopee import RequestWait
+        retry_at=now()+timedelta(minutes=2)
+        with patch('server.scout.Scout.search',side_effect=RequestWait('shopee_rate',retry_at,'graphql_10030')):
+            limited=automation.run(uid,self.ta,aid)
+        self.assertEqual(limited['status'],'shopee_rate')
+        self.assertEqual(limited['rate_evidence'],'graphql_10030')
+        self.assertEqual(schedule.get().to_dict()['dueAt'],retry_at)
 
     def test_fenced_dispatch_receipt_and_no_duplicate(self):
         uid,conn,group,oid=self.fixture();commands=[]

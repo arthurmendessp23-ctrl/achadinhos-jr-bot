@@ -200,12 +200,15 @@ class Links:
             self.op.save_draft(uid,tid,product,guard=guard,commit=commit,origin='manual_link')
         except (ValueError,AccessDenied) as error:
             from .lookup_errors import LookupError
-            from .shopee import ProductNotReturned
+            from .shopee import ProductNotReturned,RequestWait
             reason=str(error) if isinstance(error,LookupError) else ('A API Shopee não retornou este produto para sua conta. Tente outro link ou informe os dados manualmente.' if isinstance(error,ProductNotReturned) else 'Não foi possível confirmar o produto. Confira a integração, tente novamente ou informe os dados.')
             @firestore.transactional
             def fail(tx):
                 current=ref.get(transaction=tx).to_dict() or {}
-                if current.get('fence')==token or current.get('fence')==original['fence']:
+                if isinstance(error,RequestWait) and current.get('fence')==token:
+                    tx.update(ref,{'state':'pending','dueAt':max(now()+timedelta(seconds=2),error.retry_at),
+                                   'error':str(error),'fence':secrets.token_hex(16)})
+                elif current.get('fence')==token or current.get('fence')==original['fence']:
                     tx.update(ref,{'state':'needs_input','error':reason,'fence':secrets.token_hex(16)})
             fail(self.db.transaction())
         return True

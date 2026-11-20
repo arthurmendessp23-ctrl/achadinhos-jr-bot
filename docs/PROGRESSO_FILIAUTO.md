@@ -1,3 +1,9 @@
+## Correção dos limites do Garimpo
+
+- O bloqueio manual vinha de `Scout.reserve_catalogue`: um perfil manual chegou a 20 de 20 no Firestore, mesmo com a integração configurada. Catálogo e confirmações da automação usavam um teto por perfil de até 20 e um total por operação. O fallback por operação era 100 e os planos sandbox iniciais declaravam 10 no Gratuito e 100 no Pro. Esses valores e o teto técnico de 10 testes diários de conexão não eram limites publicados pela Shopee. O contador virava à meia-noite UTC. Não há variável de ambiente do Garimpo para esses tetos.
+- As configurações antigas continuam legíveis. Os históricos e contadores permanecem. Os tetos demonstrativos de perfil e operação ficaram sem efeito. Cotas administrativas explícitas mantêm os contadores e a renovação UTC. A rotina reavalia adiamentos legados preservando esperas comprovadas pela resposta do fornecedor. Os três termos/páginas por rodada e até cinco verificações da automação continuam limitando o tamanho de cada rodada.
+- Catálogo manual e automático compartilham busca, classificação de nichos reconhecidos e cache identificado. O controle persistente da integração usa espera curta para frequência/concorrência e respeita `Retry-After` no HTTP 429 ou GraphQL 10030, com 60 s de fallback local. A fila segue com ofertas verificadas. Se um preço depender de revalidação durante a espera, a tarefa aguarda a próxima consulta permitida.
+
 ## Boas-vindas e continuidade da automação (20/11/2026)
 
 - As telas de boas-vindas usam as referências anexadas e ocultam a navegação operacional. Respostas opcionais são persistidas por operação com revisão. Clientes antigos podem abrir a apresentação em Configurações. A conclusão sugere o nicho no Garimpo e em novos grupos sem alterar configurações ou iniciar uma rotina.

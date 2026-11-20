@@ -1,5 +1,7 @@
 """Official affiliate API adapter; no browser automation or shared credentials."""
 from decimal import Decimal, InvalidOperation
+from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 import hashlib
 import ipaddress
 import json
@@ -11,6 +13,50 @@ from urllib.parse import urlsplit, urljoin
 import httpx
 
 API = "https://open-api.affiliate.shopee.com.br/graphql"
+
+
+class RequestWait(ValueError):
+    def __init__(self, code, retry_at, evidence=None):
+        self.code, self.retry_at, self.evidence = code, retry_at, evidence
+        if code == 'shopee_rate':
+            source = 'HTTP 429' if evidence == 'http_429' else 'GraphQL 10030'
+            detail = f'A Shopee limitou as consultas ({source}). Tente novamente após a espera.'
+        elif code == 'plan_quota':
+            detail = 'O limite diário de consultas do seu plano ou da sua operação foi atingido. Páginas em cache continuam disponíveis.'
+        else:
+            detail = 'Há consultas em andamento ou muito próximas nesta operação. Aguarde alguns segundos e tente novamente.'
+        super().__init__(detail)
+
+
+def check_response(response):
+    if response.status_code == 429:
+        raise_rate_limit(response, 'http_429')
+    response.raise_for_status()
+    if len(response.content)>500000:raise ValueError('A resposta do catálogo excedeu o limite seguro.')
+    result = response.json()
+    if not isinstance(result,dict):raise ValueError('Resposta Shopee fora do contrato esperado.')
+    errors = result.get('errors')
+    if isinstance(errors,list):
+        for error in errors:
+            extensions=error.get('extensions') if isinstance(error,dict) else None
+            if isinstance(extensions,dict) and extensions.get('code') in (10030,'10030'):
+                raise_rate_limit(response,'graphql_10030')
+    return result
+
+
+def raise_rate_limit(response, evidence):
+    instant=datetime.now(timezone.utc)
+    header=response.headers.get('Retry-After','')
+    try:
+        if header.isascii() and header.isdecimal():
+            retry_at=instant+timedelta(seconds=int(header))
+        else:
+            retry_at=parsedate_to_datetime(header)
+            if retry_at.tzinfo is None:retry_at=retry_at.replace(tzinfo=timezone.utc)
+        retry_at=max(retry_at,instant+timedelta(seconds=1))
+    except (TypeError,ValueError,OverflowError):
+        retry_at=instant+timedelta(minutes=1)
+    raise RequestWait('shopee_rate',retry_at,evidence)
 
 
 def search(keyword, page, credentials):
@@ -31,9 +77,7 @@ def search(keyword, page, credentials):
         with httpx.Client(timeout=15,trust_env=False,follow_redirects=False) as client:
             response=client.post(API,content=body,headers={'Content-Type':'application/json',
                 'Authorization':f"SHA256 Credential={credentials['app_id']}, Timestamp={stamp}, Signature={signature}"})
-        response.raise_for_status()
-        if len(response.content)>500000:raise ValueError('A resposta do catálogo excedeu o limite seguro.')
-        result=response.json()
+        result=check_response(response)
         if result.get('errors'):raise ValueError('A conta Shopee não autorizou ou não concluiu a busca de catálogo. Nenhum resultado foi inventado.')
         feed=result['data']['productOfferV2']
         if not isinstance(feed['nodes'],list) or len(feed['nodes'])>20:raise ValueError('Resposta de catálogo fora do contrato esperado.')
@@ -72,8 +116,7 @@ def lookup(url, credentials):
                 "Content-Type": "application/json",
                 "Authorization": f"SHA256 Credential={app_id}, Timestamp={stamp}, Signature={signature}",
             })
-        response.raise_for_status()
-        result = response.json()
+        result = check_response(response)
         if result.get("errors"):
             raise ValueError("A Shopee não autorizou ou não concluiu a consulta. Confira a integração e tente novamente.")
         nodes = result["data"]["productOfferV2"]["nodes"]

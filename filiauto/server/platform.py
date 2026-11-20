@@ -20,6 +20,14 @@ LIMITS.add('migration_items')
 LIMITS.add('arts_per_month')
 
 
+def effective_plan_limits(plan):
+    limits = dict(plan.get("limits", {}))
+    if plan.get("seed") == "definitive-v1" and plan.get("version") == 1:
+        # Published sandbox defaults are not a commercial Garimpo allowance.
+        limits.pop("scout_requests_day", None)
+    return limits
+
+
 def totp_counter(secret, code, after=-1):
     """Allow one clock step of skew, while never accepting a consumed code."""
     current = int(time.time()) // 30
@@ -154,7 +162,7 @@ class Platform(Repository):
         overrides_active = not tenant.get("overrideEndsAt") or tenant["overrideEndsAt"] > now()
         if overrides_active:
             features.update(tenant.get("features", {}))
-        limits = {**plan.get("limits", {}), **(tenant.get("limits", {}) if overrides_active else {})}
+        limits = {**effective_plan_limits(plan), **(tenant.get("limits", {}) if overrides_active else {})}
         if not billing_allowed or (not tenant.get('billingManaged') and tenant.get("trialEndsAt") and tenant["trialEndsAt"] <= now() and not (override.get('until') and override['until']>now() and override['status']=='active')):
             features = {name: False for name in FEATURES}
             # Regularization support is not a paid operational entitlement.

@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 from dataclasses import asdict
 from .repository import now
 import os
+from math import ceil
 from pathlib import Path
 import re
 from typing import Annotated
@@ -21,6 +22,7 @@ from .repository import AccessDenied, RateLimited, Repository, SESSION_SECONDS
 from .platform import Platform
 from .operations import Operations
 from .routes import install
+from .shopee import RequestWait
 
 
 COOKIE = "filiauto_session"
@@ -125,6 +127,12 @@ def create_app():
     @app.exception_handler(ValueError)
     async def bad_input(_request, error):
         return JSONResponse({"detail": str(error)}, status_code=400)
+
+    @app.exception_handler(RequestWait)
+    async def shopee_wait(_request, error):
+        seconds=max(1,ceil((error.retry_at-now()).total_seconds()))
+        return JSONResponse({"detail":str(error),"code":error.code,"retry_at":error.retry_at.isoformat(),
+                             "evidence":error.evidence},status_code=429,headers={"Retry-After":str(seconds)})
 
     @app.exception_handler(RateLimited)
     async def too_many_requests(_request, _error):

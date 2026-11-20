@@ -1,3 +1,7 @@
+## Garimpo manual e automático sem tetos demonstrativos
+
+O Firestore de desenvolvimento confirmou um perfil manual em 20 de 20 consultas, sem resposta Shopee que comprovasse restrição externa do incidente. Removidos os tetos demonstrativos de perfil e operação. Orçamentos explicitamente configurados e proteções de frequência e concorrência permanecem. A automação retoma adiamentos legados quando elegível. Bloqueios informados pelo fornecedor ficam persistidos entre serviços e reinícios. Sem alteração ao Achadinhos JR.
+
 ## Boas-vindas e continuidade da automação (20/11/2026)
 
 Apresentação em tela cheia com cinco etapas, confirmação, retomada e edição posterior em Configurações. A etapa de personalização reutiliza o editor de modelos Pro. Perfil dos afiliados em Administração agrega as respostas sob MFA. Garimpo e cadastro de novos grupos usam o nicho escolhido como sugestão.

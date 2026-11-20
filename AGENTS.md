@@ -1,3 +1,9 @@
+## Garimpo sem cotas demonstrativas
+
+`Scout.cached_feed` atende Garimpo manual e automático. Cache por operação, versão da credencial, termo e página por 15 minutos. Resultados reutilizados mantêm o horário da consulta original. `scoutProfiles.daily_requests` e os tetos originais do seed sandbox v1 são históricos. Preserve somente cotas comerciais declaradas em planos editados/configurados e exceções administrativas vigentes. A cota diária explícita usa UTC e o histórico de consumo existente.
+
+Consultas GraphQL de catálogo, produto e diagnóstico usam `shopee_gate.request_slot` no backend e no worker. O controle local admite até 2 chamadas em curso, com janela móvel de 12 inícios a cada 10 s por operação. HTTP 429 e GraphQL 10030 preservam no Firestore uma espera baseada em `Retry-After` (60 s na ausência), sem registrar conteúdo bruto. Nunca mude credenciais ou limpe esse estado para contornar uma espera. Diferencie a espera da Shopee, a frequência local, limites comerciais e respostas vazias. A migração de adiamentos antigos não altera as filas, as autorizações nem o histórico.
+
 ## Boas-vindas e orçamento de Garimpo (20/11/2026)
 
 O fluxo de boas-vindas é tela cheia no primeiro dashboard elegível de uma operação nova. `affiliateWelcome` guarda respostas opcionais, revisão, etapa e conclusão por tenant, com acesso exclusivo do proprietário da operação. O painel global recebe somente agregados sob MFA; mantenha textos livres fora do payload administrativo. Preserve a apresentação de integração existente e não use as respostas para alterar grupos, publicar ou iniciar pagamentos. A personalização da etapa 4 renderiza o mesmo `MessagePreferences` de Configurações e passa pelo mesmo controle Pro no backend.

@@ -123,7 +123,7 @@ class Operations:
             raise ValueError("A imagem não está disponível. Gere novamente ou restaure o backup.")
         return path
 
-    def lookup(self, uid, tid, url, *, catalogue_url=None, include_photo=True):
+    def lookup(self, uid, tid, url, *, catalogue_url=None, include_photo=True, reserve=None):
         from .lookup_errors import LookupError
         self.collection(uid, tid, "connections", "integrations", write=True)
         ref = self.db.collection("tenants").document(tid).collection("connections").document("shopee")
@@ -134,8 +134,11 @@ class Operations:
         from .short_links import resolve
         try:resolved = resolve(catalogue_url or url)
         except ValueError:raise LookupError('redirect') from None
-        try:item = shopee.lookup(resolved, credentials)
-        except shopee.ProductNotReturned:raise
+        from .shopee_gate import request_slot
+        try:
+            with request_slot(self.platform,uid,tid,connection['encrypted'],reserve=reserve):
+                item = shopee.lookup(resolved, credentials)
+        except (shopee.ProductNotReturned,shopee.RequestWait):raise
         except ValueError:
             self.history(uid,tid,'integration.failed','shopee')
             raise LookupError('provider') from None

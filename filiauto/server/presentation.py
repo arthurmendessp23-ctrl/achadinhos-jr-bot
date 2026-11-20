@@ -26,21 +26,14 @@ def install(app, current_session):
         tenant=p.db.collection('tenants').document(tid);ref=tenant.collection('connections').document('shopee')
         connection=ref.get().to_dict()
         if not connection:raise ValueError('Salve sua credencial Shopee de teste antes de testar.')
-        usage=tenant.collection('usage').document('shopee-tests-'+now().strftime('%Y-%m-%d'))
-        @firestore.transactional
-        def reserve(tx):
-            p.require(uid,tid,'integrations',owner=True,write=True,tx=tx)
-            current=ref.get(transaction=tx).to_dict() or {};used=usage.get(transaction=tx).to_dict() or {}
-            if current.get('encrypted')!=connection['encrypted']:raise ValueError('A credencial mudou. Tente novamente.')
-            if used.get('count',0)>=10:raise ValueError('Limite técnico de dez testes de conexão por dia atingido.')
-            tx.set(usage,{'count':used.get('count',0)+1})
-        reserve(p.db.transaction())
         credentials=json.loads(p.vault.decrypt(tid+':shopee',connection['encrypted']))
         if url:
             samples=[operations().lookup(uid,tid,url)]
         else:
             from .scout import candidate
-            feed=shopee.search('',1,credentials)
+            from .shopee_gate import request_slot
+            with request_slot(p,uid,tid,connection['encrypted']):
+                feed=shopee.search('',1,credentials)
             samples=[item for node in feed['nodes'] if (item:=candidate(node)) is not None][:3]
         p.actor_active(uid)
         @firestore.transactional

@@ -74,7 +74,12 @@ def install(app, current_session):
 
     @app.get("/api/v1/platform/plans")
     def plans(session=Depends(admin)):
-        return [{"id": row.id, **row.to_dict()} for row in platform().db.collection("plans").limit(100).stream()]
+        from .platform import effective_plan_limits
+        plans = []
+        for row in platform().db.collection("plans").limit(100).stream():
+            data = row.to_dict()
+            plans.append({"id": row.id, **data, "limits": effective_plan_limits(data)})
+        return plans
 
     @app.post("/api/v1/platform/plans")
     def create_plan(data: models.Plan, session=Depends(admin)):

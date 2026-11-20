@@ -163,7 +163,7 @@ class Groups:
             profile=models.ScoutProfile(name=data.name,niche=data.niche,keywords=[data.niche],destination_id=did,
                 minimum_cents=data.minimum_cents,maximum_cents=data.maximum_cents,minimum_commission_cents=data.minimum_commission_cents,
                 minimum_rate_percent=data.minimum_rate_percent,minimum_discount_percent=data.minimum_discount_percent,order=data.order,
-                automatic=collect,interval_minutes=max(15,data.interval_minutes),daily_requests=min(20,features['limits'].get('scout_requests_day',20)))
+                automatic=collect,interval_minutes=max(15,data.interval_minutes))
             automation=models.Automation(name=data.name,source='scout',scout_profile_id=pid,destination_ids=[did],enabled=data.enabled,
                 consent=data.consent,require_review=data.approval and not split,art=data.image and not split,interval_minutes=max(15,data.interval_minutes))
             library=models.Automation(name=data.name[:95]+' · ofertas preparadas',source='library',destination_ids=[did],niches=[data.niche],enabled=data.prepared,
@@ -366,4 +366,5 @@ def install(app,current_session):
             'last':{k:recent.get(k,0) for k in ('queued','duplicates','rejected','errors','attempted')},
             'search_status':search_schedule.get('lastStatus'),
             'reasons':recent.get('reasons',{}),
+            'rate_evidence':recent.get('rate_evidence') if phase=='shopee_rate' else None,
         }

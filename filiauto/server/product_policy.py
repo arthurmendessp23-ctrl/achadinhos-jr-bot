@@ -37,7 +37,7 @@ def seed(p):
             # Only one group/connection is a commercial rule. Other quotas are
             # explicitly demo values until the owner chooses final limits.
             limits={'members':1,'destinations':1 if free else 10,'channel_connections':1 if free else 3,
-                'drafts':100 if free else 2000,'arts_per_month':20 if free else 500,'arts_per_day':1000,'scout_requests_day':10 if free else 100}
+                'drafts':100 if free else 2000,'arts_per_month':20 if free else 500,'arts_per_day':1000}
             value=Plan(name='Gratuito' if free else 'Filiauto Pro',access_type='free' if free else 'paid',
                 monthly_cents=0 if free else 2990,annual_cents=None,trial_days=0 if free else 3,
                 features=features,limits=limits,benefits=(['1 grupo','1 conexão WhatsApp','Ofertas e mensagens manuais','Garimpo manual com credencial autorizada','Artes e resultados básicos'] if free else

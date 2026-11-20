@@ -12,16 +12,21 @@ type Mode='manual'|'queue'|'scout'|'separate'
 type GroupConfig={offer_mode?:Mode|null; enabled?:boolean; prepared?:boolean; collect?:boolean; consent?:boolean; local_sending?:boolean; approval?:boolean; niche:string; interval_minutes:number; manual_interval_minutes?:number|null; manual_start?:string|null; manual_end?:string|null; manual_count?:number|null; manual_continuous?:boolean; automation_configured?:boolean; image?:boolean; message_template?:string; start:string; end:string; minimum_cents:number; maximum_cents:number; minimum_rate_percent?:number; minimum_discount_percent?:number; order?:string}
 type Group={id:string;name:string;channel:string;revision:string;manualPaused?:boolean;groupConfig?:GroupConfig}
 type Operation={mode:string;revision:string;blocker?:string|null;batch?:{state:string;releasedCount?:number|null}|null}
-type Activity={found:number;queued:number;sent:number;simulated:number;phase?:string;last_at?:string;next_search?:string;search_status?:string;reasons?:Record<string,number>;last:{queued:number;duplicates:number;rejected:number;errors:number;attempted:number}}
+type Activity={found:number;queued:number;sent:number;simulated:number;phase?:string;last_at?:string;next_search?:string;search_status?:string;reasons?:Record<string,number>;rate_evidence?:'http_429'|'graphql_10030'|null;last:{queued:number;duplicates:number;rejected:number;errors:number;attempted:number}}
 function activityStatus(activity:Activity,niche?:string){
  if(activity.phase==='searching')return niche?'Buscando produtos para '+niche+'…':'Encontrando novas oportunidades…'
  if(activity.phase==='preparing')return 'Preparando ofertas…'
  if(activity.phase==='refilling')return 'Reabastecendo a fila.'
  if(activity.phase==='disconnected')return 'Aguardando conexão do grupo.'
  if(activity.phase==='provider')return 'Aguardando disponibilidade da Shopee.'
- if(activity.phase==='quota')return activity.reasons?.['Orçamento diário de consultas atingido']
-   ?'O orçamento de consultas à Shopee foi atingido. As ofertas na fila continuam seguindo o horário do grupo.'
-   :'O orçamento desta rotina foi atingido. Aguardando a próxima janela.'
+ if(activity.phase==='shopee_rate'){
+  const evidence=activity.rate_evidence==='http_429'?' (HTTP 429)':activity.rate_evidence==='graphql_10030'?' (GraphQL 10030)':''
+  return 'A Shopee pediu uma pausa nas consultas'+evidence+'. A fila continua seguindo o horário do grupo.'
+ }
+ if(activity.phase==='shopee_busy')return 'Aguardando alguns segundos entre consultas. A fila continua seguindo o horário do grupo.'
+ if(activity.phase==='plan_quota')return 'Limite de consultas do plano ou da operação atingido.'
+ if(activity.phase==='run_quota')return 'Limite de rodadas configurado para a operação atingido.'
+ if(activity.phase==='quota')return 'Aguardando revisão de um limite interno anterior.'
  if(activity.queued)return 'Fila abastecida'
  if(activity.phase==='empty')return 'Nenhuma nova oferta compatível nesta rodada.'
  if(!activity.last_at)return 'Aguardando a primeira busca'
