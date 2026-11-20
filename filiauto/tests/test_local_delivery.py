@@ -156,6 +156,7 @@ class LocalDeliveryTest(unittest.TestCase):
         from server.groups import OperationInput
         from server.repository import key
         from server.scout import candidate
+        from server.distribution import publication_key
         from tests.test_scout import node
 
         uid, _, group, _ = self.fixture()
@@ -164,7 +165,11 @@ class LocalDeliveryTest(unittest.TestCase):
                                'minimum_rate_percent':5,'order':'sales','expected_revision':group['revision']})
         groups=Groups(self.operations)
         configured=groups.save(uid,self.ta,config,group['id'])
-        nodes = [node(12,sales=10),node(13,sales=50),node(14,sales=900,commissionRate='0.01')]
+        nodes = [node(12,sales=10,productName='Panela de indução'),node(13,sales=50,productName='Air fryer digital'),
+                 node(14,sales=900,commissionRate='0.01',productName='Liquidificador portátil')]
+        published=node(15,productName='Kit de panelas')
+        outside=node(16,productName='Tênis com tecnologia de amortecimento')
+        pricey=node(17,priceMin='9999.00',productName='Forno elétrico')
 
         def lookup(_uid,_tid,url,*,catalogue_url,include_photo=True):
             product = next(value for value in nodes if value['offerLink']==url)
@@ -175,27 +180,45 @@ class LocalDeliveryTest(unittest.TestCase):
             return {**snapshot,'verification_id':sid}
 
         aid = key('group-automation:'+group['id'])[:32]
-        with patch('server.shopee.search',return_value={'nodes':nodes,'has_next':False}), patch.object(self.operations,'lookup',side_effect=lookup):
+        tenant=self.repo.db.collection('tenants').document(self.ta)
+        ledger=tenant.collection('destinations').document(group['id']).collection('productPublications')
+        def feed(keyword,page,_credentials):
+            if keyword=='Casa':return {'nodes':nodes,'has_next':False}
+            if (keyword,page)==('panela',1):return {'nodes':[published,outside,pricey],'has_next':True}
+            if (keyword,page)==('panela',2):return {'nodes':nodes,'has_next':False}
+            return {'nodes':[],'has_next':False}
+        with patch('server.shopee.search',side_effect=feed) as search, patch.object(self.operations,'lookup',side_effect=lookup):
             legacy = Automations(self.operations).run(uid,self.ta,aid)
             self.assertEqual(legacy['queued'],2)
             stopped=groups.operate(uid,self.ta,group['id'],OperationInput(mode='stopped',expected_revision=configured['revision']))
-            started=groups.operate(uid,self.ta,group['id'],OperationInput(mode='automated',expected_revision=stopped['revision']))
+            saved=groups.save(uid,self.ta,GroupInput(**{**stopped['groupConfig'],'maximum_cents':25000,'expected_revision':stopped['revision']}),group['id'])
+            started=groups.operate(uid,self.ta,group['id'],OperationInput(mode='automated',expected_revision=saved['revision']))
             self.assertFalse(started['groupConfig']['approval'])
+            ledger.document(publication_key(candidate(published))).set({'state':'sent','price_cents':10000,'verified':True})
             process = Automations(self.operations).run(uid,self.ta,aid)
+            self.assertEqual([call.args[:2] for call in search.call_args_list[1:]],[('panela',1),('panela',2),('frigideira',1)])
+            self.assertGreaterEqual(process['rejected'],2)
         tasks = Distribution(self.operations).page(uid,self.ta,destination_id=group['id'])['items']
         historical=[task for task in tasks if task['state']=='review']
         self.assertEqual(len(historical),2)
         tasks=[task for task in tasks if task['state']=='pending']
         self.assertEqual(process['queued'],2)
-        self.assertEqual(process['matched'],2)
+        self.assertEqual(process['matched'],3)
         ordered = sorted(tasks,key=lambda job:-job['priority'])
         self.assertEqual([job['snapshot']['sales'] for job in ordered],[50,10])
-        tenant=self.repo.db.collection('tenants').document(self.ta)
+        schedule=self.repo.db.collection('automationSchedules').document(key(self.ta+':'+aid))
+        position=schedule.get().to_dict()['scan']
+        self.assertEqual(position,{'page':1,'keyword_index':2})
+        with patch('server.automations.QUEUE_CAP',4),patch('server.shopee.search') as provider:
+            self.assertEqual(Automations(self.operations).run(uid,self.ta,aid)['status'],'stocked')
+            provider.assert_not_called()
+        self.assertEqual(schedule.get().to_dict()['scan'],position)
         for result in tenant.collection('scoutCandidates').stream():
             result.reference.update({'profileRevision':'historical'})
         for job in tasks:self.repo.db.collection('distributionJobs').document(job['id']).delete()
-        with patch('server.scout.Scout.search',side_effect=ValueError('Consulta temporariamente indisponível')):
+        with patch('server.scout.Scout.search',side_effect=ValueError('Consulta temporariamente indisponível')) as failed:
             recovered=Automations(self.operations).run(uid,self.ta,aid)
+            self.assertEqual(failed.call_args.args[3:5],(1,2))
         self.assertEqual(recovered['queued'],2)
         dist=Distribution(self.operations,transport=Mock(return_value={'id':'local-fixture','state':'sent','transport_accepted':True,'real_delivery':False}))
         first=max(dist.page(uid,self.ta,destination_id=group['id'],state='pending')['items'],key=lambda job:job['priority'])
@@ -207,6 +230,17 @@ class LocalDeliveryTest(unittest.TestCase):
         self.assertEqual(dist.job(uid,self.ta,first['id'])['state'],'pending')
         self.assertTrue(dist.tick(tenant_id=self.ta,actor=uid))
         self.assertEqual(dist.job(uid,self.ta,first['id'])['state'],'sent')
+        profile=key('group-scout:'+group['id'])[:32]
+        tenant.collection('scoutProfiles').document(profile).update({'daily_requests':1})
+        with patch('server.shopee.search') as provider:
+            limited=Automations(self.operations).run(uid,self.ta,aid)
+            provider.assert_not_called()
+        self.assertEqual(limited['status'],'quota')
+        self.assertEqual(schedule.get().to_dict()['scan'],position)
+        groups.operate(uid,self.ta,group['id'],OperationInput(mode='stopped',expected_revision=started['revision']))
+        with patch('server.shopee.search') as provider,self.assertRaises(ValueError):
+            Automations(self.operations).run(uid,self.ta,aid)
+        provider.assert_not_called()
 
     def test_fenced_dispatch_receipt_and_no_duplicate(self):
         uid,conn,group,oid=self.fixture();commands=[]

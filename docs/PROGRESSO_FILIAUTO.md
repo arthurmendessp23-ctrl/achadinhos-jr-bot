@@ -1,3 +1,10 @@
+## Motor de Garimpo automático por nicho (20/11/2026)
+
+- Diagnóstico no emulador: os oito registros recentes do grupo observado consultavam a página 1, mesmo com `has_next` verdadeiro. A rotina consultava sempre o índice inicial e marcava o candidato com o nicho configurado sem reconhecer seu tipo. A inspeção utilizou somente estado e contagens já armazenados.
+- Novas consultas percorrem termos por tipo e até cinco páginas por termo, com até três páginas e cinco verificações detalhadas por rodada. O cursor é persistido por grupo e protegido pelo fence. A rotina pode manter até oito tarefas pendentes ou em curso, limitada também pelo máximo diário do grupo. A busca fica suspensa com pelo menos metade da reserva disponível. São usados intervalos internos de reabastecimento e espera de catálogo, independentes dos horários de envio.
+- Tecnologia, Casa e cozinha, Beleza, Pets, Moda e Variedades usam regras determinísticas com aliases e exclusões. Tipos incertos, produtos de outro nicho e candidatos sem link de afiliado são descartados. Prioridades e filtros comerciais são os mesmos do Garimpo. O catálogo atualmente consultado não inclui categorias/subcategorias nem promoções dedicadas verificadas. Nenhum ID foi presumido. Nichos sem regra reconhecida ficam conservadoramente sem seleção automática.
+- Modo manual, histórico, regras de republicação, links de afiliado, layout vertical e agendamento de publicação preservados. A tela acompanha a fase real da busca. Validação com catálogo e transporte simulados, sem consulta comercial real adicional.
+
 ## Operação independente e acabamento (20/11/2026)
 
 - O diagnóstico anterior do grupo com 140 registros já mostrou revisão sem candidatos atuais, operação manual e conexão em transição. Esta revisão encontrou dois obstáculos no código: a aprovação antiga impedia a criação de novas tarefas pela deduplicação de itens em revisão. Na fila manual, promoção contínua aplicava os filtros da automação e uma perda temporária de conexão no meio do lote avançava o cursor como se a oferta tivesse sido examinada.

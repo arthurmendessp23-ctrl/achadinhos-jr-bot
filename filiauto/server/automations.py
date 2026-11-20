@@ -1,4 +1,4 @@
-"""Opt-in preparation schedules, restricted to the local simulation channel."""
+"""Opt-in preparation schedules; publication remains with the distribution worker."""
 from datetime import timedelta
 import secrets
 from google.cloud import firestore
@@ -7,10 +7,17 @@ from .distribution import Distribution,publication_key
 from .group_operation import permits
 from .local_delivery import allowed
 from .destinations import Destinations
-from .scout import Scout,explain,ranking
+from .scout import Scout,ScoutBudgetExhausted,explain,ranking
+from .scout_niches import classify,terms as niche_terms
 from .presentation import normalized
 from .operations import identifier
 from .repository import now,key,AccessDenied
+
+SEARCH_PAGES_PER_ROUND=3
+DETAIL_CHECKS_PER_ROUND=5
+REFILL_MINUTES=2
+EMPTY_RETRY_MINUTES=10
+QUEUE_CAP=8
 
 
 class Automations:
@@ -62,6 +69,12 @@ class Automations:
         if not config['enabled'] or not config['consent']:raise ValueError('Ative e autorize a automação antes de executar.')
         if self.queue.control(uid,tid).get('paused',True):raise ValueError('A operação está com todas as automações de distribuição pausadas. Retome na Fila de teste.')
         schedule=self.db.collection('automationSchedules').document(key(tid+':'+aid));fence=secrets.token_hex(16)
+        ranked=config.get('rankedSelection') and config['source']=='scout'
+        did=config['destination_ids'][0]
+        managed=ranked and len(config['destination_ids'])==1 and not config['require_review']
+        target=Destinations(self.op).get(uid,tid,did) if managed else None
+        managed=bool(managed and target.get('operationMode')=='automated')
+        desired=min(QUEUE_CAP,config['daily_tasks'])
         @firestore.transactional
         def claim(tx):
             self.tenant(uid,tid,True,True,tx)
@@ -76,13 +89,21 @@ class Automations:
                     destination=Destinations(self.op).get(uid,tid,did,tx)
                     if not permits(destination,{'workflow':workflow}):
                         raise ValueError('Este grupo está usando outro modo.')
+            if managed:
+                pending=self.active_jobs(tid,did).count().get(transaction=tx)[0][0].value
+                phase='stocked' if pending and pending*2>=desired else 'disconnected' if not allowed(self.op,uid,tid,target,tx) else None
+                if phase:
+                    tx.set(schedule,{**state,'phase':phase,'dueAt':now()+timedelta(minutes=REFILL_MINUTES),'leaseUntil':now()})
+                    return None,phase
             usage=tenant.collection('usage').document('automation-'+now().strftime('%Y-%m-%d'))
             day=usage.get(transaction=tx).to_dict() or {}
             if day.get('runs',0)>=self.p.features(tid,tx)['limits'].get('automation_runs_day',100):raise ValueError('Orçamento diário de execuções atingido.')
             tx.set(usage,{**day,'runs':day.get('runs',0)+1})
-            tx.set(schedule,{**state,'fence':fence,'leaseUntil':now()+timedelta(minutes=5),'dueAt':now()+timedelta(minutes=config['interval_minutes'])})
-            return state.get('cursor')
-        cursor=claim(self.db.transaction())
+            tx.set(schedule,{**state,'fence':fence,'leaseUntil':now()+timedelta(minutes=5),
+                             'dueAt':now()+timedelta(minutes=5 if managed else config['interval_minutes'])})
+            return state.get('cursor'),None
+        cursor,idle=claim(self.db.transaction())
+        if idle:return {'status':idle,'queued':0,'real_delivery':False}
         def guard(tx):
             self.tenant(uid,tid,True,True,tx)
             current=self.get(uid,tid,aid,tx)
@@ -92,6 +113,8 @@ class Automations:
         result={'at':now(),'automationId':aid,'actor':uid,'matched':0,'queued':0,'duplicates':0,'rejected':0,'errors':0,'attempted':0,'simulated':True,'real_delivery':False,'reasons':{}}
         def note(reason):
             result['reasons'][reason]=result['reasons'].get(reason,0)+1
+        attempt_limit=config['max_per_run']
+        next_delay=config['interval_minutes']
         consumed=None
         try:
             if config.get('queueOnly'):
@@ -99,7 +122,19 @@ class Automations:
                     result['queued']=self.queue.promote_group_queue(uid,tid,config['destination_ids'][0],aid,guard,config['max_per_run'])
                 query=None
             elif config['source']=='scout':
-                if config.get('collectOnRun',True):
+                if managed:
+                    pending=self.active_jobs(tid,did).count().get()[0][0].value
+                    attempt_limit=min(attempt_limit,max(0,desired-pending))
+                    next_delay=REFILL_MINUTES
+                    if pending and pending*2>=desired:
+                        result['status']='stocked'
+                        attempt_limit=0
+                    elif not allowed(self.op,uid,tid,target):
+                        result['status']='disconnected'
+                        attempt_limit=0
+                    if attempt_limit:
+                        self.sweep(uid,tid,config,target,schedule,guard,result,note,attempt_limit)
+                elif config.get('collectOnRun',True):
                     try:
                         found=Scout(self.op).search(uid,tid,config['scout_profile_id'],automatic=True)
                     except ValueError:
@@ -119,16 +154,15 @@ class Automations:
             else:
                 collection=tenant.collection('offers')
                 query=collection.where(filter=firestore.FieldFilter('status','==','draft')).order_by('updatedAt',direction='DESCENDING').order_by('__name__')
-            ranked=config.get('rankedSelection') and config['source']=='scout'
             if query is not None and cursor and not ranked:
                 snap=collection.document(cursor['id'] if isinstance(cursor,dict) else cursor).get()
                 if snap.exists:query=query.start_at(snap) if isinstance(cursor,dict) and (cursor.get('offset') or cursor.get('resume')) else query.start_after(snap)
-            rows=list(query.limit(50).stream()) if query is not None else []
+            rows=list(query.limit(50).stream()) if query is not None and attempt_limit else []
             if ranked:
                 rules=models.ScoutProfile(**{k:profile[k] for k in models.ScoutProfile.model_fields if k in profile})
                 rows.sort(key=lambda row:(-ranking(row.to_dict(),rules.order),row.id))
                 if not isinstance(cursor,dict) or cursor.get('profile_revision')!=profile['revision']:cursor=None
-                if cursor:
+                if cursor and not managed:
                     position=next((i for i,row in enumerate(rows) if row.id==cursor.get('id')),None)
                     if position is not None:rows=rows[position+(0 if cursor.get('resume') or cursor.get('offset') else 1):]+rows[:position]
             model=models.Automation(**{k:config[k] for k in models.Automation.model_fields if k in config})
@@ -143,6 +177,10 @@ class Automations:
                     if outside_niche:note('Nicho fora das preferências')
                     continue
                 if config['source']=='scout':
+                    if managed and (classify(rules.niche,item)!='compatible' or not item.get('affiliate_link_provided')):
+                        result['rejected']+=1
+                        note('Tipo de produto ou link de afiliado não confirmado')
+                        continue
                     if ranked and explain(item,rules)[1]:
                         result['rejected']+=1
                         note('Produto fora dos filtros atuais')
@@ -163,20 +201,28 @@ class Automations:
                         candidate_offer={**item,'resolved_url':item.get('product_url')}
                         previous=tenant.collection('destinations').document(did).collection('productPublications').document(publication_key(candidate_offer)).get().to_dict()
                         # Only eliminate repeats that are blocked independently of a fresh lookup.
-                        if previous and (previous.get('state') in {'running','unknown'} or
-                                         candidate_offer['price_cents']==previous.get('price_cents') or
-                                         target.get('repeat_min_delta_cents') is None and target.get('repeat_min_delta_percent') is None):
+                        if self.known_repeat(previous,candidate_offer,target):
                             result['duplicates']+=1
                             note('Repetição bloqueada pelas regras do grupo')
                             continue
+                    if managed and item.get('lastSeenAt',now()-timedelta(days=2))<now()-timedelta(days=1):
+                        note('Produto antigo fora desta varredura')
+                        continue
                     # Preparing a draft is allowed by this explicit automation consent;
                     # final simulation still waits for review when configured.
                     @firestore.transactional
                     def validate(tx):guard(tx)
                     validate(self.db.transaction())
-                    approval=Scout(self.op).approve(uid,tid,[row.id],guard=guard,refresh=config.get('rankedSelection',False))['results'][0]
+                    if managed and result.get('verified',0)>=min(DETAIL_CHECKS_PER_ROUND,attempt_limit+2):break
+                    if managed:result['verified']=result.get('verified',0)+1
+                    kwargs={'managed':True} if managed else {}
+                    approval=Scout(self.op).approve(uid,tid,[row.id],guard=guard,refresh=config.get('rankedSelection',False),**kwargs)['results'][0]
                     if approval['status']=='error':
                         result['errors']+=1
+                        if approval.get('code')=='quota':
+                            result['quota']=True
+                            note('Orçamento diário de consultas atingido')
+                            break
                         note('Produto não confirmado na preparação')
                         continue
                     oid=approval['offer_id']
@@ -193,6 +239,8 @@ class Automations:
                         if counts.get(aid,0)>=config['daily_tasks']:return False
                         counts[aid]=counts.get(aid,0)+1;tx.set(usage,{**day,'tasks':counts});return True
                     if not reserve(self.db.transaction()):
+                        note('Limite diário da rotina atingido')
+                        if managed:result['quota']=True
                         consumed={'id':row.id,'offset':index,'resume':True};exhausted=True;break
                     result['attempted']+=1
                     try:
@@ -206,23 +254,92 @@ class Automations:
                     except ValueError:
                         result['errors']+=1
                         note('Fila indisponível para este produto ou grupo')
-                    if result['attempted']>=config['max_per_run']:
+                    if result['attempted']>=attempt_limit:
                         consumed={'id':row.id,'offset':index+1 if index+1<len(destination_ids) else 0};break
-                if exhausted or result['attempted']>=config['max_per_run']:break
+                if exhausted or result['attempted']>=attempt_limit:break
             if len(rows)<50 and consumed and consumed['id']==(rows[-1].id if rows else None) and consumed['offset']==0 and not consumed.get('resume'):consumed=None
             if ranked and consumed:consumed['profile_revision']=profile['revision']
         except (ValueError,AccessDenied):
             result['errors']+=1
             note('Busca ou operação temporariamente indisponível')
+        if managed and 'status' not in result:
+            result['status']='stocked' if result['queued'] else 'quota' if result.get('quota') else 'provider' if result.get('search_failed') else 'empty'
+            if not result['queued']:next_delay=EMPTY_RETRY_MINUTES
         @firestore.transactional
         def finish(tx):
             state=schedule.get(transaction=tx).to_dict() or {}
             if state.get('fence')!=fence:return
-            tx.update(schedule,{'leaseUntil':now(),'lastAt':now(),'lastResult':result,'cursor':consumed})
+            current=now()
+            next_run=current+timedelta(minutes=next_delay)
+            if result.get('status')=='quota':
+                next_run=(current+timedelta(days=1)).replace(hour=0,minute=0,second=0,microsecond=0)
+            tx.update(schedule,{'leaseUntil':current,'lastAt':current,'lastResult':result,'cursor':consumed,
+                               'phase':result.get('status'),'dueAt':next_run})
             tx.create(tenant.collection('automationRuns').document(secrets.token_hex(16)),result)
         finish(self.db.transaction())
         self.tenant(uid,tid)
         return result
+
+    def active_jobs(self,tid,did):
+        query=self.db.collection('distributionJobs')
+        for field,value in [('tenantId',tid),('destinationId',did),('workflow','automated')]:
+            query=query.where(filter=firestore.FieldFilter(field,'==',value))
+        return query.where(filter=firestore.FieldFilter('state','in',['pending','running']))
+
+    def sweep(self,uid,tid,config,target,schedule,guard,result,note,desired):
+        scout=Scout(self.op)
+        pid=config['scout_profile_id']
+        profile=scout.profile(uid,tid,pid)
+        terms=niche_terms(profile.get('niche',''),profile['keywords'])
+        tenant=self.db.collection('tenants').document(tid)
+        did=config['destination_ids'][0]
+        ledger=tenant.collection('destinations').document(did).collection('productPublications')
+        queued={row.to_dict().get('offerId') for row in self.active_jobs(tid,did).limit(500).stream()}
+        default={'page':1,'keyword_index':0}
+        position=(schedule.get().to_dict() or {}).get('scan') or default
+        if position.get('keyword_index',0)>=len(terms):position=default
+        considered=set();available=set()
+        @firestore.transactional
+        def progress(tx,phase,cursor):
+            guard(tx)
+            tx.update(schedule,{'phase':phase,'scan':cursor})
+        for _ in range(SEARCH_PAGES_PER_ROUND):
+            progress(self.db.transaction(),'searching',position)
+            try:
+                found=scout.search(uid,tid,pid,position['page'],position['keyword_index'],
+                                   automatic=True,managed=True,guard=guard)
+            except ScoutBudgetExhausted:
+                result['quota']=True
+                note('Orçamento diário de consultas atingido')
+                break
+            except ValueError:
+                result['errors']+=1
+                result['search_failed']=True
+                note('Catálogo ou orçamento de consultas indisponível')
+                break
+            position=found['next'] or default
+            progress(self.db.transaction(),'preparing',position)
+            result['rejected']+=found['rejected']
+            for reason,count in found['relevance'].items():
+                result['reasons'][reason]=result['reasons'].get(reason,0)+count
+            if found['invalid']:result['reasons']['Dados incompletos da Shopee']=result['reasons'].get('Dados incompletos da Shopee',0)+found['invalid']
+            for item in found['items']:
+                product=item['product_key']
+                if product in considered:continue
+                considered.add(product)
+                offer_id=key('scout-auto:'+pid+':'+product)[:32]
+                previous=ledger.document(publication_key({**item,'resolved_url':item['product_url']})).get().to_dict()
+                if offer_id in queued or self.known_repeat(previous,item,target):continue
+                available.add(product)
+            if len(available)>=desired:break
+            if not found['next'] and position==default and len(terms)==1:break
+
+    @staticmethod
+    def known_repeat(previous,item,target):
+        return previous and (previous.get('state') in {'running','unknown'} or
+            not previous.get('verified') or
+            item['price_cents']==previous.get('price_cents') or
+            target.get('repeat_min_delta_cents') is None and target.get('repeat_min_delta_percent') is None)
     def request_run(self,uid,tid,aid):
         self.tenant(uid,tid,True,True)
         ref=self.db.collection('automationSchedules').document(key(tid+':'+identifier(aid)))

@@ -193,7 +193,7 @@ class Groups:
             for collection,resource in [('scoutSchedules',{'profileId':pid,'page':1,'keyword_index':0}),('automationSchedules',{'automationId':aid,'cursor':None})]:
                 if not refresh_scout:continue
                 tx.set(self.db.collection(collection).document(key(tid+':'+(pid if collection=='scoutSchedules' else aid))),
-                    {'tenantId':tid,'actor':uid,'enabled':collect if collection=='scoutSchedules' else data.enabled,'dueAt':now(), 'revision':revision,'fence':secrets.token_hex(16),**resource})
+                    {'tenantId':tid,'actor':uid,'enabled':collect and not split if collection=='scoutSchedules' else data.enabled,'dueAt':now(), 'revision':revision,'fence':secrets.token_hex(16),**resource})
             if refresh_manual and (data.prepared or library_exists):
                 tx.set(library_ref,{**library.model_dump(),**common,'queueOnly':data.offer_mode in {'queue','separate'}})
                 tx.set(self.db.collection('automationSchedules').document(key(tid+':'+library_id)),{'tenantId':tid,'actor':uid,'automationId':library_id,'enabled':data.prepared,'dueAt':now(),'revision':revision,'fence':secrets.token_hex(16),'cursor':None})
@@ -349,6 +349,8 @@ def install(app,current_session):
         aid=key('group-automation:'+did)[:32]
         schedule=distribution.db.collection('automationSchedules').document(key(tid+':'+aid)).get().to_dict() or {}
         recent=schedule.get('lastResult') or {}
+        phase=schedule.get('phase') if schedule.get('enabled') else None
+        if phase in {'searching','preparing'} and schedule.get('leaseUntil',now())<=now():phase='waiting'
         search_schedule=distribution.db.collection('scoutSchedules').document(key(tid+':'+profile)).get().to_dict() or {}
         return {
             'found':recent.get('matched',0),
@@ -358,6 +360,7 @@ def install(app,current_session):
             'review':jobs.where(filter=firestore.FieldFilter('state','==','review')).count().get()[0][0].value,
             'last_at':recent.get('at'),
             'next_search':schedule.get('dueAt') if schedule.get('enabled') else None,
+            'phase':phase,
             'last':{k:recent.get(k,0) for k in ('queued','duplicates','rejected','errors','attempted')},
             'search_status':search_schedule.get('lastStatus'),
             'reasons':recent.get('reasons',{}),

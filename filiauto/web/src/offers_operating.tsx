@@ -12,7 +12,19 @@ type Mode='manual'|'queue'|'scout'|'separate'
 type GroupConfig={offer_mode?:Mode|null; enabled?:boolean; prepared?:boolean; collect?:boolean; consent?:boolean; local_sending?:boolean; approval?:boolean; niche:string; interval_minutes:number; manual_interval_minutes?:number|null; manual_start?:string|null; manual_end?:string|null; manual_daily_limit?:number|null; manual_count?:number|null; manual_continuous?:boolean; automation_configured?:boolean; daily_limit?:number; image?:boolean; message_template?:string; start:string; end:string; minimum_cents:number; maximum_cents:number; minimum_rate_percent?:number; minimum_discount_percent?:number; order?:string}
 type Group={id:string;name:string;channel:string;revision:string;manualPaused?:boolean;groupConfig?:GroupConfig}
 type Operation={mode:string;revision:string;blocker?:string|null;batch?:{state:string;releasedCount?:number|null}|null}
-type Activity={found:number;queued:number;sent:number;simulated:number;last_at?:string;next_search?:string;search_status?:string;reasons?:Record<string,number>;last:{queued:number;duplicates:number;rejected:number;errors:number;attempted:number}}
+type Activity={found:number;queued:number;sent:number;simulated:number;phase?:string;last_at?:string;next_search?:string;search_status?:string;reasons?:Record<string,number>;last:{queued:number;duplicates:number;rejected:number;errors:number;attempted:number}}
+function activityStatus(activity:Activity,niche?:string){
+ if(activity.phase==='searching')return niche?'Buscando produtos para '+niche+'…':'Encontrando novas oportunidades…'
+ if(activity.phase==='preparing')return 'Preparando ofertas…'
+ if(activity.phase==='disconnected')return 'Aguardando conexão do grupo.'
+ if(activity.phase==='provider')return 'Aguardando disponibilidade da Shopee.'
+ if(activity.phase==='quota')return 'Limite diário atingido. Aguardando renovação.'
+ if(activity.queued)return 'Fila abastecida'
+ if(activity.phase==='empty')return 'Nenhuma nova oferta compatível nesta rodada.'
+ if(!activity.last_at)return 'Aguardando a primeira busca'
+ if(activity.last.errors)return 'Não foi possível preparar ofertas nesta rodada.'
+ return 'Aguardando a próxima busca'
+}
 const waiting=(job:Job)=>['pending','review','running'].includes(job.state)
 type Job={origin?:string;id:string;state:string;destinationId:string;fence:string;message:string;priority:number;blocked?:string;error?:string;automationId?:string|null;snapshot:Offer}
 const labels:Record<string,string>={pending:'Aguardando',running:'Identificando produto',missing_offer:'Oferta removida',needs_input:'Precisa de dados',sent:'Enviada pelo aparelho · recebimento não confirmado',ready:'Pronta',review:'Aguardando aprovação',simulated:'Publicação simulada',unknown:'Resultado incerto',failed:'Falhou',cancelled:'Cancelada',expired:'Expirada'}
@@ -233,8 +245,8 @@ export function OffersOperating({workspace,initialLink='',initialTab='products',
    </section>}
    {automation&&<section className="panel operation-activity"><h2>Atividade automática</h2>
     {automation&&activity&&<div className="automation-kpis">{[['Encontradas na rodada',activity.found],['Na fila',activity.queued],[selected?.channel==='simulation'?'Simuladas':'Enviadas',selected?.channel==='simulation'?activity.simulated:activity.sent]].map(([label,value])=><div key={label}><strong>{value}</strong><small>{label}</small></div>)}</div>}
-    {automation&&active&&activity&&!operation?.blocker&&<p role="status">{activity.queued?'Fila preparada':!activity.last_at?'Aguardando a primeira busca':activity.last.errors||activity.search_status==='failed'?'A Shopee ou a preparação ficou indisponível nesta rodada.':activity.last.duplicates?'Os produtos elegíveis já estão na fila ou no histórico.':!activity.found?'Nenhum produto atende aos filtros nesta rodada.':'Aguardando a próxima busca'}</p>}
-    {automation&&active&&activity?.next_search&&<small>Próxima busca {predictedTime(activity.next_search,schedule?.timezone||'America/Sao_Paulo',schedule?.server_time||new Date().toISOString())}</small>}
+    {automation&&active&&activity&&!operation?.blocker&&<p role="status">{activityStatus(activity,config?.niche)}</p>}
+    {automation&&active&&activity?.next_search&&!['searching','preparing','stocked'].includes(activity.phase||'')&&<small>Próxima busca {predictedTime(activity.next_search,schedule?.timezone||'America/Sao_Paulo',schedule?.server_time||new Date().toISOString())}</small>}
    </section>}
    <section className="panel operation-queue"><h2>{history?'Histórico de envios':'Próximas ofertas'}</h2>
     {!automation&&!history&&batch?.state==='complete'&&batch.releasedCount===0&&<p role="status">Nenhuma oferta ficou elegível. Confira a conexão e as ofertas que precisam de revisão.</p>}

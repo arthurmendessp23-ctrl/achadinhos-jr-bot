@@ -9,6 +9,7 @@ from .destinations import Destinations,message,open_window,workflow_settings
 from .operations import identifier
 from .repository import now,key,AccessDenied
 from .local_delivery import allowed
+from .scout_niches import classify
 
 
 def publication_key(offer):
@@ -461,6 +462,7 @@ class Distribution:
             self.automation_guard(uid,tid,job.get('automationId'))
             fresh=self.op.lookup(uid,tid,original['url'],catalogue_url=original.get('resolved_url'),include_photo=False)
             if (publication_key(fresh)==publication_key(original) and not (original.get('conditions') or {}).get('confirmed')
+                    and (job.get('workflow')!='automated' or not job.get('managedNiche') or classify(job['managedNiche'],fresh)=='compatible')
                     and all(fresh.get(k)==original.get(k) for k in terms)):
                 verified=fresh['verifiedAt']
         except (KeyError,ValueError,AccessDenied):
@@ -541,6 +543,8 @@ class Distribution:
             value['workflow']=workflow
             value['workflowRevision']=self.workflow_revision(current,workflow)
             value['origin']=canonical.get('origin','unknown')
+            if workflow=='automated' and current.get('operationMode')=='automated':
+                value['managedNiche']=(current.get('groupConfig') or {}).get('niche','')
             value['calendarAt']=value['dueAt']
             tx.set(day,{'requests':usage.get('requests',0)+1})
             tx.create(ref,value)
@@ -669,6 +673,11 @@ class Distribution:
                 lane=lane_ref.get(transaction=tx).to_dict() or {}
                 if not check['rules_accepted'] or not self.destination_matches(job,dest) or offer['updatedAt']!=job['offerRevision']:
                     tx.update(ref,{'state':'review','error':'Oferta, regras ou capacidade mudaram. Revisão necessária.'});return None
+                if job.get('workflow')=='automated' and dest.get('operationMode')=='automated':
+                    niche=(dest.get('groupConfig') or {}).get('niche','')
+                    if classify(niche,offer)!='compatible':
+                        tx.update(ref,{'state':'review','error':'Tipo de produto incompatível ou não confirmado para o nicho.'})
+                        return None
                 instant=now()
                 if not allowed(self.op,uid,tid,dest,tx):
                     tx.update(ref,{'dueAt':instant+timedelta(seconds=15),'blocked':'channel_unavailable'})

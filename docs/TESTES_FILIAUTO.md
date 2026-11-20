@@ -1,3 +1,9 @@
+## Garimpo automático por nicho (20/11/2026)
+
+- 33 testes dirigidos em Docker passaram. Dois foram reexecutados após ampliar as verificações de cota, fila abastecida e pausa. O teste do motor usa primeira página com produto já publicado, calçado incompatível e produto acima do preço. A segunda página prepara duas ofertas de cozinha sem aprovação individual, com ordem por vendas e preservação das tarefas legadas. Cobre retomada com nova instância, falha temporária, preço revalidado, confirmação simulada, cota e pausa.
+- A classificação distingue eletrônicos de roupas e cosméticos com a palavra tecnologia. Verificações também cobrem cozinha, beleza, pets e tipos incertos.
+- Build TypeScript e jornada Chrome desktop/mobile passaram. Os quatro serviços estão saudáveis. Nenhuma chamada comercial ou publicação externa adicional foi usada na validação.
+
 ## Correções definitivas do Filiauto (20/11/2026)
 
 - 35 testes de distribuição, automação gerenciada, Garimpo e políticas passaram. Verificado que reativar explicitamente uma rotina antiga cria tarefas pendentes sem liberar registros anteriores em revisão.

@@ -1,3 +1,7 @@
+## Motor de Garimpo automático (20/11/2026)
+
+Classificação determinística por tipo e varredura persistente por termos e páginas para grupos em automação gerenciada. O worker separa abastecimento do intervalo de publicação e continua após páginas repetidas. A telemetria distingue busca, preparação, fila abastecida, disponibilidade e limite diário. Veja PROGRESSO para diagnóstico e TESTES para evidências.
+
 ## Correções definitivas do Filiauto (20/11/2026)
 
 Especificação vigente em `FILIAUTO_CORRECOES_DEFINITIVAS.md`. Novo início explícito da automação gerenciada prepara produtos sem aprovação individual e preserva o histórico antigo. A fila manual retoma a preparação ao reconectar e usa as próprias preferências. Operação vertical com atividade, fila e histórico distintos. Landing agora tem prévias por função, fotografias variadas e PNG produzido pelo compositor. Consulte PROGRESSO, PENDENCIAS e TESTES.
