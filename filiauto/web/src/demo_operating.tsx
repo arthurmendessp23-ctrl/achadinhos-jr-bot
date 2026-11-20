@@ -9,7 +9,28 @@ const labels:Record<string,string>={pending:'Processando',ready:'Oferta pronta',
 export function DemoOperating(){
  const [state,setState]=useState<State|null>(null),[tab,setTab]=useState('home'),[group,setGroup]=useState('kitchen'),[links,setLinks]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[selected,setSelected]=useState(''),[format,setFormat]=useState('story'),[count,setCount]=useState(1),[editing,setEditing]=useState(''),[message,setMessage]=useState('')
  const key=useRef(crypto.randomUUID().replaceAll('-',''));const active=useRef(true),generation=useRef(0),lastPayload=useRef('')
- useEffect(()=>{active.current=true;api<State>('/demo/start','POST',{}).then(s=>{if(active.current)setState(s)}).catch(e=>setNotice(errorMessage(e)));const timer=setInterval(()=>(()=>{const current=generation.current;api<State>('/demo/state').then(s=>{if(active.current&&generation.current===current)setState(s)}).catch(()=>{})})(),2500);return()=>{active.current=false;clearInterval(timer)}},[])
+ useEffect(()=>{
+  active.current=true
+  let disposed=false
+  let timer:number|undefined
+  async function poll(){
+   const current=generation.current
+   try{
+    const snapshot=await api<State>('/demo/state')
+    if(!disposed&&generation.current===current)setState(snapshot)
+   }catch{
+    // An in-flight command or temporary API error can be retried by the next poll.
+   }finally{
+    if(!disposed)timer=window.setTimeout(poll,2000)
+   }
+  }
+  api<State>('/demo/start','POST',{}).then(snapshot=>{
+   if(disposed)return
+   setState(snapshot)
+   timer=window.setTimeout(poll,2000)
+  }).catch(error=>{if(!disposed)setNotice(errorMessage(error))})
+  return()=>{disposed=true;active.current=false;window.clearTimeout(timer)}
+ },[])
  async function action(action:string,extra:object={}){setBusy(true);setNotice('');generation.current++;const payload=JSON.stringify({action,group,...extra});if(lastPayload.current!==payload){key.current=crypto.randomUUID().replaceAll('-','');lastPayload.current=payload}try{const s=await api<State>('/demo/action','POST',{action,group,request_key:key.current,...extra});key.current=crypto.randomUUID().replaceAll('-','');generation.current++;setState(s);return true}catch(e){setNotice(errorMessage(e));return false}finally{setBusy(false)}}
  const ready=state?.products.filter(p=>p.state==='ready')||[]
  const choices=[['home','Início','home'],['groups','Meus grupos','destinations'],['scout','Garimpo','scout'],['offers','Ofertas','offers'],['art','Criar arte','studio'],['results','Resultados','results'],['settings','Configurações','settings']]

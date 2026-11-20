@@ -4,13 +4,15 @@ Após cada implementação do Filiauto, confira a branch e o remoto com Git, rev
 
 ## Controle operacional por grupo
 
+O pedido vigente está em `docs/FILIAUTO_CORRECOES_DEFINITIVAS.md`. Ele substitui trechos anteriores sobre aprovação por produto, blocos lado a lado, configurações repetidas, filas misturadas e múltiplos comandos de início ou pausa. A partir de um novo início explícito, a automação gerenciada prepara tarefas sem aprovação individual. Registros antigos em revisão continuam preservados. A autorização do grupo, limites e idempotência continuam obrigatórios.
+
 Ofertas manuais e Automação usam a mesma infraestrutura de fila e mantêm fluxos separados. Alteração operacional deve passar por groups/{id}/operation com revisão e confirmação quando houver troca de modo. Claim, promoção e despacho aplicam o estado do grupo. Depois de iniciar um lote finito, apenas tarefas marcadas com sua referência são elegíveis. A troca preserva as filas e bloqueia enquanto existir envio em andamento. Não remova as guardas para testar. A landing usa preços e trial do catálogo administrativo. Sempre valide a alegação do título antes de publicação comercial.
 
 - `NavigationCards` é o componente das navegações internas operacionais. Preserve a sidebar e os estados acessíveis de seleção.
 - A previsão da fila vem de `distribution/schedule` e usa o fuso do grupo. `expedite` só antecipa a ordem de trabalho. Claim e IPC revalidam autorização, janela, intervalo, limites e modo. A reserva `settings/dispatch` é exclusiva por grupo e avança `confirmedAt` somente após aceite do transporte ou simulação concluída. Aceite no aparelho não comprova entrega.
 - O início de lotes finitos grava `queueCommands` junto com o modo do grupo. O worker libera tarefas em etapas de oito com cursor durável. O despacho aguarda a conclusão do lote e revalida seu vínculo com o grupo. A pausa invalida a preparação anterior. A fila operacional calcula até 500 previsões dentro do horizonte de validade.
 - A atividade da Automação conta os produtos que passaram pelos filtros na última rodada. Próxima busca e horário de publicação são eventos distintos. Consultas do Garimpo acontecem na thread de automação e não ocupam o loop principal do worker.
-- O Garimpo automático reaproveita candidatos recentes do mesmo nicho sob critérios atuais e usa IDs canônicos da Shopee para confirmar o produto preservando o link de afiliado. Guarde preços/condições originais até verificar a manutenção dos dados comerciais. Preserve a escolha de aprovação do cliente.
+- O Garimpo automático reaproveita candidatos recentes do mesmo nicho sob critérios atuais e usa IDs canônicos da Shopee para confirmar o produto preservando o link de afiliado. Guarde preços/condições originais até verificar a manutenção dos dados comerciais.
 - URLs de fotos de grupos são privativas e cifradas com o inventário. O avatar autenticado usa CDN permitida, miniatura e cache separado por operação. Use iniciais na ausência de fotografia, sem expor a URL do provedor.
 
 ## Incremento operacional local — pedido posterior (19/11/2026)

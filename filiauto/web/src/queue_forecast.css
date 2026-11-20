@@ -10,15 +10,31 @@
 }
 .queue-forecast p { margin: 0; }
 .queue-forecast strong { font-size: 1.6rem; color: #d0bcff; font-variant-numeric: tabular-nums; }
-.queue-forecast progress { width: 100%; height: 6px; accent-color: #9d76ef; }
+.queue-forecast progress { width: 100%; height: 9px; border: 0; border-radius: 999px; overflow: hidden; background: #342749; accent-color: #9d76ef; }
+.queue-forecast progress::-webkit-progress-bar { background: #342749; border-radius: 999px; }
+.queue-forecast progress::-webkit-progress-value { background: linear-gradient(90deg,#7c3aed,#b49bff); border-radius: 999px; }
 .operation-queue .queue-expedite { margin-block: 7px 2px; }
 .offers-reference.offers-operating .operating-product > .product-image { width: 66px; height: 66px; object-fit: contain; }
 .operation-queue .operating-product-body { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
-.operation-queue .operating-product-body .section-heading { margin: 0; }
 .operation-queue .operating-product-body > small { margin: 0; }
-.operation-queue .queue-expedite { justify-self: start; }
+.operation-queue .queue-entry .operating-product { display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: center; }
+.operation-queue .queue-entry .operating-product[data-next="true"] { box-shadow: inset 2px 0 var(--accent); background: #211a30; padding-inline: 10px; border-radius: 8px; }
+.queue-product-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.queue-product-price { color: var(--ink); }
+.queue-product-controls { display: grid; gap: 4px; justify-items: end; }
+.queue-product-timing { display: grid; gap: 3px; justify-items: end; }
+.queue-product-timing time { font-variant-numeric: tabular-nums; font-size: .79rem; }
+.queue-product-timing small { overflow-wrap: normal; text-align: right; }
+.queue-product-actions { display: flex; gap: 5px; align-items: center; }
+.queue-product-actions:empty { display: none; }
+.queue-product-actions details { position: relative; margin: 0; }
+.queue-product-actions details[open] { border: 0; padding: 0; }
+.queue-product-actions details > div { position: absolute; right: 0; z-index: 1; min-width: 155px; padding: 8px; display: grid; border: 1px solid var(--line); border-radius: 10px; background: var(--elevated); }
 .operation-queue .queue-entry + .queue-entry { border-top: 1px solid var(--line); }
 .operation-queue .queue-entry > h3 { margin: 12px 0 0; font-size: .9rem; }
 @media (max-width: 550px) {
   .offers-reference.offers-operating .operating-product > .product-image { width: 52px; height: 52px; }
+  .operation-queue .queue-entry .operating-product { grid-template-columns: auto minmax(0,1fr); }
+  .queue-product-controls { grid-column: 2; justify-items: start; }
+  .queue-product-timing { justify-items: start; }
 }

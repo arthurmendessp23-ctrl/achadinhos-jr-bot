@@ -47,11 +47,11 @@ export function QueueForecast({schedule, offset}:{schedule:Schedule;offset:numbe
     .map(value=>String(value).padStart(2,'0')).join(':')
   return <div className="queue-forecast">
     {remaining>0 ? <>
-      <span>Enviando próxima oferta em</span>
+      <span>Próxima oferta em</span>
       <strong role="timer">{display}</strong>
       <progress aria-label="Intervalo até a próxima oferta" max={schedule.interval_minutes*60}
         value={Math.max(0,schedule.interval_minutes*60-remaining)}/>
     </>:<p role="status">Aguardando execução da próxima oferta…</p>}
-    <small>Intervalo de {schedule.interval_minutes} minutos</small>
+    <small>Envio previsto {predictedTime(next,schedule.timezone,schedule.server_time)} · Intervalo de {schedule.interval_minutes} minutos</small>
   </div>
 }

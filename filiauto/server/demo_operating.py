@@ -50,7 +50,7 @@ class Demo:
     def start(self):
         token=secrets.token_urlsafe(32)
         self.col.document(key(token)).create({'products':[],'queue':[],'history':[],'requests':{},'arts':{},
-            'automatic':False,'automaticGroup':'kitchen','plan':'Gratuito','expiresAt':now()+timedelta(hours=8),'dueAt':now(),'createdAt':now()})
+            'automatic':False,'automaticGroup':'kitchen','plan':'Gratuito','expiresAt':now()+timedelta(hours=8),'createdAt':now()})
         return token
 
     def public(self,token):
@@ -113,21 +113,37 @@ class Demo:
             row=self.col.document(session_id).get()
             rows=[row] if row.exists else []
         else:
-            rows=list(self.col.where(filter=firestore.FieldFilter('dueAt','<=',now())).order_by('dueAt').limit(1).stream())
+            rows=list(self.col.where(filter=firestore.FieldFilter('dueAt','<=',now())).order_by('dueAt').limit(20).stream())
         if not rows:return
-        ref=rows[0].reference;fence=secrets.token_hex(16)
+        # Retire the old idle wakeups without letting them starve active demonstrations.
+        def has_work(value):
+            return bool(value.get('automatic') or any(row['state']=='pending' for row in value['products']+value['queue'])
+                        or any(row['state'] in {'pending','running'} for row in value['arts'].values()))
+        @firestore.transactional
+        def retire(tx,ref):
+            value=ref.get(transaction=tx).to_dict()
+            if value and (value['expiresAt']<=now() or not has_work(value)):
+                tx.update(ref,{'dueAt':firestore.DELETE_FIELD})
+        selected=None
+        for row in rows:
+            snapshot=row.to_dict()
+            if snapshot['expiresAt']<=now() or not has_work(snapshot):
+                retire(self.db.transaction(),row.reference)
+            elif selected is None:selected=row
+        if selected is None:return
+        ref=selected.reference;fence=secrets.token_hex(16)
         @firestore.transactional
         def process(tx):
             value=ref.get(transaction=tx).to_dict()
             if not value or value['expiresAt']<=now():
-                if value:tx.update(ref,{'dueAt':now()+timedelta(days=365)})
+                if value:tx.update(ref,{'dueAt':firestore.DELETE_FIELD})
                 return None
-            if value['dueAt']>now():return None
-            pending=next((r for r in value['products'] if r['state']=='pending'),None)
-            if pending:
-                fixture=next((p for p in PRODUCTS if p['id']==pending.get('fixture')),PRODUCTS[int(key(pending['url'])[:4],16)%len(PRODUCTS)])
-                pending.update({**fixture,'id':pending['id'],'fixture':fixture['id'],'state':'ready','brand':'Demonstração Filiauto','color':'#7c3aed'})
-                pending['message']=promotional_message(pending)
+            if 'dueAt' not in value or value['dueAt']>now():return None
+            pending=[row for row in value['products'] if row['state']=='pending'][:10]
+            for product in pending:
+                fixture=next((p for p in PRODUCTS if p['id']==product.get('fixture')),PRODUCTS[int(key(product['url'])[:4],16)%len(PRODUCTS)])
+                product.update({**fixture,'id':product['id'],'fixture':fixture['id'],'state':'ready','brand':'Demonstração Filiauto','color':'#7c3aed'})
+                product['message']=promotional_message(product)
             if value['automatic']:
                 if not pending and len(value['products'])<5:
                     number=len(value['products'])+1
@@ -143,7 +159,8 @@ class Demo:
                 if item['state']=='pending' or item['state']=='running' and item['leaseUntil']<=now():
                     item.update({'state':'running','fence':fence,'leaseUntil':now()+timedelta(minutes=2)})
                     task=(aid,dict(item));break
-            value['dueAt']=now()+timedelta(seconds=2 if pending or job or task else 30)
+            if has_work(value):value['dueAt']=now()+timedelta(seconds=2 if pending or job or task else 30)
+            else:value.pop('dueAt',None)
             tx.set(ref,value);return task
         task=process(self.db.transaction())
         if not task:return

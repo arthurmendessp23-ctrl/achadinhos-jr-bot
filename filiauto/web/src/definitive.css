@@ -74,7 +74,10 @@
 .automation-kpis strong,.automation-kpis small{display:block}
 .automation-kpis strong{color:#ceafff;margin-bottom:4px}
 
-.offers-reference{max-width:960px;width:100%;grid-template-columns:minmax(0,1fr);align-content:start}
+.offers-reference{max-width:1000px;width:100%;grid-template-columns:minmax(0,1fr);align-content:start}
+.offers-reference > .panel { min-width:0; border-radius:14px; }
+.offers-reference :is(input:not([type=checkbox],[type=radio],[type=file]),select,textarea) { background:#1d1c28; color:var(--ink); border-color:var(--line); border-radius:9px; }
+.offers-reference :is(input,select,textarea,button,summary):focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
 .operation-summary{display:grid;gap:12px}
 .operation-group{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:12px}
 .operation-group label{margin:0}

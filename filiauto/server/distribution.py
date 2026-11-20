@@ -161,11 +161,13 @@ class Distribution:
                 offer=tenant.collection('offers').document(job['offerId']).get(transaction=tx).to_dict() or {}
                 if offer.get('updatedAt')!=job['offerRevision'] or job['expiresAt']<=now():return 'blocked'
                 if not self.destination_matches(job,dest) and (not self.queue_binding(dest) or job.get('groupBinding')!=self.queue_binding(dest)):return 'blocked'
-                if not allowed(self.op,uid,tid,dest,tx) or not self.dest.check(uid,tid,job['destinationId'],job['offerId'],tx=tx,workflow=job.get('workflow'))['rules_accepted']:return 'blocked'
+                if not allowed(self.op,uid,tid,dest,tx):return 'connection'
+                if not self.dest.check(uid,tid,job['destinationId'],job['offerId'],tx=tx,workflow=job.get('workflow'))['rules_accepted']:return 'blocked'
                 tx.update(self.db.collection('distributionJobs').document(jid),{'state':'pending','automationId':None,'manualReleaseKey':data.request_key,'destinationRevision':dest['revision'],'workflowRevision':self.workflow_revision(dest,job.get('workflow')),'manualReleased':True,'actor':uid,'fence':secrets.token_hex(16),
                     'dueAt':max(now().replace(second=0,microsecond=0),job.get('calendarAt') or now()),'blocked':firestore.DELETE_FIELD})
                 return 'released'
             state=approve(self.db.transaction())
+            if deferred and state=='connection':break
             outcomes.append({'id':jid,'state':state})
             released+=int(state=='released')
             if data.count is not None and released>=data.count:break
@@ -176,7 +178,8 @@ class Distribution:
                 if previous.get('state')!='selected' or previous.get('offset',0)!=offset:return
                 next_offset=offset+len(outcomes)
                 complete=next_offset>=len(command['ids']) or (data.count is not None and released>=data.count)
-                tx.update(ref,{'offset':next_offset,'releasedCount':released,'state':'complete' if complete else 'selected'})
+                tx.update(ref,{'offset':next_offset,'releasedCount':released,'state':'complete' if complete else 'selected',
+                    'workAt':now()+timedelta(seconds=15 if len(outcomes)<len(ids) and not complete else 0)})
             progress(self.db.transaction())
             return
         self.finish_group_command(uid,tid,data.destination_id,data.request_key)
@@ -260,7 +263,7 @@ class Distribution:
                 if not allowed(self.op, uid, tid, dest, tx):return False
                 offer = tenant.collection('offers').document(job['offerId']).get(transaction=tx).to_dict() or {}
                 if offer.get('updatedAt') != job['offerRevision']:return False
-                if not self.dest.check(uid, tid, did, job['offerId'], tx=tx)['rules_accepted']:return False
+                if not self.dest.check(uid,tid,did,job['offerId'],tx=tx,workflow='manual')['rules_accepted']:return False
                 tx.update(row.reference, {'state':'pending','actor':uid,'automationId':aid,
                                            'destinationRevision':dest['revision'],'workflowRevision':self.workflow_revision(dest,'manual'),'fence':secrets.token_hex(16)})
                 return True
@@ -361,7 +364,7 @@ class Distribution:
         for field,value in [('tenantId',tid),('destinationId',did),('workflow',workflow)]:
             root=root.where(filter=firestore.FieldFilter(field,'==',value))
         pending=root.where(filter=firestore.FieldFilter('state','==','pending')).order_by('dueAt').order_by('priority',direction='DESCENDING').limit(500).get()
-        review=root.where(filter=firestore.FieldFilter('state','==','review')).limit(1).get()
+        review=root.where(filter=firestore.FieldFilter('state','==','review')).limit(1).get() if workflow=='manual' else []
         days={}
         def daily(day):
             if day not in days:days[day]=group.collection('usage').document(day).get().to_dict() or {}
@@ -496,7 +499,11 @@ class Distribution:
         offer=self.op.draft(uid,tid,oid,write=True)
         # Same offer revision + destination + day + scheduled instant cannot create duplicate work.
         stamp=(data.scheduled_at or now()).isoformat() if data.scheduled_at else now().date().isoformat()
-        jid=key(json_key(tid,did,oid,str(offer['updatedAt']),stamp,data.art,data.format))[:32]
+        identity=[tid,did,oid,str(offer['updatedAt']),stamp,data.art,data.format]
+        if workflow=='automated' and dest.get('operationMode')=='automated' and not data.require_review:
+            # A new explicit start can prepare a fresh task without releasing an old review.
+            identity.append(str(dest.get('operationStartedAt')))
+        jid=key(json_key(*identity))[:32]
         ref=self.db.collection('distributionJobs').document(jid)
         @firestore.transactional
         def create(tx):

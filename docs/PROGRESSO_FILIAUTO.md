@@ -1,3 +1,10 @@
+## Operação independente e acabamento (20/11/2026)
+
+- O diagnóstico anterior do grupo com 140 registros já mostrou revisão sem candidatos atuais, operação manual e conexão em transição. Esta revisão encontrou dois obstáculos no código: a aprovação antiga impedia a criação de novas tarefas pela deduplicação de itens em revisão. Na fila manual, promoção contínua aplicava os filtros da automação e uma perda temporária de conexão no meio do lote avançava o cursor como se a oferta tivesse sido examinada.
+- Corrigidos início explícito sem aprovação individual, deduplicação de tarefas ativas e manutenção do histórico. Lote manual aguarda conexão sem perder a posição e aplica o filtro do fluxo manual. Configuração manual expõe horários, limites e escolha entre lote finito e fila contínua de produtos adicionados pelo operador.
+- Ofertas manuais e Automação usam identificação de grupo com avatar, fila compacta, horários previstos e ação de antecipação. Automação mostra controle, atividade, próximas ofertas e histórico em blocos verticais. A leitura oferece prévia da mensagem e acesso direto ao compositor. Landing usa cinco prévias funcionais com fotos de demonstração do projeto e uma arte PNG do compositor.
+- O ambiente demonstrativo retirou os despertares recorrentes de sessões ociosas e passou a preparar até dez links de exemplo por ciclo. O navegador acompanha o estado do servidor após recarga.
+
 ## Landing centralizada, lote persistente e diagnóstico de operação (20/11/2026)
 
 - Diagnóstico local somente de agregados. O grupo com 140 candidatos acumulados tinha zero na revisão atual, rotina automática desativada, modo manual, aprovação prévia ativa e WhatsApp conectando no momento da consulta. A fila tinha quatro tarefas manuais em revisão e 14 tarefas em revisão sem origem registrada. Essas tarefas antigas exigem revisão. A interface oferece Reler link pelo Histórico para preparar uma nova oferta manual.

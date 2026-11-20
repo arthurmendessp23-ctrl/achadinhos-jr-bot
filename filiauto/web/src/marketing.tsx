@@ -5,17 +5,26 @@ import {LegalPage,type PublicPlan} from './commercial'
 import {Brand,Icon,Notice} from './ui'
 import {DemoOperating as Demo2} from './demo_operating'
 import './landing_showcase.css'
+import demoArtwork from './assets/landing-oferta-demo.png'
 type Catalogue={platform_name:string;description:string;registration_open:boolean;maintenance:boolean;notice:string;contact_email:string;published_plan_ids?:string[];recommended_plan_id:string|null;plans:(PublicPlan&{description?:string;seed?:string})[];faq:{question:string;answer:string}[];social_links:{label:string;url:string}[];legal_notice:string}
 const features=[
  ['offers','Ofertas manuais','Cole seus links e escolha quando enviar.'],
  ['scout','Garimpo','Filtre e selecione os produtos que quer indicar.'],
  ['automations','Automação de grupos','Defina o nicho, a frequência e o grupo.'],
  ['studio','Criação de artes','Gere um PNG com a foto e o preço conferido.'],
+ ['results','Resultados','Acompanhe vendas e comissões por período.'],
 ]
 const demoProducts=[
- {id:'appliance',name:'Air Fryer Digital',price:24990}, {id:'headphones',name:'Fone Bluetooth',price:3990}, {id:'phone',name:'Smartphone',price:79990},
+ {id:'appliance',name:'Forno elétrico',price:24990}, {id:'headphones',name:'Fone de ouvido',price:7990}, {id:'phone',name:'Smartphone',price:129900},
 ]
 const demoImage=(id:string)=>'/api/v1/public/demo/products/'+id+'/image'
+const rolePreviews=[
+ <div className="feature-preview feature-stack"><code>https://s.shopee.com.br/exemplo</code><div className="feature-product"><img src={demoImage('beauty')} alt="Cosmético" loading="lazy"/><span>Cosmético<br/><strong>{money(4990)} · Identificado</strong></span></div></div>,
+ <div className="feature-preview feature-stack">{demoProducts.slice(1).map(item=><div className="feature-product" key={item.id}><img src={demoImage(item.id)} alt={item.name} loading="lazy"/><span>{item.name}<br/><strong>{money(item.price)}</strong></span></div>)}</div>,
+ <div className="feature-preview feature-stack"><span>Grupo Casa e cozinha</span><div className="feature-timing"><strong>Próxima oferta em</strong><b>00:04:30</b></div><small>Intervalo de 5 minutos · 2 ofertas na fila</small></div>,
+ <div className="feature-preview feature-art"><img src={demoArtwork} alt="Arte demonstrativa de tênis esportivo gerada pelo Filiauto" loading="lazy"/><div><strong>Vitrine Moderna</strong><p>PNG em formato quadrado</p></div></div>,
+ <div className="feature-preview feature-stack"><div className="feature-timing"><span>Comissões confirmadas</span><strong>{money(5640)}</strong></div><svg viewBox="0 0 330 56" preserveAspectRatio="none" role="img" aria-label="Exemplo de evolução de comissões"><path d="M1 51 50 39 98 44 147 22 202 31 252 15 329 4" fill="none" stroke="currentColor" strokeWidth="3" vectorEffect="non-scaling-stroke"/></svg></div>,
+]
 
 function LandingFlow(){
  const [step,setStep]=useState(0)
@@ -83,13 +92,10 @@ function LandingPlans({data,annual,setAnnual}:{data:Catalogue;annual:boolean;set
 export function PublicSite2(){const [data,setData]=useState<Catalogue|null>(null),[error,setError]=useState(''),[annual,setAnnual]=useState(false),[signedIn,setSignedIn]=useState<boolean|null>(null);const path=location.pathname;const invite=new URLSearchParams(location.search).get('invite');const panel=invite?'/app?invite='+encodeURIComponent(invite):'/app';useEffect(()=>{let active=true;api('/me').then(()=>{if(active){setSignedIn(true);if(path==='/entrar'||path==='/cadastro')location.replace(panel)}}).catch(()=>{if(active)setSignedIn(false)});return()=>{active=false}},[path,panel]);const legal=path==='/termos'||path==='/privacidade';useEffect(()=>{api<Catalogue>('/public/commercial').then(setData).catch(e=>setError(errorMessage(e)))},[]);useEffect(()=>{document.title='Filiauto 2.0 — da descoberta à sua vitrine';if(data&&path==='/planos')document.getElementById('planos')?.scrollIntoView()},[data,path]);useEffect(()=>{if(!data)return;const observer=new IntersectionObserver(entries=>entries.forEach(e=>{if(e.isIntersecting){e.target.classList.add('revealed');observer.unobserve(e.target)}}),{threshold:.08});document.querySelectorAll('.reveal').forEach(e=>observer.observe(e));return()=>observer.disconnect()},[data]);const known=['/','/planos','/demo','/entrar','/cadastro','/termos','/privacidade','/manutencao'].includes(path)
 return <div className="marketing-v2 landing-premium"><a className="skip-link" href="#public-main">Pular para conteúdo</a><header className="landing-header"><Brand/><nav aria-label="Site público">{signedIn===true?<a href={panel}>Minha operação</a>:signedIn===false?<><a href="/entrar">Entrar</a><a href="/cadastro" className="landing-signup">Cadastrar</a></>:null}</nav></header><main id="public-main">
 {error?<section className="public-section"><h1>Precisamos de um instante.</h1><p role="alert">{error}</p><button className="primary" onClick={()=>location.reload()}>Tentar novamente</button></section>:!known?<section className="public-section"><p className="eyebrow">404</p><h1>Esse caminho ainda não existe.</h1><p>Volte para a sua operação ou conheça o Filiauto.</p><a href="/" className="primary inline">Ir para o início</a></section>:!data?<section className="public-section" role="status"><div className="skeleton" style={{height:250}}/>Preparando sua experiência…</section>:legal?<LegalPage privacy={path==='/privacidade'}/>:path==='/manutencao'||data.maintenance&&path!=='/entrar'?<section className="public-section"><p className="eyebrow">ESTAMOS PREPARANDO O PRÓXIMO PASSO</p><h1>Uma pausa para cuidar da sua experiência.</h1><p>{data.notice}</p><a href="/entrar" className="primary inline">Acessar minha conta</a></section>:['/entrar','/cadastro'].includes(path)?signedIn!==false?<p role="status">Verificando sessão…</p>:<><Notice>Sandbox protegido · sem cobranças reais</Notice>{path==='/cadastro'&&!data.registration_open?<section className="public-section"><h1>Novos cadastros estão pausados.</h1><a href="/entrar">Entrar na conta existente</a></section>:<Access initialMode={path==='/cadastro'?'register':'login'} registrationOpen={data.registration_open} plans={data.plans} onLogin={async()=>{const invite=new URLSearchParams(location.search).get('invite');location.assign(invite?'/app?invite='+encodeURIComponent(invite):'/app')}}/>}</>:path==='/demo'?<Demo2/>:<>
-<section className="landing-hero landing-showcase-hero"><div className="landing-glow" aria-hidden="true"/><span className="landing-kicker">Automação para afiliados</span><h1>Filiauto, a melhor plataforma para afiliados</h1><p>Encontre produtos, prepare suas ofertas e organize os envios em um só lugar.</p><a href="/demo" className="landing-cta">Experimentar o Filiauto <Icon name="arrow" size={19}/></a><LandingFlow/></section>
-<section className="landing-features" id="funcionalidades"><div className="landing-section-title"><h2>Da descoberta à divulgação</h2><p>Escolha os produtos ou deixe a automação buscar por você.</p></div><div className="showcase-features">{features.map(([icon,title,text],index)=><article key={title}>
+<section className="landing-hero landing-showcase-hero"><div className="landing-glow" aria-hidden="true"/><h1>Filiauto, a melhor plataforma para afiliados</h1><p>Encontre produtos, prepare suas ofertas e automatize seus grupos em um só lugar.</p><a href="/demo" className="landing-cta">Experimentar o Filiauto <Icon name="arrow" size={19}/></a><LandingFlow/></section>
+<section className="landing-features" id="funcionalidades"><div className="landing-section-title"><h2>Da descoberta à divulgação</h2><p>Prévia com produtos e valores ilustrativos.</p></div><div className="showcase-features">{features.map(([icon,title,text],index)=><article key={title}>
  <Icon name={icon}/><h3>{title}</h3><p>{text}</p>
- {index===0&&<div className="feature-preview"><span>Links Shopee</span><strong>Oferta pronta</strong></div>}
- {index===1&&<div className="feature-preview feature-photos">{demoProducts.slice(1).map(item=><img key={item.id} src={demoImage(item.id)} alt={item.name} loading="lazy"/>)}</div>}
- {index===2&&<div className="feature-preview"><span>Grupo de ofertas</span><strong>Nicho → Fila → Publicação elegível</strong></div>}
- {index===3&&<div className="feature-preview"><img src={demoImage(demoProducts[0].id)} alt={demoProducts[0].name} loading="lazy"/><strong>Prévia • {money(demoProducts[0].price)}</strong></div>}
+ {rolePreviews[index]}
 </article>)}</div></section>
 <LandingPlans data={data} annual={annual} setAnnual={setAnnual}/>
 </>}</main><footer className="landing-footer"><Brand/><nav aria-label="Informações"><a href="/termos">Termos</a><a href="/privacidade">Privacidade</a>{data?.contact_email&&<a href={'mailto:'+data.contact_email}>Contato</a>}</nav></footer></div>}

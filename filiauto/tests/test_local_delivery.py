@@ -1,5 +1,5 @@
 """Canonical queue + mocked transport. No external WhatsApp messages."""
-from unittest.mock import Mock
+from unittest.mock import Mock,patch
 from datetime import timedelta
 import unittest
 from tests import test_web_whatsapp as web_harness
@@ -45,7 +45,7 @@ class LocalDeliveryTest(unittest.TestCase):
 
     def test_manual_batch_preparation_is_durable_and_pause_does_not_publish(self):
         from server.groups import OperationInput
-        uid,_,group,_=self.fixture()
+        uid,connection,group,_=self.fixture()
         did=group['id']
         groups=Groups(self.operations)
         transport=Mock(return_value={'id':'fixture','state':'sent','transport_accepted':True,'real_delivery':False})
@@ -63,6 +63,14 @@ class LocalDeliveryTest(unittest.TestCase):
         self.assertTrue(began['preparing'])
         self.assertTrue(groups.operate(uid,self.ta,did,request,deferred=True)['preparing'])
         self.assertEqual(dist.schedule(uid,self.ta,did,'manual')['status'],'preparing')
+        # Connection passes the initial check and drops inside the release stage.
+        command=self.repo.db.collection('tenants').document(self.ta).collection('queueCommands').document(request.request_key)
+        with patch('server.distribution.allowed',side_effect=[True,False]):
+            self.assertTrue(dist.tick_group_release(tenant_id=self.ta))
+        self.assertLessEqual(command.get().to_dict()['offset'],1)  # Only the removed offer may be skipped.
+        self.assertEqual(command.get().to_dict()['releasedCount'],0)
+        self.assertGreater(command.get().to_dict()['workAt'],now())
+        command.update({'workAt':now()-timedelta(seconds=1)})
         self.assertTrue(dist.tick_group_release(tenant_id=self.ta))
         dist.tick(tenant_id=self.ta,actor=uid)
         transport.assert_not_called()
@@ -70,6 +78,7 @@ class LocalDeliveryTest(unittest.TestCase):
         self.assertTrue(dist.tick_group_release(tenant_id=self.ta))
         self.assertEqual(dist.schedule(uid,self.ta,did,'manual')['status'],'paused')
         transport.assert_not_called()
+        self.event(connection,state='connected',number='+5500000000000',groups=[{'id':'123456789@g.us','name':'Fixture'}])
         resumed=OperationInput(mode='manual',expected_revision=stopped['revision'],request_key='f'*32)
         groups.operate(uid,self.ta,did,resumed,deferred=True)
         self.assertTrue(dist.tick_group_release(tenant_id=self.ta))
@@ -151,11 +160,10 @@ class LocalDeliveryTest(unittest.TestCase):
 
         uid, _, group, _ = self.fixture()
         self.operations.save_integration(uid,self.ta,models.Integration(provider='shopee',app_id='fixture',secret='simulated-only'))
-        config = GroupInput(**{**group['groupConfig'],'offer_mode':'separate','enabled':False,
+        config = GroupInput(**{**group['groupConfig'],'offer_mode':'scout','enabled':True,'approval':True,
                                'minimum_rate_percent':5,'order':'sales','expected_revision':group['revision']})
         groups=Groups(self.operations)
         configured=groups.save(uid,self.ta,config,group['id'])
-        groups.operate(uid,self.ta,group['id'],OperationInput(mode='automated',expected_revision=configured['revision']))
         nodes = [node(12,sales=10),node(13,sales=50),node(14,sales=900,commissionRate='0.01')]
 
         def lookup(_uid,_tid,url,*,catalogue_url,include_photo=True):
@@ -168,8 +176,16 @@ class LocalDeliveryTest(unittest.TestCase):
 
         aid = key('group-automation:'+group['id'])[:32]
         with patch('server.shopee.search',return_value={'nodes':nodes,'has_next':False}), patch.object(self.operations,'lookup',side_effect=lookup):
+            legacy = Automations(self.operations).run(uid,self.ta,aid)
+            self.assertEqual(legacy['queued'],2)
+            stopped=groups.operate(uid,self.ta,group['id'],OperationInput(mode='stopped',expected_revision=configured['revision']))
+            started=groups.operate(uid,self.ta,group['id'],OperationInput(mode='automated',expected_revision=stopped['revision']))
+            self.assertFalse(started['groupConfig']['approval'])
             process = Automations(self.operations).run(uid,self.ta,aid)
         tasks = Distribution(self.operations).page(uid,self.ta,destination_id=group['id'])['items']
+        historical=[task for task in tasks if task['state']=='review']
+        self.assertEqual(len(historical),2)
+        tasks=[task for task in tasks if task['state']=='pending']
         self.assertEqual(process['queued'],2)
         self.assertEqual(process['matched'],2)
         ordered = sorted(tasks,key=lambda job:-job['priority'])
@@ -182,7 +198,7 @@ class LocalDeliveryTest(unittest.TestCase):
             recovered=Automations(self.operations).run(uid,self.ta,aid)
         self.assertEqual(recovered['queued'],2)
         dist=Distribution(self.operations,transport=Mock(return_value={'id':'local-fixture','state':'sent','transport_accepted':True,'real_delivery':False}))
-        first=max(dist.page(uid,self.ta,destination_id=group['id'])['items'],key=lambda job:job['priority'])
+        first=max(dist.page(uid,self.ta,destination_id=group['id'],state='pending')['items'],key=lambda job:job['priority'])
         offer=tenant.collection('offers').document(first['offerId'])
         offer.update({'verifiedAt':now()-timedelta(minutes=45),'resolved_url':first['snapshot']['url']})
         with patch.object(self.operations,'lookup',side_effect=lookup) as verify:

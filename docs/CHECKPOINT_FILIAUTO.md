@@ -1,3 +1,7 @@
+## Correções definitivas do Filiauto (20/11/2026)
+
+Especificação vigente em `FILIAUTO_CORRECOES_DEFINITIVAS.md`. Novo início explícito da automação gerenciada prepara produtos sem aprovação individual e preserva o histórico antigo. A fila manual retoma a preparação ao reconectar e usa as próprias preferências. Operação vertical com atividade, fila e histórico distintos. Landing agora tem prévias por função, fotografias variadas e PNG produzido pelo compositor. Consulte PROGRESSO, PENDENCIAS e TESTES.
+
 ## Landing centralizada e operação em fluxo vertical (20/11/2026)
 
 Landing usa a mesma largura e alinhamento para cabeçalho, demonstração, funcionalidades e planos. Automação e Ofertas manuais empilham controles e fila. O início manual registra um lote durável e o worker prepara em etapas, com pausa, retomada e previsão para até 500 tarefas. A atividade automática indica os produtos da rodada, fila e bloqueios. O diagnóstico do grupo com 140 candidatos está em PROGRESSO. Veja TESTES para a validação em emuladores.

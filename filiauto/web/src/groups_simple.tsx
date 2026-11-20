@@ -8,25 +8,34 @@ type Connection={id:string;name:string;number?:string;provider:string;status:str
 type Eligible={id:string;name:string;simulated:boolean}
 type Identity={name:string;number:string|null;has_photo:boolean;connected:boolean;mode:string}
 
-function GroupRow({root,row,multiple,children}:{root:string;row:Row;multiple:boolean;children:React.ReactNode}){
+export function useGroupIdentity(root:string,id?:string,revision?:string){
  const [identity,setIdentity]=useState<Identity|null>(null)
- const [broken,setBroken]=useState(false)
- const path=root+'/groups/'+row.id
  useEffect(()=>{
+  setIdentity(null)
+  if(!id)return
   let alive=true
-  const update=()=>api<Identity>(path+'/identity').then(value=>{if(alive)setIdentity(value)}).catch(()=>{})
+  const update=()=>api<Identity>(root+'/groups/'+id+'/identity').then(value=>{if(alive)setIdentity(value)}).catch(()=>{})
   update()
-  const timer=window.setInterval(()=>{setBroken(false);update()},30000)
+  const timer=window.setInterval(update,30000)
   return()=>{alive=false;window.clearInterval(timer)}
- },[path,row.revision])
- const name=identity?.name||row.name
+ },[root,id,revision])
+ return identity
+}
+export function GroupAvatar({root,id,name,hasPhoto}:{root:string;id:string;name:string;hasPhoto?:boolean}){
+ const [broken,setBroken]=useState(false)
+ useEffect(()=>setBroken(false),[root,id,hasPhoto])
  const initials=name.trim().split(/\s+/).slice(0,2).map(part=>part.charAt(0)).join('').toUpperCase()
+ return <span className="group-list-avatar" aria-hidden="true">{hasPhoto&&!broken
+  ?<img src={'/api/v1'+root+'/groups/'+id+'/avatar'} alt="" loading="lazy" onError={()=>setBroken(true)}/>
+  :initials}</span>
+}
+function GroupRow({root,row,multiple,children}:{root:string;row:Row;multiple:boolean;children:React.ReactNode}){
+ const identity=useGroupIdentity(root,row.id,row.revision)
+ const name=identity?.name||row.name
  const mode=identity?.mode
  const status=mode==='automated'?'Automação ativa':mode==='manual'?'Envio manual ativo':mode==='conflict'?'Selecione um modo':'Parado'
  return <article className="group-list-row">
-  <span className="group-list-avatar" aria-hidden="true">{identity?.has_photo&&!broken
-   ?<img src={'/api/v1'+path+'/avatar'} alt="" loading="lazy" onError={()=>setBroken(true)}/>
-   :initials}</span>
+  <GroupAvatar root={root} id={row.id} name={name} hasPhoto={identity?.has_photo}/>
   <div><strong>{name}</strong><small>{status}{row.channel==='simulation'?' · Demonstração':identity?.connected?' · WhatsApp conectado':''}</small>
    {multiple&&identity?.number&&<small>{identity.number}</small>}
   </div>

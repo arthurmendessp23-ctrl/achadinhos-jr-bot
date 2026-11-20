@@ -154,11 +154,12 @@ class Automations:
                         jobs=self.db.collection('distributionJobs')
                         for field,value in [('tenantId',tid),('destinationId',did),('offerId',oid)]:
                             jobs=jobs.where(filter=firestore.FieldFilter(field,'==',value))
-                        if jobs.where(filter=firestore.FieldFilter('state','in',['review','pending','running'])).limit(1).get():
+                        target=Destinations(self.op).get(uid,tid,did)
+                        states=['pending','running'] if target.get('operationMode')=='automated' and not config['require_review'] else ['review','pending','running']
+                        if jobs.where(filter=firestore.FieldFilter('state','in',states)).limit(1).get():
                             result['duplicates']+=1
                             note('Oferta já registrada na fila')
                             continue
-                        target=Destinations(self.op).get(uid,tid,did)
                         candidate_offer={**item,'resolved_url':item.get('product_url')}
                         previous=tenant.collection('destinations').document(did).collection('productPublications').document(publication_key(candidate_offer)).get().to_dict()
                         # Only eliminate repeats that are blocked independently of a fresh lookup.

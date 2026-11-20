@@ -1,3 +1,10 @@
+## Correções definitivas do Filiauto (20/11/2026)
+
+- 35 testes de distribuição, automação gerenciada, Garimpo e políticas passaram. Verificado que reativar explicitamente uma rotina antiga cria tarefas pendentes sem liberar registros anteriores em revisão.
+- Sete verificações locais executadas na sequência, incluindo reconexão durante a preparação de lote, isolamento da demonstração e geração de PNG. Dois testes da demonstração foram reexecutados após mudar a preparação para pacotes de até dez links e passaram.
+- Build TypeScript/Vite aprovado com o PNG da landing. As consultas e os transportes dos testes foram simulados.
+- Jornada completa no Chrome aprovada. Incluiu demonstração isolada, leitura após recarga, publicação simulada, geração e download de PNG, imagem da landing decodificada em 1080 × 1080, operações empilhadas, login, ofertas e Resultados em desktop e celular.
+
 ## Operação vertical, lote e alinhamento da landing (20/11/2026)
 
 - 28 testes de fila, transporte local simulado, automações e segurança passaram em Docker. As verificações finais cobriram lote persistente com uma oferta removida, pausa antes do despacho, retomada, Enviar agora, ativação com critérios salvos e previsão após meia-noite em uma janela noturna. Total de 29 testes distintos.

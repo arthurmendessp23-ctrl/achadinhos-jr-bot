@@ -78,7 +78,7 @@ class Groups:
                 'prepared': data.offer_mode=='queue' and data.prepared,
             })
         if data.enabled and data.prepared:raise ValueError('Escolha apenas um modo de envio para este grupo.')
-        if data.start==data.end or data.minimum_cents>data.maximum_cents:raise ValueError('Revise os horários e a faixa de preço.')
+        if data.start==data.end or (data.manual_start and data.manual_start==data.manual_end) or data.minimum_cents>data.maximum_cents:raise ValueError('Revise os horários e a faixa de preço.')
         collect=data.enabled if data.collect is None else data.collect
         split=data.offer_mode=='separate'
         if (data.enabled or collect or data.prepared or data.local_sending) and not data.consent:raise ValueError('Confirme a autorização das rotinas deste grupo.')
@@ -166,7 +166,7 @@ class Groups:
                 minimum_rate_percent=data.minimum_rate_percent,minimum_discount_percent=data.minimum_discount_percent,order=data.order,
                 automatic=collect,interval_minutes=max(15,data.interval_minutes),daily_requests=min(20,features['limits'].get('scout_requests_day',20)))
             automation=models.Automation(name=data.name,source='scout',scout_profile_id=pid,destination_ids=[did],enabled=data.enabled,
-                consent=data.consent,require_review=data.approval,art=data.image and not split,interval_minutes=max(15,data.interval_minutes),daily_tasks=data.daily_limit)
+                consent=data.consent,require_review=data.approval and not split,art=data.image and not split,interval_minutes=max(15,data.interval_minutes),daily_tasks=data.daily_limit)
             library=models.Automation(name=data.name[:95]+' · ofertas preparadas',source='library',destination_ids=[did],niches=[data.niche],enabled=data.prepared,
                 consent=data.consent,require_review=data.approval and not split,art=data.image and not split,interval_minutes=max(15,data.manual_interval_minutes or data.interval_minutes),daily_tasks=data.daily_limit)
             # All reads precede all writes; no partially configured group becomes executable.
@@ -217,6 +217,7 @@ class Groups:
             result={'id':did,'revision':group['revision'],'groupConfig':config,'operationMode':'manual'}
         else:
             data=GroupInput(**{**config,'offer_mode':'separate','enabled':operation.mode=='automated',
+                'approval':False if operation.mode=='automated' else config.get('approval',False),
                 'collect':operation.mode=='automated','prepared':operation.mode=='manual' and operation.continuous,
                 'automation_configured':config.get('automation_configured') or operation.mode=='automated',
                 'consent':config.get('consent') or group['channel']=='simulation','expected_revision':operation.expected_revision})
