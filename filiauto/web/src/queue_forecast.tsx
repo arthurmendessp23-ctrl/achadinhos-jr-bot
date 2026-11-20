@@ -1,0 +1,56 @@
+import {useEffect, useState} from 'react'
+import './queue_forecast.css'
+
+export type Schedule = {
+  server_time: string
+  timezone: string
+  status: string
+  interval_minutes: number
+  slots: Record<string, string>
+  next_id: string | null
+  advance_ids: string[]
+}
+
+const states: Record<string,string> = {
+  paused: 'Envio pausado',
+  disconnected: 'WhatsApp desconectado ou envio sem autorização',
+  sending: 'Enviando oferta…',
+  waiting_transport: 'Aguardando liberação da tentativa anterior',
+  empty: 'Aguardando produtos',
+  approval: 'Aguardando aprovação',
+  window: 'Aguardando horário permitido ou limite diário',
+}
+
+export function predictedTime(slot:string, timezone:string, serverTime:string) {
+  const time=new Date(slot)
+  const dateFormat=new Intl.DateTimeFormat('pt-BR',{timeZone:timezone,day:'2-digit',month:'2-digit'})
+  const day=dateFormat.format(time)
+  const hour=time.toLocaleTimeString('pt-BR',{timeZone:timezone,hour:'2-digit',minute:'2-digit',second:'2-digit'})
+  return day===dateFormat.format(new Date(serverTime))?`às ${hour}`:`${day} às ${hour}`
+}
+
+export function QueueForecast({schedule, offset}:{schedule:Schedule;offset:number}){
+  const [clock,setClock]=useState(Date.now)
+  const next=schedule.next_id && schedule.slots[schedule.next_id]
+  useEffect(()=>{
+    if(!next||schedule.status!=='scheduled')return
+    setClock(Date.now())
+    const ticker=window.setInterval(()=>setClock(Date.now()),1000)
+    return()=>window.clearInterval(ticker)
+  },[next,schedule.status])
+  const remaining=next?Math.max(0,Math.ceil((Date.parse(next)-clock-offset)/1000)):0
+  if(schedule.status!=='scheduled'||!next) {
+    return <div className="queue-forecast"><p role="status">{states[schedule.status]||states.empty}</p></div>
+  }
+  const display=[Math.floor(remaining/3600),Math.floor(remaining/60)%60,remaining%60]
+    .map(value=>String(value).padStart(2,'0')).join(':')
+  return <div className="queue-forecast">
+    {remaining>0 ? <>
+      <span>Próxima oferta prevista em</span>
+      <strong role="timer">{display}</strong>
+      <progress aria-label="Intervalo até a próxima oferta" max={schedule.interval_minutes*60}
+        value={Math.max(0,schedule.interval_minutes*60-remaining)}/>
+    </>:<p role="status">Aguardando execução da próxima oferta…</p>}
+    <small>Intervalo de {schedule.interval_minutes} minutos</small>
+  </div>
+}

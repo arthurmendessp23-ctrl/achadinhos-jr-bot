@@ -3,6 +3,7 @@ import base64
 from io import BytesIO
 from datetime import timedelta
 import unittest
+from unittest.mock import patch
 from PIL import Image
 from google.cloud import firestore
 from tests import test_platform as h
@@ -59,6 +60,30 @@ class WebWhatsAppTest(unittest.TestCase):
         self.assertFalse(saved['simulated'])
         with self.assertRaises(ValueError):groups.save(self.a['localId'],self.ta,data.model_copy(update={'external_id':'999999999@g.us'}))
         with self.assertRaises(ValueError):groups.save(self.a['localId'],self.ta,data.model_copy(update={'enabled':True,'consent':True,'expected_revision':saved['revision']}),saved['id'])
+
+    def test_group_avatar_is_private_and_tracks_synced_name(self):
+        conn=self.connect()
+        group_id='123456789@g.us'
+        url='https://pps.whatsapp.net/picture?fixture=1'
+        self.event(conn,state='connected',groups=[{'id':group_id,'name':'Nome sincronizado'}],photos={group_id:url})
+        saved=Groups(self.operations).save(self.a['localId'],self.ta,GroupInput(connection_id=conn['id'],external_id=group_id,name='Nome anterior',niche='Casa'))
+        root='/workspaces/'+self.ta
+        destination=root+'/groups/'+saved['id']
+        identity=self.call(destination+'/identity',method='GET')
+        self.assertEqual(identity.json()['name'],'Nome sincronizado')
+        self.assertTrue(identity.json()['has_photo'])
+        self.assertNotIn(url,self.call(root+'/whatsapp-web/'+conn['id'],method='GET').text)
+        with patch('server.group_photos.fetch_cdn_image',return_value=self.image()) as fetch:
+            thumbnail=self.call(destination+'/avatar',method='GET')
+            self.assertEqual(thumbnail.status_code,200)
+            self.assertIn('no-store',thumbnail.headers['cache-control'])
+            self.assertEqual(thumbnail.headers['content-type'],'image/png')
+            fetch.assert_called_once()
+            denied=self.call('/workspaces/'+self.tb+'/groups/'+saved['id']+'/avatar',method='GET')
+            self.assertEqual(denied.status_code,404)
+            self.event(conn,state='connected',groups=[{'id':group_id,'name':'Nome sincronizado'}],photos={group_id:'https://whatsapp.net.example.test/private'})
+            self.assertEqual(self.call(destination+'/avatar',method='GET').status_code,404)
+            fetch.assert_called_once()
 
     def test_disconnect_fences_late_events_and_reconnect_keeps_separate_identity(self):
         conn=self.connect();uid=self.a['localId']

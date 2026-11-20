@@ -1,3 +1,7 @@
+## Navegação interna e acompanhamento da fila (20/11/2026)
+
+Cards responsivos nas três áreas de Ofertas manuais e nas navegações equivalentes de Configurações e Integrações. Fila com previsão do servidor, contagem regressiva e antecipação via worker nos dois fluxos. Garimpo em linhas, Meus grupos com identidade privada e landing com demonstração integrada. Consulte PROGRESSO para o diagnóstico dos 140 candidatos e TESTES para as evidências. A validação local não comprova envio real nem consulta de foto em conta pareada.
+
 ## Controles simplificados e landing (20/11/2026)
 
 Modo único por grupo, lote finito ou contínuo em Ofertas manuais, preferências recolhidas na Automação e landing reconstruída. 36 testes, 3 reexecutados, build e navegador passaram com emuladores e grupo demonstrativo. A alegação de superioridade no título requer validação antes de uma publicação comercial.

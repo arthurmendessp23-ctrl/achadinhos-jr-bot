@@ -115,8 +115,9 @@ class LocalDeliveryTest(unittest.TestCase):
         Groups(self.operations).save(uid,self.ta,config,group['id'])
         nodes = [node(12,sales=10),node(13,sales=50),node(14,sales=900,commissionRate='0.01')]
 
-        def lookup(_uid,_tid,url):
+        def lookup(_uid,_tid,url,*,catalogue_url,include_photo=True):
             product = next(value for value in nodes if value['offerLink']==url)
+            self.assertEqual(catalogue_url,'https://shopee.com.br/product/1/'+str(product['itemId']))
             snapshot = {**candidate(product),'source':'shopee','photo_asset':None,'verifiedAt':now()}
             sid = uuid4().hex
             self.repo.db.collection('tenants').document(self.ta).collection('productSnapshots').document(sid).set(snapshot)
@@ -129,6 +130,23 @@ class LocalDeliveryTest(unittest.TestCase):
         self.assertEqual(process['queued'],2)
         ordered = sorted(tasks,key=lambda job:-job['priority'])
         self.assertEqual([job['snapshot']['sales'] for job in ordered],[50,10])
+        tenant=self.repo.db.collection('tenants').document(self.ta)
+        for result in tenant.collection('scoutCandidates').stream():
+            result.reference.update({'profileRevision':'historical'})
+        for job in tasks:self.repo.db.collection('distributionJobs').document(job['id']).delete()
+        with patch('server.scout.Scout.search',side_effect=ValueError('Consulta temporariamente indisponível')):
+            recovered=Automations(self.operations).run(uid,self.ta,aid)
+        self.assertEqual(recovered['queued'],2)
+        dist=Distribution(self.operations,transport=Mock(return_value={'id':'local-fixture','state':'sent','transport_accepted':True,'real_delivery':False}))
+        first=max(dist.page(uid,self.ta,destination_id=group['id'])['items'],key=lambda job:job['priority'])
+        offer=tenant.collection('offers').document(first['offerId'])
+        offer.update({'verifiedAt':now()-timedelta(minutes=45),'resolved_url':first['snapshot']['url']})
+        with patch.object(self.operations,'lookup',side_effect=lookup) as verify:
+            self.assertTrue(dist.tick(tenant_id=self.ta,actor=uid))
+            self.assertFalse(verify.call_args.kwargs['include_photo'])
+        self.assertEqual(dist.job(uid,self.ta,first['id'])['state'],'pending')
+        self.assertTrue(dist.tick(tenant_id=self.ta,actor=uid))
+        self.assertEqual(dist.job(uid,self.ta,first['id'])['state'],'sent')
 
     def test_fenced_dispatch_receipt_and_no_duplicate(self):
         uid,conn,group,oid=self.fixture();commands=[]
@@ -170,7 +188,7 @@ class LocalDeliveryTest(unittest.TestCase):
         uid,conn,group,oid=self.fixture()
         data=GroupInput(**{**group['groupConfig'],'prepared':True,'expected_revision':group['revision']})
         Groups(self.operations).save(uid,self.ta,data,group['id'])
-        dist=Distribution(self.operations,transport=lambda job:({'state':'sent','real_delivery':False} if prepare(self.operations,job) else None))
+        dist=Distribution(self.operations,transport=lambda job:({'state':'sent','real_delivery':False,'transport_accepted':True} if prepare(self.operations,job) else None))
         dist.set_control(uid,self.ta,False)
         aid=key('group-prepared:'+group['id'])[:32]
         result=Automations(self.operations).run(uid,self.ta,aid)

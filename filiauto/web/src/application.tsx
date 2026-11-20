@@ -158,7 +158,7 @@ export default function Application() {
         {section === 'admin' && <section className="panel"><h2>Administração global</h2><p>Clientes, planos e configurações da plataforma ficam em um ambiente próprio.</p><a className="primary inline" href="/admin">Abrir administração</a></section>}
         {workspace && section === 'integrations' && <SettingsSimple key={workspace.tenant_id+'integrations'} workspace={workspace} status={platform} refresh={refresh}/>}
         {workspace && section === 'brand' && <SettingsSimple key={workspace.tenant_id+'settings'} workspace={workspace} status={platform} refresh={refresh} scope="settings" initial="brand"/>}
-        {workspace&&section==='scout'&&policy?.scout&&<ScoutPanel key={workspace.tenant_id} workspace={workspace} onEdit={()=>{setEditing(null);navigate('offers');refreshOffers()}} onArt={offer=>{setEditing(offer);setSection('studio')}}/>}
+        {workspace&&section==='scout'&&policy?.scout&&<ScoutPanel key={workspace.tenant_id} workspace={workspace} onArt={offer=>{setEditing(offer);setSection('studio')}}/>}
         {workspace&&section==='destinations'&&policy?.destinations&&<GroupsSimple key={workspace.tenant_id} workspace={workspace}/>}
         {workspace&&section==='private_bot'&&workspace.role==='owner'&&policy?.private_bot&&<PrivateBotPanel key={workspace.tenant_id} workspace={workspace}/>}
         {section==='support'&&<section className="panel"><h2>Precisa de ajuda?</h2><SupportContact/></section>}

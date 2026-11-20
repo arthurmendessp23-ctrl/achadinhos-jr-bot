@@ -1,3 +1,11 @@
+## Navegação interna, previsão e identidade de grupos (20/11/2026)
+
+- Docker e emuladores: 41 testes dirigidos na primeira rodada. Revalidação passou para transporte local simulado, exclusividade entre modos, reaproveitamento dos candidatos, preço vencido, antecipação sob concorrência e recálculo do intervalo após o aceite. Os seis testes de WhatsApp Web tiveram resultado aprovado após reexecução direcionada para alinhar asserções às respostas de privacidade da aplicação (`no-store` e 404 entre operações).
+- Chrome em 1440 e 390 px: três cards de Ofertas com alternância e seleção acessível, landing com navegação demonstrativa, leitura em lote, edição, manutenção do link original, recarga, publicação simulada e Resultados.
+- Build TypeScript/Vite e `node --check` do gateway aprovados. Backend, frontend, worker e emuladores saudáveis após a restauração do worker.
+- Os 13 testes de regressão da especificação definitiva e dos adaptadores também passaram, incluindo permissões, preservação de links e semântica de preços da mensagem padrão.
+- Fotos, catálogo e transporte verificados com dados sintéticos. Nenhum envio externo realizado.
+
 ## Controles simplificados e landing (20/11/2026)
 
 36 testes direcionados em Docker (entrega local, fila, automação, garimpo e leitura); 3 reexecutados após o ajuste de origem. A troca concorrente com revisão desatualizada foi recusada e a troca com tarefa em curso foi bloqueada. As filas foram preservadas. Build TypeScript/Vite e check_operating.py --app-only passaram com grupo demonstrativo, desktop/mobile e preferência de movimento reduzido. Nenhum disparo externo foi iniciado pela validação.

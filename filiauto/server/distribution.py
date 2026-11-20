@@ -1,10 +1,11 @@
 """Durable simulated and local distribution. Transport acceptance is not delivery."""
 from datetime import timedelta
-from .group_operation import permits
+from zoneinfo import ZoneInfo
+from .group_operation import permits,visible_mode
 import secrets
 from google.cloud import firestore
 from . import models
-from .destinations import Destinations,message,open_window
+from .destinations import Destinations,message,open_window,workflow_settings
 from .operations import identifier
 from .repository import now,key,AccessDenied
 from .local_delivery import allowed
@@ -30,6 +31,18 @@ def repeat_allowed(previous,offer,destination):
 
 def simulate_transport(job):
     return {'id':'sim-'+job['id'],'state':'simulated','real_delivery':False}
+
+
+def forecast_slot(earliest, expires, rules, timezone, usage):
+    current=earliest
+    limit=min(expires,earliest+timedelta(days=7))
+    while current<limit:
+        local=current.astimezone(timezone)
+        day=local.date().isoformat()
+        if open_window(rules.get('windows',[]),local) and usage(day)<rules['daily_limit']:
+            return current
+        current=current.replace(second=0,microsecond=0)+timedelta(minutes=1)
+    return None
 
 
 class Distribution:
@@ -262,6 +275,142 @@ class Distribution:
         rows=list(query.limit(21).stream())
         # No credentials, recipient numbers or provider response bodies are persisted here.
         return {'items':[{'id':r.id,**r.to_dict()} for r in rows[:20] if not legacy_review or not r.to_dict().get('workflow')],'next_cursor':rows[19].id if len(rows)>20 else None}
+    @staticmethod
+    def paused(control,destination,job):
+        manual=not job.get('automationId')
+        released=manual and job.get('manualReleased')
+        override=released and (control.get('manualOverride') or
+            bool(destination.get('operationRun') and destination['operationRun']==job.get('manualReleaseKey')))
+        return bool((control.get('paused',True) and not override) or
+                    (manual and (destination.get('manualPaused') or
+                     ('operationMode' not in destination and control.get('manualOnlyReleased') and not released))))
+    def schedule(self,uid,tid,did,workflow):
+        tenant=self.tenant(uid,tid)
+        destination=self.dest.get(uid,tid,did)
+        rules=workflow_settings(destination,workflow)
+        current=now()
+        interval=timedelta(minutes=rules['interval_minutes'])
+        timezone=ZoneInfo(rules['timezone'])
+        output={'server_time':current,'interval_minutes':rules['interval_minutes'],'timezone':rules['timezone'],
+                'status':'empty','slots':{},'next_id':None,'advance_ids':[]}
+        if visible_mode(self.db,tid,did,destination)!=workflow:return {**output,'status':'paused'}
+        if not allowed(self.op,uid,tid,destination):return {**output,'status':'disconnected'}
+        group=tenant.collection('destinations').document(did)
+        lane=group.collection('settings').document('dispatch').get().to_dict() or {}
+        if lane.get('leaseUntil',current)>current:
+            running=self.db.collection('distributionJobs').document(lane['jobId']).get().to_dict() or {}
+            return {**output,'status':'sending' if running.get('state')=='running' else 'waiting_transport'}
+        control=tenant.collection('settings').document('distribution').get().to_dict() or {}
+        root=self.db.collection('distributionJobs')
+        for field,value in [('tenantId',tid),('destinationId',did),('workflow',workflow)]:
+            root=root.where(filter=firestore.FieldFilter(field,'==',value))
+        pending=root.where(filter=firestore.FieldFilter('state','==','pending')).order_by('dueAt').order_by('priority',direction='DESCENDING').limit(30).get()
+        review=root.where(filter=firestore.FieldFilter('state','==','review')).limit(1).get()
+        days={}
+        def daily(day):
+            if day not in days:days[day]=group.collection('usage').document(day).get().to_dict() or {}
+            return days[day]
+        consumed={}
+        def usage(day):return daily(day).get('count',0)+consumed.get(day,0)
+        today=current.astimezone(timezone).date().isoformat()
+        last=lane.get('confirmedAt') or daily(today).get('lastAt')
+        earliest=max(current,last+interval) if last else current
+        may_advance=(earliest<=current and open_window(rules.get('windows',[]),current.astimezone(timezone))
+                     and usage(today)<rules['daily_limit'])
+        output['status']='approval' if review else 'empty'
+        for row in pending:
+            job=row.to_dict()
+            if not permits(destination,job) or not self.destination_matches(job,destination):continue
+            if self.paused(control,destination,job):
+                if not output['slots']:output['status']='paused'
+                continue
+            try:self.automation_guard(uid,tid,job.get('automationId'))
+            except AccessDenied:continue
+            expiry=job.get('expiresAt',current)
+            if expiry<=current:continue
+            if may_advance and not job.get('dispatchAttemptedAt'):
+                output['advance_ids'].append(row.id)
+            slot=forecast_slot(max(earliest,job['dueAt']),expiry,rules,timezone,usage)
+            if slot is None:
+                if not output['slots']:output['status']='window'
+                continue
+            output['slots'][row.id]=slot
+            if output['next_id'] is None:
+                output['next_id']=row.id
+                output['status']='scheduled' if open_window(rules.get('windows',[]),current.astimezone(timezone)) and usage(today)<rules['daily_limit'] else 'window'
+            day=slot.astimezone(timezone).date().isoformat()
+            consumed[day]=consumed.get(day,0)+1
+            earliest=slot+interval
+        return output
+    def expedite(self,uid,tid,jid):
+        tenant=self.tenant(uid,tid,True,owner=True)
+        self.p.actor_active(uid)
+        ref=self.db.collection('distributionJobs').document(identifier(jid))
+        @firestore.transactional
+        def prioritize(tx):
+            self.tenant(uid,tid,True,owner=True,tx=tx)
+            job=self.job(uid,tid,jid,True,tx)
+            instant=now()
+            if job.get('state')!='pending' or job.get('workflow') not in {'manual','automated'} or job.get('dispatchAttemptedAt') or job['expiresAt']<=instant:
+                raise ValueError('Só é possível antecipar ofertas pendentes e liberadas.')
+            did=job['destinationId']
+            dest=self.dest.get(uid,tid,did,tx)
+            control=tenant.collection('settings').document('distribution').get(transaction=tx).to_dict() or {}
+            if not permits(dest,job) or self.paused(control,dest,job):
+                raise ValueError('Inicie este modo de envio no grupo antes de antecipar uma oferta.')
+            self.automation_guard(uid,tid,job.get('automationId'),tx)
+            if not allowed(self.op,uid,tid,dest,tx):raise ValueError('Conecte o WhatsApp e autorize este grupo.')
+            group=tenant.collection('destinations').document(did)
+            lane=group.collection('settings').document('dispatch').get(transaction=tx).to_dict() or {}
+            if lane.get('leaseUntil',instant)>instant:raise ValueError('Aguarde a publicação em andamento.')
+            offer=tenant.collection('offers').document(job['offerId']).get(transaction=tx).to_dict()
+            check=self.dest.check(uid,tid,did,job['offerId'],at=instant,tx=tx,workflow=job.get('workflow'))
+            if not offer or offer['updatedAt']!=job['offerRevision'] or not self.destination_matches(job,dest) or not check['rules_accepted']:
+                raise ValueError('A oferta ou as regras mudaram. Revise antes de enviar.')
+            if (offer.get('source')=='shopee' and job.get('workflow')!='automated' and
+                    offer.get('verifiedAt',instant-timedelta(days=1))<instant-timedelta(minutes=15)):
+                raise ValueError('Consulta comercial vencida. Revalide a oferta antes de enviar.')
+            if check['timing_reasons']:raise ValueError(check['timing_reasons'][0])
+            previous=group.collection('productPublications').document(publication_key(offer)).get(transaction=tx).to_dict()
+            if not repeat_allowed(previous,offer,dest):raise ValueError('Produto já publicado ou com resultado incerto.')
+            waiting=self.db.collection('distributionJobs')
+            for field,value in [('tenantId',tid),('destinationId',did),('workflow',job.get('workflow')),('state','pending')]:
+                waiting=waiting.where(filter=firestore.FieldFilter(field,'==',value))
+            first=next(iter(waiting.order_by('dueAt').limit(1).stream(transaction=tx)),None)
+            due=min(instant,first.to_dict()['dueAt'] if first else instant)
+            tx.update(ref,{'dueAt':due-timedelta(microseconds=1),'priority':100,'expeditedAt':instant})
+        prioritize(self.db.transaction())
+        return {'state':'pending'}
+    def refresh_queued_price(self,ref,job):
+        uid,tid=job['actor'],job['tenantId']
+        offer_ref=self.db.collection('tenants').document(tid).collection('offers').document(job['offerId'])
+        original=offer_ref.get().to_dict() or {}
+        terms=('price_cents','maximum_price_cents','rate_percent','commission_cents','discount_percent')
+        verified=None
+        try:
+            self.p.actor_active(uid)
+            self.automation_guard(uid,tid,job.get('automationId'))
+            fresh=self.op.lookup(uid,tid,original['url'],catalogue_url=original.get('resolved_url'),include_photo=False)
+            if (publication_key(fresh)==publication_key(original) and not (original.get('conditions') or {}).get('confirmed')
+                    and all(fresh.get(k)==original.get(k) for k in terms)):
+                verified=fresh['verifiedAt']
+        except (KeyError,ValueError,AccessDenied):
+            pass
+        @firestore.transactional
+        def confirm(tx):
+            self.tenant(uid,tid,True,tx=tx)
+            self.automation_guard(uid,tid,job.get('automationId'),tx)
+            current=ref.get(transaction=tx).to_dict() or {}
+            offer=offer_ref.get(transaction=tx).to_dict() or {}
+            if (current.get('state')!='pending' or current.get('fence')!=job['fence'] or
+                    offer.get('updatedAt')!=job['offerRevision']):return
+            if verified:
+                tx.update(offer_ref,{'verifiedAt':verified})
+                tx.update(ref,{'dueAt':job['dueAt']})
+            else:
+                tx.update(ref,{'state':'review','error':'Os dados comerciais mudaram ou não puderam ser confirmados. Revise a oferta.'})
+        try:confirm(self.db.transaction())
+        except AccessDenied:pass
     def enqueue(self,uid,tid,data,*,guard=None,automation_id=None):
         tenant=self.tenant(uid,tid,True)
         did=identifier(data.destination_id);oid=identifier(data.offer_id)
@@ -436,23 +585,36 @@ class Distribution:
                     tx.update(ref,{'dueAt':now()+timedelta(minutes=1),'blocked':'Envio manual pausado neste grupo.'});return None
                 check=self.dest.check(uid,tid,job['destinationId'],job['offerId'],tx=tx,workflow=job.get('workflow'))
                 offer=tenant.collection('offers').document(job['offerId']).get(transaction=tx).to_dict()
-                publication=tenant.collection('destinations').document(job['destinationId']).collection('productPublications').document(publication_key(offer))
-                last=publication.get(transaction=tx).to_dict()
-                if not repeat_allowed(last,offer,dest):
-                    tx.update(ref,{'state':'review','error':'Repetição bloqueada: exige mudança relevante de preço verificada e limite configurado. Resultado incerto também impede repetição.'});return None
-                if offer.get('source')=='shopee' and offer.get('verifiedAt',now()-timedelta(days=1))<now()-timedelta(minutes=15):
-                    tx.update(ref,{'state':'review','error':'Consulta comercial vencida. Revalide a oferta no editor antes de aprovar novamente.'});return None
+                group=tenant.collection('destinations').document(job['destinationId'])
+                lane_ref=group.collection('settings').document('dispatch')
+                lane=lane_ref.get(transaction=tx).to_dict() or {}
                 if not allowed(self.op,uid,tid,dest,tx) or not check['rules_accepted'] or not self.destination_matches(job,dest) or offer['updatedAt']!=job['offerRevision']:
                     tx.update(ref,{'state':'review','error':'Oferta, regras ou capacidade mudaram. Revisão necessária.'});return None
-                if check['timing_reasons']:tx.update(ref,{'dueAt':now()+timedelta(minutes=1),'blocked':'; '.join(check['timing_reasons'])});return None
+                instant=now()
+                if lane.get('leaseUntil',instant)>instant:
+                    tx.update(ref,{'dueAt':min(lane['leaseUntil'],instant+timedelta(seconds=10))})
+                    return None
+                if check['timing_reasons']:tx.update(ref,{'dueAt':instant+timedelta(seconds=10),'blocked':'; '.join(check['timing_reasons'])});return None
+                publication=group.collection('productPublications').document(publication_key(offer))
+                last=publication.get(transaction=tx).to_dict()
+                stale=offer.get('source')=='shopee' and offer.get('verifiedAt',now()-timedelta(days=1))<now()-timedelta(minutes=15)
+                if stale and job.get('workflow')=='automated':
+                    tx.update(ref,{'dueAt':instant+timedelta(minutes=2)})
+                    return {**job,'refresh_price':True}
+                if not repeat_allowed(last,offer,dest):
+                    tx.update(ref,{'state':'review','error':'Repetição bloqueada: exige mudança relevante de preço verificada e limite configurado. Resultado incerto também impede repetição.'});return None
+                if stale:
+                    tx.update(ref,{'state':'review','error':'Consulta comercial vencida. Revalide a oferta no editor antes de aprovar novamente.'});return None
                 if job['request']['art'] and not job.get('mediaId'):
                     # Art preparation happens outside this transaction and never dispatches.
                     return {'id':row.id,**job,'prepare_art':True}
-                usage=tenant.collection('destinations').document(job['destinationId']).collection('usage').document(check['date_key'])
+                usage=group.collection('usage').document(check['date_key'])
                 previous=usage.get(transaction=tx).to_dict() or {}
+                lease_until=instant+timedelta(minutes=2)
                 tx.set(publication,{'state':'running','jobId':row.id,'fence':token,'previous':last,'price_cents':offer['price_cents']})
-                tx.set(usage,{'count':previous.get('count',0)+1,'lastAt':now(),'simulated':dest['channel']=='simulation'})
-                tx.update(ref,{'state':'running','fence':token,'leaseUntil':now()+timedelta(minutes=2),'attempts':job.get('attempts',0)+1,'blocked':firestore.DELETE_FIELD})
+                tx.set(usage,{'count':previous.get('count',0)+1,'simulated':dest['channel']=='simulation'},merge=True)
+                tx.set(lane_ref,{'jobId':row.id,'fence':token,'leaseUntil':lease_until},merge=True)
+                tx.update(ref,{'state':'running','fence':token,'leaseUntil':lease_until,'attempts':job.get('attempts',0)+1,'blocked':firestore.DELETE_FIELD})
                 return {'id':row.id,**job,'fence':token}
             try:
                 self.p.actor_active(row.to_dict()['actor'])
@@ -465,6 +627,9 @@ class Distribution:
                     if value.get('state')=='pending':tx.update(ref,{'state':'failed','error':'Acesso revogado ou operação suspensa.'})
                 deny(self.db.transaction());continue
             if not job:continue
+            if job.get('refresh_price'):
+                self.refresh_queued_price(ref,job)
+                return True
             if job.get('prepare_art'):
                 try:
                     jid=job.get('artJobId')
@@ -524,11 +689,18 @@ class Distribution:
                         error = 'Pausa ou conteúdo alterados durante a simulação.' if simulated else 'Resultado incerto após alteração de pausa ou conteúdo. Sem repetição automática.'
                         tx.update(ref, {'state': 'review' if simulated else 'unknown', 'error': error})
                         return
-                    publication=self.db.collection('tenants').document(job['tenantId']).collection('destinations').document(job['destinationId']).collection('productPublications').document(publication_key(offer))
+                    group=self.db.collection('tenants').document(job['tenantId']).collection('destinations').document(job['destinationId'])
+                    publication=group.collection('productPublications').document(publication_key(offer))
                     ledger=publication.get(transaction=tx).to_dict() or {}
-                    if ledger.get('jobId')!=row.id or ledger.get('fence')!=token:raise ValueError('Reserva do produto mudou.')
-                    tx.set(publication,{'state':receipt['state'],'price_cents':offer['price_cents'],'verified':offer.get('source')=='shopee','jobId':row.id,'at':now(),'real_delivery':False})
-                    tx.update(ref,{'state':receipt['state'],'receipt':receipt,'completedAt':now(),'real_delivery':False})
+                    lane_ref=group.collection('settings').document('dispatch')
+                    lane=lane_ref.get(transaction=tx).to_dict() or {}
+                    if ledger.get('jobId')!=row.id or ledger.get('fence')!=token or lane.get('fence')!=token:raise ValueError('Reserva da publicação mudou.')
+                    if receipt['state']!='simulated' and (receipt['state']!='sent' or not receipt.get('transport_accepted')):
+                        raise ValueError('O transporte não confirmou a aceitação.')
+                    confirmed=now()
+                    tx.set(lane_ref,{'confirmedAt':confirmed})
+                    tx.set(publication,{'state':receipt['state'],'price_cents':offer['price_cents'],'verified':offer.get('source')=='shopee','jobId':row.id,'at':confirmed,'real_delivery':False})
+                    tx.update(ref,{'state':receipt['state'],'receipt':receipt,'completedAt':confirmed,'real_delivery':False})
                     tx.create(self.db.collection('tenants').document(job['tenantId']).collection('audit').document(),{'actor':job['actor'],'action':'distribution.'+receipt['state'],'resource':row.id,'at':firestore.SERVER_TIMESTAMP})
                 finish(self.db.transaction())
             except (ValueError,AccessDenied,OSError):
@@ -560,6 +732,12 @@ def install(app,current_session):
     @app.get('/api/v1/workspaces/{tid}/distribution')
     def page(tid:str,before:str='',destination_id:str='',state:str=Query('',pattern='^(|pending|review|running|simulated|sent|cancelled|failed|unknown|expired)$'),workflow:str=Query('',pattern='^(|manual|automated|unclassified)$'),session=Depends(current_session)):
         return service().page(session['uid'],tid,before,destination_id,state,workflow)
+    @app.get('/api/v1/workspaces/{tid}/distribution/schedule')
+    def schedule(tid:str,destination_id:str,workflow:str=Query(pattern='^(manual|automated)$'),session=Depends(current_session)):
+        return service().schedule(session['uid'],tid,destination_id,workflow)
+    @app.post('/api/v1/workspaces/{tid}/distribution/{jid}/expedite')
+    def expedite(tid:str,jid:str,session=Depends(current_session)):
+        return service().expedite(session['uid'],tid,jid)
     @app.get('/api/v1/workspaces/{tid}/distribution/{jid}')
     def job(tid:str,jid:str,session=Depends(current_session)):return service().job(session['uid'],tid,jid)
     @app.post('/api/v1/workspaces/{tid}/distribution/{jid}/action')

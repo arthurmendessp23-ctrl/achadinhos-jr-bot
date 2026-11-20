@@ -111,9 +111,13 @@ def image_url(url):
     return parsed
 
 def fetch_image(url, *, redirects=2):
-    parsed=image_url(url);host=parsed.hostname
+    return fetch_cdn_image(url,image_url,redirects=redirects)
+
+
+def fetch_cdn_image(url,validate,*,redirects=0,maximum=5_000_000,timeout=12):
+    parsed=validate(url);host=parsed.hostname
     try:addresses=socket.getaddrinfo(host,443,type=socket.SOCK_STREAM)
-    except OSError:raise ValueError('Não foi possível localizar a CDN da Shopee.') from None
+    except OSError:raise ValueError('Não foi possível localizar a CDN de imagem.') from None
     if not addresses or any(not ipaddress.ip_address(row[4][0]).is_global for row in addresses):
         raise ValueError("Endereço de imagem inválido.")
     import http.client,ssl
@@ -123,7 +127,7 @@ def fetch_image(url, *, redirects=2):
             raw=socket.create_connection((address,443),timeout=self.timeout)
             try:self.sock=ssl.create_default_context().wrap_socket(raw,server_hostname=self.host)
             except Exception:raw.close();raise
-    connection=PinnedConnection(host,timeout=12)
+    connection=PinnedConnection(host,timeout=timeout)
     try:
         path=parsed.path or '/'
         if parsed.query:path+='?'+parsed.query
@@ -131,12 +135,11 @@ def fetch_image(url, *, redirects=2):
         response=connection.getresponse()
         if response.status in {301,302,303,307,308} and redirects and response.getheader('Location'):
             target=urljoin(url,response.getheader('Location'))
-            image_url(target)
             connection.close()
-            return fetch_image(target,redirects=redirects-1)
+            return fetch_cdn_image(target,validate,redirects=redirects-1,maximum=maximum,timeout=timeout)
         if response.status!=200:raise ValueError('A foto não foi disponibilizada pela CDN autorizada.')
-        raw=response.read(5_000_001)
-        if len(raw)>5_000_000:raise ValueError('Imagem excede 5 MB.')
+        raw=response.read(maximum+1)
+        if len(raw)>maximum:raise ValueError('Imagem excede o limite de tamanho.')
         return raw
     except (OSError,http.client.HTTPException):raise ValueError('Não foi possível carregar a foto do produto.') from None
     finally:connection.close()

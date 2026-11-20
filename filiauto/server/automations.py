@@ -3,11 +3,11 @@ from datetime import timedelta
 import secrets
 from google.cloud import firestore
 from . import models
-from .distribution import Distribution
+from .distribution import Distribution,publication_key
 from .group_operation import permits
 from .local_delivery import allowed
 from .destinations import Destinations
-from .scout import Scout,explain
+from .scout import Scout,explain,ranking
 from .presentation import normalized
 from .operations import identifier
 from .repository import now,key,AccessDenied
@@ -100,24 +100,37 @@ class Automations:
                 query=None
             elif config['source']=='scout':
                 if config.get('collectOnRun',True):
-                    found=Scout(self.op).search(uid,tid,config['scout_profile_id'],automatic=True)
-                    result['rejected']+=found.get('rejected',0)
-                    result['invalid']=found.get('invalid',0)
-                    if found.get('rejected'):result['reasons']['Filtros da busca']=found['rejected']
-                    if found.get('invalid'):result['reasons']['Dados incompletos da Shopee']=found['invalid']
+                    try:
+                        found=Scout(self.op).search(uid,tid,config['scout_profile_id'],automatic=True)
+                    except ValueError:
+                        result['errors']+=1
+                        note('Nova busca indisponível; verificando produtos já encontrados')
+                    else:
+                        result['rejected']+=found.get('rejected',0)
+                        result['invalid']=found.get('invalid',0)
+                        if found.get('rejected'):result['reasons']['Filtros da busca']=found['rejected']
+                        if found.get('invalid'):result['reasons']['Dados incompletos da Shopee']=found['invalid']
                 collection=tenant.collection('scoutCandidates')
                 query=collection.where(filter=firestore.FieldFilter('profileId','==',config['scout_profile_id'])).order_by('foundAt',direction='DESCENDING').order_by('__name__')
                 if config.get('rankedSelection'):
                     profile=Scout(self.op).profile(uid,tid,config['scout_profile_id'])
                     query=collection.where(filter=firestore.FieldFilter('profileId','==',config['scout_profile_id'])).where(
-                        filter=firestore.FieldFilter('profileRevision','==',profile['revision'])).order_by('rankScore',direction='DESCENDING').order_by('__name__')
+                        filter=firestore.FieldFilter('niche','==',profile['niche'])).order_by('lastSeenAt',direction='DESCENDING').order_by('__name__')
             else:
                 collection=tenant.collection('offers')
                 query=collection.where(filter=firestore.FieldFilter('status','==','draft')).order_by('updatedAt',direction='DESCENDING').order_by('__name__')
-            if query is not None and cursor:
+            ranked=config.get('rankedSelection') and config['source']=='scout'
+            if query is not None and cursor and not ranked:
                 snap=collection.document(cursor['id'] if isinstance(cursor,dict) else cursor).get()
                 if snap.exists:query=query.start_at(snap) if isinstance(cursor,dict) and (cursor.get('offset') or cursor.get('resume')) else query.start_after(snap)
             rows=list(query.limit(50).stream()) if query is not None else []
+            if ranked:
+                rules=models.ScoutProfile(**{k:profile[k] for k in models.ScoutProfile.model_fields if k in profile})
+                rows.sort(key=lambda row:(-ranking(row.to_dict(),rules.order),row.id))
+                if not isinstance(cursor,dict) or cursor.get('profile_revision')!=profile['revision']:cursor=None
+                if cursor:
+                    position=next((i for i,row in enumerate(rows) if row.id==cursor.get('id')),None)
+                    if position is not None:rows=rows[position+(0 if cursor.get('resume') or cursor.get('offset') else 1):]+rows[:position]
             model=models.Automation(**{k:config[k] for k in models.Automation.model_fields if k in config})
             for row in rows:
                 self.p.actor_active(uid)
@@ -130,6 +143,30 @@ class Automations:
                     if outside_niche:note('Nicho fora das preferências')
                     continue
                 if config['source']=='scout':
+                    if ranked and explain(item,rules)[1]:
+                        result['rejected']+=1
+                        note('Produto fora dos filtros atuais')
+                        continue
+                    if ranked and len(config['destination_ids'])==1:
+                        did=config['destination_ids'][0]
+                        oid=key('scout-auto:'+item['profileId']+':'+item['product_key'])[:32]
+                        jobs=self.db.collection('distributionJobs')
+                        for field,value in [('tenantId',tid),('destinationId',did),('offerId',oid)]:
+                            jobs=jobs.where(filter=firestore.FieldFilter(field,'==',value))
+                        if jobs.where(filter=firestore.FieldFilter('state','in',['review','pending','running'])).limit(1).get():
+                            result['duplicates']+=1
+                            note('Oferta já registrada na fila')
+                            continue
+                        target=Destinations(self.op).get(uid,tid,did)
+                        candidate_offer={**item,'resolved_url':item.get('product_url')}
+                        previous=tenant.collection('destinations').document(did).collection('productPublications').document(publication_key(candidate_offer)).get().to_dict()
+                        # Only eliminate repeats that are blocked independently of a fresh lookup.
+                        if previous and (previous.get('state') in {'running','unknown'} or
+                                         candidate_offer['price_cents']==previous.get('price_cents') or
+                                         target.get('repeat_min_delta_cents') is None and target.get('repeat_min_delta_percent') is None):
+                            result['duplicates']+=1
+                            note('Repetição bloqueada pelas regras do grupo')
+                            continue
                     # Preparing a draft is allowed by this explicit automation consent;
                     # final simulation still waits for review when configured.
                     @firestore.transactional
@@ -171,6 +208,7 @@ class Automations:
                         consumed={'id':row.id,'offset':index+1 if index+1<len(destination_ids) else 0};break
                 if exhausted or result['attempted']>=config['max_per_run']:break
             if len(rows)<50 and consumed and consumed['id']==(rows[-1].id if rows else None) and consumed['offset']==0 and not consumed.get('resume'):consumed=None
+            if ranked and consumed:consumed['profile_revision']=profile['revision']
         except (ValueError,AccessDenied):
             result['errors']+=1
             note('Busca ou operação temporariamente indisponível')

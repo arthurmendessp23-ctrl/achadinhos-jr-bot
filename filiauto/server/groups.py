@@ -257,7 +257,21 @@ class Groups:
 
 
 def install(app,current_session):
+    from fastapi import HTTPException,Response
     def service():return Groups(app.state.operations)
+    def group_connection(uid,tid,group):
+        from .web_whatsapp import WebWhatsApp
+        config=group.get('groupConfig') or {}
+        cid=config.get('connection_id')
+        if group['channel']!='whatsapp_group' or not cid or group.get('status')!='active':return None
+        try:
+            web=WebWhatsApp(app.state.operations)
+            conn=web.ref(uid,tid,cid).get().to_dict() or {}
+            if conn.get('provider')!='whatsapp_web':return None
+            state=web.view(tid,cid,conn,include_qr=True)
+            match=next((row for row in state['groups'] if row['id']==config.get('external_id')==group.get('address')),None)
+            if match:return web.runtime(tid,cid,conn).get('photos',{}).get(match['id']),match['name'],state.get('number')
+        except (AccessDenied,ValueError):return None
     @app.get('/api/v1/workspaces/{tid}/channels/{cid}/eligible-groups')
     def eligible(tid:str,cid:str,session=Depends(current_session)):
         items=service().eligible(session['uid'],tid,cid)
@@ -287,6 +301,26 @@ def install(app,current_session):
             elif (current=='automated' or not group.get('operationRun')) and Distribution(app.state.operations).control(uid,tid).get('paused',True):
                 blocker='Envios pausados na operação.'
         return {'mode':current,'revision':group['revision'],'blocker':blocker}
+    @app.get('/api/v1/workspaces/{tid}/groups/{did}/identity')
+    def identity(tid:str,did:str,session=Depends(current_session)):
+        from .destinations import Destinations
+        uid=session['uid']
+        group=Destinations(app.state.operations).get(uid,tid,did)
+        connection=group_connection(uid,tid,group)
+        return {'name':connection[1] if connection else group['name'],
+                'number':connection[2] if connection else None,'has_photo':bool(connection and connection[0]),
+                'connected':bool(connection),'mode':visible_mode(app.state.operations.db,tid,did,group)}
+    @app.get('/api/v1/workspaces/{tid}/groups/{did}/avatar')
+    def avatar(tid:str,did:str,session=Depends(current_session)):
+        from .destinations import Destinations
+        from .group_photos import group_thumbnail
+        uid=session['uid']
+        group=Destinations(app.state.operations).get(uid,tid,did)
+        connection=group_connection(uid,tid,group)
+        if connection and connection[0]:
+            result=group_thumbnail(tid,connection[0])
+            if result:return Response(result,media_type='image/png',headers={'Cache-Control':'private, no-store'})
+        raise HTTPException(status_code=404,detail='Foto de grupo indisponível.')
     @app.delete('/api/v1/workspaces/{tid}/groups/{did}')
     def remove(tid:str,did:str,session=Depends(current_session)):return service().archive(session['uid'],tid,did)
     @app.get('/api/v1/workspaces/{tid}/groups/{did}/activity')

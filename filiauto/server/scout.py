@@ -293,7 +293,9 @@ class Scout:
                 results.append({'id':ref.id,'offer_id':oid,'status':'existing'});continue
             try:
                 # Re-query at approval time: discovery never proves a current price/photo.
-                fresh=self.op.lookup(uid,tid,item['url'])
+                # The authenticated product feed already binds the IDs to its affiliate link.
+                # Query the canonical address without replacing the original affiliate URL.
+                fresh=self.op.lookup(uid,tid,item['url'],catalogue_url=item.get('product_url'))
                 self.tenant(uid,tid,True)
                 p=self.profile(uid,tid,item['profileId'])
                 if p['revision']!=original_profile['revision']:raise ValueError('O perfil mudou durante a aprovação. Revise os critérios.')

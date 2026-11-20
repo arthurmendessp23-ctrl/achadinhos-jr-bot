@@ -1,10 +1,38 @@
 import {useEffect,useState} from 'react'
 import {api,errorMessage,type Workspace} from './api'
+import './groups_list.css'
 
 type Config={connection_id:string;external_id:string;name:string;niche:string;consent:boolean;local_sending?:boolean;enabled?:boolean;prepared?:boolean;collect?:boolean|null}
 type Row={id:string;name:string;revision:string;channel:string;groupConfig?:Config}
 type Connection={id:string;name:string;number?:string;provider:string;status:string}
 type Eligible={id:string;name:string;simulated:boolean}
+type Identity={name:string;number:string|null;has_photo:boolean;connected:boolean;mode:string}
+
+function GroupRow({root,row,multiple,children}:{root:string;row:Row;multiple:boolean;children:React.ReactNode}){
+ const [identity,setIdentity]=useState<Identity|null>(null)
+ const [broken,setBroken]=useState(false)
+ const path=root+'/groups/'+row.id
+ useEffect(()=>{
+  let alive=true
+  const update=()=>api<Identity>(path+'/identity').then(value=>{if(alive)setIdentity(value)}).catch(()=>{})
+  update()
+  const timer=window.setInterval(()=>{setBroken(false);update()},30000)
+  return()=>{alive=false;window.clearInterval(timer)}
+ },[path,row.revision])
+ const name=identity?.name||row.name
+ const initials=name.trim().split(/\s+/).slice(0,2).map(part=>part.charAt(0)).join('').toUpperCase()
+ const mode=identity?.mode
+ const status=mode==='automated'?'Automação ativa':mode==='manual'?'Envio manual ativo':mode==='conflict'?'Selecione um modo':'Parado'
+ return <article className="group-list-row">
+  <span className="group-list-avatar" aria-hidden="true">{identity?.has_photo&&!broken
+   ?<img src={'/api/v1'+path+'/avatar'} alt="" loading="lazy" onError={()=>setBroken(true)}/>
+   :initials}</span>
+  <div><strong>{name}</strong><small>{status}{row.channel==='simulation'?' · Demonstração':identity?.connected?' · WhatsApp conectado':''}</small>
+   {multiple&&identity?.number&&<small>{identity.number}</small>}
+  </div>
+  <details className="group-list-menu"><summary aria-label={'Ações de '+name}>⋯</summary><div>{children}</div></details>
+ </article>
+}
 
 export function GroupsSimple({workspace}:{workspace:Workspace}){
  const root='/workspaces/'+workspace.tenant_id
@@ -31,7 +59,11 @@ export function GroupsSimple({workspace}:{workspace:Workspace}){
   <div className="section-heading"><h2>Grupos cadastrados</h2>{owner&&<button className="primary" onClick={()=>{setCurrent(null);setEditing({connection_id:new URLSearchParams(location.search).get('connection')||'',external_id:'',name:'',niche:'Variedades',consent:false})}}>Adicionar grupo</button>}</div>
   {notice&&<p role="status" className="feedback">{notice}</p>}
   {!rows.length&&<section className="panel"><p>Nenhum grupo cadastrado.</p><a href="/app?area=integrations">Conectar WhatsApp</a></section>}
-  {rows.map(row=><section className="panel" key={row.id}><div className="section-heading"><strong>{row.name}</strong><small>{row.channel==='simulation'?'Demonstração':connections.find(c=>c.id===row.groupConfig?.connection_id)?.status==='connected'?'WhatsApp conectado':'WhatsApp'}</small></div><div className="row-actions"><a className="secondary inline" href={'/app?area=automations&group='+row.id}>Configurar automação</a>{owner&&row.groupConfig&&<button className="secondary" onClick={()=>{setCurrent(row);setEditing({...row.groupConfig!})}}>Permissões do grupo</button>}{owner&&<button className="text-button" disabled={busy} onClick={()=>{if(confirm('Remover este grupo do Filiauto e pausar seus envios?'))run(async()=>{await api(root+'/groups/'+row.id,'DELETE');setNotice('Grupo removido. O histórico permanece salvo.')})}}>Remover</button>}</div></section>)}
+  {!!rows.length&&<section className="panel group-list">{rows.map(row=><GroupRow root={root} row={row} multiple={connections.filter(c=>c.provider==='whatsapp_web').length>1} key={row.id}>
+   <a className="secondary inline" href={'/app?area=automations&group='+row.id}>Configurar automação</a>
+   {owner&&row.groupConfig&&<button className="secondary" onClick={()=>{setCurrent(row);setEditing({...row.groupConfig!})}}>Permissões do grupo</button>}
+   {owner&&<button className="text-button" disabled={busy} onClick={()=>{if(confirm('Remover este grupo do Filiauto e pausar seus envios?'))run(async()=>{await api(root+'/groups/'+row.id,'DELETE');setNotice('Grupo removido. O histórico permanece salvo.')})}}>Remover</button>}
+  </GroupRow>)}</section>}
   {editing&&<section className="panel"><h2>{current?'Permissões do grupo':'Novo grupo'}</h2><form onSubmit={e=>{e.preventDefault();run(async()=>{
    await api(root+'/groups'+(current?'/'+current.id:''),current?'PUT':'POST',{...editing,expected_revision:current?.revision||null})
    setEditing(null);setNotice('Grupo salvo.')

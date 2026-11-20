@@ -35,7 +35,24 @@ async function inventory(entry) {
   const groups = chats.filter(c=>c.isGroup && /^[0-9-]{5,80}@g\.us$/.test(c.id?._serialized||''))
     .map(c=>({id:c.id._serialized,name:String(c.name||'Grupo sem nome').slice(0,128)}));
     entry.groups=groups.slice(0,500);entry.truncated=groups.length>500;entry.groupsAt=Date.now();entry.inventoryError=false;
+    void portraits(entry);
   }catch(error){entry.inventoryError=true;entry.groups=[];entry.groupsAt=0;throw error;}finally{entry.refreshing=false;}
+}
+async function portraits(entry) {
+  if(entry.portraitsBusy || !entry.groups.length || entry.stopped) return;
+  entry.portraitsBusy=true;
+  const cache=entry.portraits ||= new Map();
+  try {
+    for(let count=0;count<8 && !entry.stopped;count++){
+      const group=entry.groups[(entry.portraitCursor || 0)%entry.groups.length];
+      entry.portraitCursor=(entry.portraitCursor || 0)+1;
+      if(cache.get(group.id)?.until>Date.now()) continue;
+      const url=await entry.client.getProfilePicUrl(group.id).catch(()=>null);
+      if(cache.size>=120) cache.delete(cache.keys().next().value);
+      cache.set(group.id,{url:typeof url==='string' && url.length<=1400?url:null,until:Date.now()+60*60*1000});
+    }
+    if(!entry.stopped) state(entry);
+  }finally{entry.portraitsBusy=false;}
 }
 async function number(client) {
   const wid=client.info?.wid?._serialized||'';
@@ -45,7 +62,8 @@ async function number(client) {
 }
 function state(entry,value={}) {
   if(entry.stopped)return;
-  emit(entry.key,entry.revision,{state:entry.ready?'connected':'connecting',number:entry.number||null,groups:Date.now()-(entry.groupsAt||0)<120000?entry.groups||[]:[],truncated:entry.truncated||false,inventory_error:!!entry.inventoryError,...value});
+  const photos=Object.fromEntries([...(entry.portraits || [])].filter(([,photo])=>photo.url && photo.until>Date.now()).map(([id,photo])=>[id,photo.url]));
+  emit(entry.key,entry.revision,{state:entry.ready?'connected':'connecting',number:entry.number||null,groups:Date.now()-(entry.groupsAt||0)<120000?entry.groups||[]:[],photos,truncated:entry.truncated||false,inventory_error:!!entry.inventoryError,...value});
 }
 async function close(key,revision,logout=false) {
   const entry=clients.get(key);

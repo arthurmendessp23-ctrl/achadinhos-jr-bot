@@ -2,6 +2,7 @@ import {useEffect,useRef,useState} from 'react'
 import {api,errorMessage,money,type Offer,type Workspace} from './api'
 import {draftPayload} from './operational'
 import {Icon,ProductPhoto} from './ui'
+import {QueueForecast,predictedTime,type Schedule} from './queue_forecast'
 import {ScoutFilters,scoutOrderLabel,type ScoutCriteria,emptyScoutCriteria,scoutPayload} from './scout_filters'
 
 type Row={origin?:string;niche?:string;id:string;url:string;state:string;fence:string;error?:string;product:Offer|null}
@@ -27,6 +28,7 @@ function ProductRow({row,workspace,reload}:{row:Row;workspace:Workspace;reload:(
 export function OffersOperating({workspace,initialLink='',initialTab='products',automation=false}:{workspace:Workspace;initialLink?:string;initialTab?:string;automation?:boolean}){
  const root='/workspaces/'+workspace.tenant_id,[links,setLinks]=useState(initialLink),[rows,setRows]=useState<Row[]>([]),[cursor,setCursor]=useState<string|null>(null),[groups,setGroups]=useState<Group[]>([]),[group,setGroup]=useState(new URLSearchParams(location.search).get('group')||sessionStorage.getItem('filiauto-group-'+workspace.tenant_id)||''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[jobs,setJobs]=useState<Job[]>([]),[jobCursor,setJobCursor]=useState<string|null>(null),[count,setCount]=useState(1),[tab,setTab]=useState(initialTab),[editing,setEditing]=useState<Job|null>(null)
  const [operation,setOperation]=useState<{mode:string;revision:string;blocker?:string|null}|null>(null)
+ const [forecast,setForecast]=useState<{group:string;schedule:Schedule;offset:number}|null>(null)
  const [preferencesOpen,setPreferencesOpen]=useState(false),[continuous,setContinuous]=useState(false)
  const [approval,setApproval]=useState(false),[photo,setPhoto]=useState(false),[daily,setDaily]=useState(10),[template,setTemplate]=useState(''),[criteria,setCriteria]=useState<ScoutCriteria>(emptyScoutCriteria),[interval,setIntervalMinutes]=useState(30),[start,setStart]=useState('08:00'),[end,setEnd]=useState('22:00')
  const [legacy,setLegacy]=useState<Job[]>([])
@@ -37,7 +39,9 @@ export function OffersOperating({workspace,initialLink='',initialTab='products',
  const active=operation?.mode===(automation?'automated':'manual')
  const statusText=operation?.blocker||(operation?.mode==='automated'?'Automação em andamento':operation?.mode==='manual'?'Envio manual em andamento':operation?.mode==='conflict'?'Escolha um modo para retomar':'Parado')
  const workflow=automation?'automated':'manual'
- const pending=jobs.filter(waiting).sort((a,b)=>b.priority-a.priority)
+ const schedule=forecast?.group===group?forecast.schedule:null
+ const bySchedule=(a:Job,b:Job)=>(schedule?.slots[a.id]||'~').localeCompare(schedule?.slots[b.id]||'~')||b.priority-a.priority
+ const pending=jobs.filter(waiting).sort(bySchedule)
  const prepared=rows.filter(row=>row.state==='ready'&&row.product&&row.origin!=='auto_scout')
  const [rejections,setRejections]=useState<{index:number;url:string;reason:string}[]>([])
  const batchKey=useRef(crypto.randomUUID().replaceAll('-','')),releaseKey=useRef(crypto.randomUUID().replaceAll('-',''))
@@ -57,6 +61,24 @@ export function OffersOperating({workspace,initialLink='',initialTab='products',
   setCriteria(config?{niche:config.niche,minimum:config.minimum_cents?String(config.minimum_cents/100):'',maximum:config.maximum_cents<100000000?String(config.maximum_cents/100):'',rate:config.minimum_rate_percent?String(config.minimum_rate_percent):'',order:config.order||'relevance',discounted:!!config.minimum_discount_percent}:emptyScoutCriteria)
  },[selected?.id,selected?.revision])
  useEffect(()=>{setJobs([]);setEditing(null);sessionStorage.setItem('filiauto-group-'+workspace.tenant_id,group);releaseKey.current=crypto.randomUUID().replaceAll('-','');setJobCursor(null);queue().catch(e=>setNotice(errorMessage(e)));const timer=setInterval(()=>{if(group)queue().catch(()=>{})},4000);return()=>clearInterval(timer)},[group,root])
+ async function updateForecast(){
+  if(!group)return
+  const before=Date.now()
+  const data=await api<Schedule>(root+'/distribution/schedule?'+new URLSearchParams({destination_id:group,workflow}))
+  if(currentGroup.current===group)setForecast({group,schedule:data,offset:Date.parse(data.server_time)-(before+Date.now())/2})
+ }
+ useEffect(()=>{
+  if(!group||history||handoff||(!automation&&tab!=='queue'))return
+  const update=()=>updateForecast().catch(()=>{if(currentGroup.current===group)setForecast(null)})
+  update()
+  const timer=window.setInterval(update,4000)
+  return()=>window.clearInterval(timer)
+ },[group,root,workflow,tab,history,handoff])
+ async function expedite(id:string){
+  await api(root+'/distribution/'+id+'/expedite','POST',{})
+  setNotice('Oferta priorizada para execução pelo Filiauto.')
+  await Promise.all([queue(),updateForecast()])
+ }
  useEffect(()=>{
   setActivity(null)
   if(!automation||!group)return
@@ -126,7 +148,7 @@ export function OffersOperating({workspace,initialLink='',initialTab='products',
   releaseKey.current=crypto.randomUUID().replaceAll('-','')
   setGroups(all=>all.map(g=>g.id===selected.id?{...g,...result}:g))
   setOperation(await api(root+'/groups/'+group+'/operation'))
-  await queue()
+  await Promise.all([queue(),updateForecast()])
   if(result.released===0)setNotice('Nenhuma oferta estava elegível para envio.')
  }
  async function readLinks(){
@@ -143,11 +165,15 @@ export function OffersOperating({workspace,initialLink='',initialTab='products',
  const canActivate=!!config?.local_sending||selected?.channel==='simulation'
  const groupOptions=<><option value="">Escolha um grupo</option>{groups.map(g=><option key={g.id} value={g.id}>{g.name}</option>)}</>
  return <div className={'offers-operating offers-reference'+((automation||tab==='queue')&&!history&&!handoff?' operation-wide':'')}>
-  {!automation&&<nav className="tabs" aria-label="Ofertas manuais">
-   <button aria-pressed={tab==='products'} onClick={()=>{setTab('products');setHandoff(false);setHistory(false)}}><Icon name="offers" size={16}/> Ler links</button>
-   <button aria-pressed={tab==='queue'&&!history} onClick={()=>{setTab('queue');setHistory(false)}}><Icon name="arrow" size={16}/> Enviar ofertas</button>
-   <button aria-pressed={tab==='queue'&&history} onClick={()=>{setTab('queue');setHistory(true)}}>Histórico</button>
-  </nav>}
+  {!automation&&<NavigationCards label="Ofertas manuais" selected={tab==='products'?'products':history?'history':'queue'} items={[
+    {id:'products',title:'Ler links',description:'Adicionar produtos',icon:'link'},
+    {id:'queue',title:'Enviar ofertas',description:'Gerenciar envios',icon:'send'},
+    {id:'history',title:'Histórico',description:'Consultar envios',icon:'history'},
+  ]} select={id=>{
+    setTab(id==='products'?'products':'queue')
+    setHistory(id==='history')
+    if(id==='products')setHandoff(false)
+  }}/>}
   {notice&&<p role="status" className="feedback preserve">{notice}</p>}
   {!automation&&tab==='products'?<>
    <section className="panel"><h2>Adicionar links</h2>
@@ -200,12 +226,16 @@ export function OffersOperating({workspace,initialLink='',initialTab='products',
     {automation&&activity&&<div className="automation-kpis">{[['Encontradas',activity.found],['Na fila',activity.queued],[selected?.channel==='simulation'?'Simuladas':'Enviadas',selected?.channel==='simulation'?activity.simulated:activity.sent]].map(([label,value])=><div key={label}><strong>{value}</strong><small>{label}</small></div>)}</div>}
     {automation&&active&&activity&&!operation?.blocker&&<p role="status">{activity.review?'Aguardando aprovação':activity.next?'Próxima tentativa: '+new Date(activity.next).toLocaleString('pt-BR'):(activity.search_status==='failed'||activity.last.errors)?'Alguns produtos não puderam ser preparados. Confira a conexão e os dados da Shopee.':activity.last.duplicates?'As ofertas verificadas já estão na fila ou no histórico.':activity.last.rejected?'Nenhum produto desta rodada corresponde aos filtros.':'Buscando ofertas'}</p>}
     {automation&&activity?.reasons&&Object.keys(activity.reasons).length>0&&<details><summary>Por que alguns produtos não entraram na fila?</summary><ul>{Object.entries(activity.reasons).map(([reason,n])=><li key={reason}>{reason} · {n}</li>)}</ul></details>}
+    {!history&&!handoff&&schedule&&forecast&&<QueueForecast schedule={schedule} offset={forecast.offset}/>}
     <small>{(automation?jobs:history?jobs.filter(j=>!waiting(j)):pending).length} ofertas carregadas</small>
-    {(automation?jobs:history?jobs.filter(j=>!waiting(j)):pending).map(j=><article className="operating-product" key={j.id}><ProductPhoto src={j.snapshot.photo_asset?'/api/v1'+root+'/media/'+j.snapshot.photo_asset:null} name={j.snapshot.name}/><div className="operating-product-body">
-     <div className="section-heading"><strong>{j.snapshot.name}</strong><small className="offers-accent">{labels[j.state]||j.state}</small></div><small>{money(j.snapshot.price_cents)} · {j.origin==='manual_scout'?'Garimpo manual':j.origin==='auto_scout'?'Garimpo automático':j.origin==='manual_link'?'Link manual':'Origem não registrada'}</small>
+    {(automation?[...pending,...jobs.filter(j=>!waiting(j))]:history?jobs.filter(j=>!waiting(j)):pending).map(j=><article className="operating-product" key={j.id}><ProductPhoto src={j.snapshot.photo_asset?'/api/v1'+root+'/media/'+j.snapshot.photo_asset:null} name={j.snapshot.name}/><div className="operating-product-body">
+     <div className="section-heading"><strong>{j.snapshot.name}</strong><small className="offers-accent">{j.state==='running'?'Enviando':labels[j.state]||j.state}</small></div><small>{money(j.snapshot.price_cents)} · {j.origin==='manual_scout'?'Garimpo manual':j.origin==='auto_scout'?'Garimpo automático':j.origin==='manual_link'?'Link manual':'Origem não registrada'}</small>
      {j.state==='review'&&j.error&&<small>Revisão necessária</small>}
+     {!history&&schedule?.slots[j.id]&&<small>Previsto {predictedTime(schedule.slots[j.id],schedule.timezone,schedule.server_time)}</small>}
+     {!history&&owner&&schedule?.next_id===j.id&&schedule.advance_ids.includes(j.id)&&<button className="primary queue-expedite" disabled={busy} onClick={()=>run(()=>expedite(j.id))}>Enviar agora</button>}
      {!history&&workspace.role!=='reader'&&['pending','review'].includes(j.state)&&<details className="operation-menu"><summary aria-label="Ações da oferta">⋯</summary><div className="row-actions">
       <button className="text-button" onClick={()=>setEditing(j)}>Editar mensagem</button>
+      {owner&&schedule?.next_id!==j.id&&schedule?.advance_ids.includes(j.id)&&<button className="text-button" disabled={busy} onClick={()=>run(()=>expedite(j.id))}>Enviar agora</button>}
       <button className="text-button" disabled={busy||j.priority>=100} onClick={()=>run(async()=>{await api(root+'/distribution/'+j.id,'PATCH',{expected_fence:j.fence,priority:Math.min(100,Math.max(...pending.map(p=>p.priority))+1)});await queue()})}>Priorizar</button>
       {automation&&j.state==='review'&&j.automationId&&active&&<button className="text-button" disabled={busy} onClick={()=>run(async()=>{await api(root+'/distribution/'+j.id+'/action','POST',{action:'approve'});await queue()})}>Aprovar envio</button>}
       <button className="text-button" disabled={busy} onClick={()=>run(async()=>{await api(root+'/distribution/'+j.id+'/action','POST',{action:'cancel'});await queue()})}>Retirar</button>
@@ -219,3 +249,4 @@ export function OffersOperating({workspace,initialLink='',initialTab='products',
   </>}
  </div>
 }
+import {NavigationCards} from './navigation_cards'

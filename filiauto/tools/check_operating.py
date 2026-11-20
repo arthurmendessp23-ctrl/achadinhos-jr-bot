@@ -72,6 +72,20 @@ def main():
             group=page.request.post(root+'/groups',data={'connection_id':connection.json()['id'],'external_id':'sandbox-offers','name':'Grupo DOM Casa','niche':'Casa','start':'00:00','end':'23:59'},headers=headers)
             assert group.ok
             page.goto(BASE+'/app?area=offers')
+            navigation=page.get_by_role('navigation',name='Ofertas manuais')
+            expect(navigation.get_by_role('button')).to_have_count(3)
+            expect(navigation.get_by_role('button',name='Ler links')).to_have_attribute('aria-pressed','true')
+            navigation.get_by_role('button',name='Histórico').click()
+            expect(page.get_by_role('heading',name='Histórico de envios')).to_be_visible()
+            expect(navigation.get_by_role('button',name='Histórico')).to_have_attribute('aria-pressed','true')
+            navigation.get_by_role('button',name='Enviar ofertas').click()
+            expect(page.get_by_role('heading',name='Próximas ofertas')).to_be_visible()
+            navigation.get_by_role('button',name='Ler links').click()
+            for width,columns in ((1440,3),(390,1)):
+                page.set_viewport_size({'width':width,'height':900})
+                assert navigation.evaluate('element=>getComputedStyle(element).gridTemplateColumns.split(" ").length')==columns
+                assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
+            page.set_viewport_size({'width':1440,'height':900})
             expect(page.get_by_role('combobox',name='Grupo de destino',exact=True)).to_have_count(0)
             page.get_by_label('Cole seus links de afiliado, um por linha',exact=True).fill('https://shopee.com.br/product/1/2?affiliate=preservado\ninvalid-link')
             page.get_by_role('button',name='Ler produtos',exact=True).click()

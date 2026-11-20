@@ -29,6 +29,18 @@ def open_window(windows,local):
     return False
 
 
+def workflow_settings(destination,workflow):
+    config=destination.get('groupConfig') or {}
+    if workflow!='manual' or config.get('offer_mode')!='separate':return destination
+    manual={**destination,'niche_ids':[],'minimum_cents':0,'maximum_cents':100000000,
+            'minimum_rate_percent':0,'minimum_discount_percent':0,'minimum_commission_cents':0,
+            'interval_minutes':config.get('manual_interval_minutes') or 30,
+            'daily_limit':config.get('manual_daily_limit') or destination['daily_limit']}
+    if config.get('manual_start') and config.get('manual_end'):
+        manual['windows']=[{'start':config['manual_start'],'end':config['manual_end'],'weekdays':list(range(7))}]
+    return manual
+
+
 def message(template,offer):
     amount=f"R$ {offer['price_cents']/100:,.2f}".replace(',','_').replace('.',',').replace('_','.')
     values={'nome':offer['name'],'preco':amount,'link':offer.get('url',''),'nicho':offer.get('niche','')}
@@ -151,20 +163,16 @@ class Destinations:
         self.p.require(uid,tid,'offers',tx=tx)
         offer=tenant.collection('offers').document(identifier(oid)).get(transaction=tx).to_dict()
         if not offer:raise AccessDenied
-        config = destination.get('groupConfig') or {}
-        if workflow=='manual' and config.get('offer_mode')=='separate':
-            destination={**destination,'niche_ids':[],'minimum_cents':0,'maximum_cents':100000000,
-                         'minimum_rate_percent':0,'minimum_discount_percent':0,'minimum_commission_cents':0,
-                         'interval_minutes':config.get('manual_interval_minutes') or 30,
-                         'daily_limit':config.get('manual_daily_limit') or destination['daily_limit']}
-            if config.get('manual_start') and config.get('manual_end'):
-                destination['windows']=[{'start':config['manual_start'],'end':config['manual_end'],'weekdays':list(range(7))}]
+        destination=workflow_settings(destination,workflow)
         niches=[]
         for nid in destination.get('niche_ids',[]):
             n=tenant.collection('niches').document(nid).get(transaction=tx).to_dict()
             if n:niches.append(n)
         date=(at or now()).astimezone(ZoneInfo(destination['timezone'])).date().isoformat()
-        usage=tenant.collection('destinations').document(did).collection('usage').document(date).get(transaction=tx).to_dict()
+        group=tenant.collection('destinations').document(did)
+        usage=group.collection('usage').document(date).get(transaction=tx).to_dict() or {}
+        lane=group.collection('settings').document('dispatch').get(transaction=tx).to_dict() or {}
+        if lane.get('confirmedAt'):usage['lastAt']=lane['confirmedAt']
         result=evaluate(destination,offer,niches,usage,at)
         from .templates import Templates
         result['message_preview']=Templates(self.op).presentation(uid,tid,offer,destination,tx)['message']

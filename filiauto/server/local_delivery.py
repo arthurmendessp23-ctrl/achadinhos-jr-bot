@@ -45,6 +45,9 @@ def prepare(op, job):
         distribution.automation_guard(uid, tid, current.get('automationId'), tx)
         tenant = op.db.collection('tenants').document(tid)
         dest = distribution.dest.get(uid, tid, current['destinationId'], tx)
+        lane=tenant.collection('destinations').document(current['destinationId']).collection('settings').document('dispatch').get(transaction=tx).to_dict() or {}
+        if lane.get('jobId')!=job['id'] or lane.get('fence')!=job['fence'] or lane.get('leaseUntil',now())<=now():
+            raise ValueError('A reserva de envio deste grupo expirou.')
         connection = authorize(op, uid, tid, dest, tx)
         control = tenant.collection('settings').document('distribution').get(transaction=tx).to_dict() or {}
         manual = not current.get('automationId') and current.get('manualReleased') and (control.get('manualOverride') or bool(dest.get('operationRun') and dest['operationRun']==current.get('manualReleaseKey')))

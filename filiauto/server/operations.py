@@ -122,7 +122,7 @@ class Operations:
             raise ValueError("A imagem não está disponível. Gere novamente ou restaure o backup.")
         return path
 
-    def lookup(self, uid, tid, url):
+    def lookup(self, uid, tid, url, *, catalogue_url=None, include_photo=True):
         from .lookup_errors import LookupError
         self.collection(uid, tid, "connections", "integrations", write=True)
         ref = self.db.collection("tenants").document(tid).collection("connections").document("shopee")
@@ -131,7 +131,7 @@ class Operations:
             raise LookupError('credentials')
         credentials = __import__("json").loads(self.platform.vault.decrypt(tid + ":shopee", connection["encrypted"]))
         from .short_links import resolve
-        try:resolved = resolve(url)
+        try:resolved = resolve(catalogue_url or url)
         except ValueError:raise LookupError('redirect') from None
         try:item = shopee.lookup(resolved, credentials)
         except shopee.ProductNotReturned:raise
@@ -141,7 +141,7 @@ class Operations:
         item.update({'original_url':url,'resolved_url':resolved,'url':url})
         image_url = item.pop("image_url", None)
         item["photo_asset"] = None
-        if image_url:
+        if image_url and include_photo:
             try:item["photo_asset"] = self.upload(uid, tid, shopee.fetch_image(image_url))
             except ValueError:
                 # The catalogue can confirm a product even when its photo is unavailable.

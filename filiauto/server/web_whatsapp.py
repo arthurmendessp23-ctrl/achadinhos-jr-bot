@@ -54,8 +54,9 @@ class WebWhatsApp:
             'diagnostic':'Conexão local por WhatsApp Web. Biblioteca não oficial; envios exigem autorização por grupo.'}
         if include_qr:
             visible=bool(value.get('qr') and status=='qr' and value.get('qr_until','')>now().isoformat())
+            groups=[{'id':group['id'],'name':group['name']} for group in value.get('groups',[])]
             result.update({'qr':visible,'qr_revision':hashlib.sha256(value['qr'].encode()).hexdigest()[:16] if visible else '',
-                'groups':value.get('groups',[]) if fresh and status=='connected' else [],'truncated':value.get('truncated',False),'inventory_error':value.get('inventory_error',False)})
+                'groups':groups if fresh and status=='connected' else [],'truncated':value.get('truncated',False),'inventory_error':value.get('inventory_error',False)})
         return result
 
     def connect(self,uid,tid,data):
@@ -116,9 +117,19 @@ class WebWhatsApp:
         if number is not None and not re.fullmatch(r'\+\d{5,20}',number):number=None
         groups=[{'id':r['id'],'name':str(r.get('name','Grupo'))[:128]} for r in event.get('groups',[])[:500]
             if isinstance(r,dict) and re.fullmatch(r'[0-9-]{5,80}@g\.us',r.get('id',''))]
+        from .group_photos import photo_url
+        group_photos={}
+        sources=event.get('photos')
+        if status=='connected' and isinstance(sources,dict):
+            for group in groups:
+                url=sources.get(group['id'])
+                try:photo_url(url)
+                except ValueError:continue
+                group_photos[group['id']]=url
+                if len(group_photos)>=120:break
         qr=event.get('qr') if status=='qr' else None
         if qr and (not isinstance(qr,str) or len(qr)>250000 or not re.fullmatch(r'data:image/png;base64,[A-Za-z0-9+/=]+',qr)):return
-        runtime={'number':number,'groups':groups,'truncated':bool(event.get('truncated')),'inventory_error':bool(event.get('inventory_error')),'qr':qr,'qr_until':(now()+timedelta(seconds=45)).isoformat() if qr else ''}
+        runtime={'number':number,'groups':groups,'photos':group_photos,'truncated':bool(event.get('truncated')),'inventory_error':bool(event.get('inventory_error')),'qr':qr,'qr_until':(now()+timedelta(seconds=45)).isoformat() if qr else ''}
         encrypted=self.p.vault.encrypt(tid+':wweb:'+cid,json.dumps(runtime))
         @firestore.transactional
         def update(tx):

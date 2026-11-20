@@ -83,7 +83,8 @@ class ScoutTest(unittest.TestCase):
         pid=self.make_profile(minimum_rate_percent=5)
         result,_=self.run_search(pid)
         cid=result['items'][0]['id']
-        def fresh(*_):
+        def fresh(*_,catalogue_url):
+            self.assertEqual(catalogue_url,'https://shopee.com.br/product/1/2')
             data={**candidate(node()),'source':'shopee','photo_asset':None,'brand':'Teste','verifiedAt':now()}
             sid=uuid4().hex
             self.repo.db.collection('tenants').document(self.ta).collection('productSnapshots').document(sid).set(data)
@@ -108,7 +109,7 @@ class ScoutTest(unittest.TestCase):
             self.scout().search(self.a['localId'],self.ta,pid)
         result,_=self.run_search(pid)
         cid=result['items'][0]['id']
-        def change(*_):
+        def change(*_,catalogue_url):
             self.scout().save_profile(self.a['localId'],self.ta,models.ScoutProfile(name='Novo perfil'),pid)
             return {**candidate(node()),'source':'shopee','photo_asset':None}
         with patch.object(self.operations,'lookup',side_effect=change):

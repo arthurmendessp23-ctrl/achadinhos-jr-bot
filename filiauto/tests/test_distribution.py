@@ -1,5 +1,7 @@
 """Durable sandbox queue: receipts are simulated and never real deliveries."""
 from datetime import timedelta
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 from unittest.mock import patch
 import unittest
 from tests import test_platform as helpers
@@ -24,6 +26,47 @@ class DistributionTest(unittest.TestCase):
         return dest['id'],oid
     def enqueue(self,did,oid,**kw):return self.service().enqueue(self.a['localId'],self.ta,models.DistributionRequest(offer_id=oid,destination_id=did,**kw))
     def enable(self):self.service().set_control(self.a['localId'],self.ta,False)
+    def test_forecast_expedite_and_receipt_recalculate_without_concurrent_send(self):
+        uid=self.a['localId']
+        did,oid=self.fixture()
+        service=self.service()
+        group=self.repo.db.collection('tenants').document(self.ta).collection('destinations').document(did)
+        group.update({'operationMode':'manual','timezone':'America/Sao_Paulo'})
+        first=self.enqueue(did,oid,require_review=False)
+        other=self.operations.save_draft(uid,self.ta,models.Draft(name='Oferta antecipada',price_cents=2990))['id']
+        second=self.enqueue(did,other,require_review=False,scheduled_at=now()+timedelta(hours=1))
+        self.assertEqual(service.schedule(uid,self.ta,did,'manual')['status'],'paused')
+        self.enable()
+        forecast=service.schedule(uid,self.ta,did,'manual')
+        self.assertEqual(forecast['next_id'],first['id'])
+        self.assertIn(second['id'],forecast['advance_ids'])
+        with self.assertRaises(AccessDenied):
+            service.expedite(self.b['localId'],self.tb,second['id'])
+        service.expedite(uid,self.ta,second['id'])
+        self.assertEqual(service.schedule(uid,self.ta,did,'manual')['next_id'],second['id'])
+        entered,release=Event(),Event()
+        def transport(job):
+            entered.set()
+            self.assertTrue(release.wait(10))
+            return {'id':job['id'],'state':'simulated','real_delivery':False}
+        with patch('server.distribution.simulate_transport',side_effect=transport) as dispatch, ThreadPoolExecutor() as pool:
+            work=pool.submit(service.tick,tenant_id=self.ta,actor=uid)
+            try:
+                self.assertTrue(entered.wait(10))
+                self.assertEqual(service.schedule(uid,self.ta,did,'manual')['status'],'sending')
+                service.tick(tenant_id=self.ta,actor=uid)
+                self.assertEqual(dispatch.call_count,1)
+            finally:release.set()
+            self.assertTrue(work.result(timeout=15))
+        published=service.job(uid,self.ta,second['id'])
+        self.assertEqual(published['state'],'simulated')
+        forecast=service.schedule(uid,self.ta,did,'manual')
+        slot=forecast['slots'][first['id']]
+        self.assertAlmostEqual((slot-published['completedAt']).total_seconds(),60,places=2)
+        with self.assertRaisesRegex(ValueError,'Intervalo'):
+            service.expedite(uid,self.ta,first['id'])
+        self.assertEqual(self.service().schedule(uid,self.ta,did,'manual')['slots'][first['id']],slot)
+
     def test_explicit_review_idempotency_simulated_receipt_and_cross_tenant(self):
         did,oid=self.fixture();job=self.enqueue(did,oid)
         self.assertEqual(job['state'],'review')
