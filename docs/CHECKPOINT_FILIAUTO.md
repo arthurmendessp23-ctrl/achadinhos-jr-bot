@@ -1,3 +1,7 @@
+## Latência do disparo de ofertas
+
+Uma amostra local anterior à alteração registrou de 110 a 162 segundos entre o horário previsto e o aceite em seis envios, enquanto o transporte levou de 1,4 a 3,5 segundos em oito envios. O ciclo de publicação passou a consultar a fila a cada dois segundos em uma thread própria, independente de importações, relatórios e manutenção, com até dois despachos e a alternância de prioridade existente. A reserva registra `queue_delay_seconds` para medir a espera após `dueAt`. As regras de publicação e o controle de concorrência por grupo continuam na transação.
+
 ## Permissão de postagem do administrador no WhatsApp Web
 
 A sondagem da sessão vinculada encontrou `announce=true`, `iAmAdmin()=true` e `isReadOnly=false` no modelo nativo de JR Fashion e JR Casa & Cozinha. O whatsapp-web.js 1.34.8 copia `announce` para o campo público `isReadOnly`. A leitura anterior desse campo como permissão individual era incorreta.

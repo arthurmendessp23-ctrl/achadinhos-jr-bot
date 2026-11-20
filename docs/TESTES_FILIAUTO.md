@@ -1,3 +1,9 @@
+## Latência da publicação
+
+- Docker isolado: três testes passaram. O ciclo independente iniciou a segunda consulta enquanto a primeira estava ocupada. A regressão de seis automações em três ciclos registrou 16 publicações simuladas e preservou os intervalos e a deduplicação. O teste separado de resultado incerto confirmou que o envio não é repetido.
+- O worker de desenvolvimento foi reiniciado para carregar a alteração. Os quatro serviços permaneceram saudáveis. A validação não enfileirou nem antecipou envios reais.
+- Na primeira publicação já programada observada após a atualização, o horário previsto era 18:52:09 (America/Sao_Paulo). A reserva ocorreu 57,4 segundos depois e o WhatsApp aceitou a oferta 60,5 segundos após a previsão. A amostra anterior mediu de 110 a 162 segundos entre previsão e aceite. Uma medição após a mudança não estabelece capacidade para múltiplos clientes.
+
 ## Permissão de publicação no WhatsApp Web
 
 - A sondagem somente leitura, executando a verificação do gateway contra a sessão local, retornou `ready` para JR Fashion e JR Casa & Cozinha. Ambos restringem o envio aos administradores, e ambos reconheceram a conta vinculada como administradora. O modelo nativo informou que as duas conversas estavam graváveis.

@@ -26,6 +26,39 @@ from .web_whatsapp import WebRunner
 from .operational_logs import cleanup as cleanup_logs,record,worker_status
 
 
+def publish_pending(distribution, stopped):
+    """Poll publication independently of the worker's maintenance and imports."""
+    dispatches = []
+    last_dispatch = 0
+    prefer_manual = True
+    next_telemetry = 0
+
+    def dispatch(recent_manual):
+        nonlocal last_dispatch
+        try:
+            if distribution.tick(recent_manual=recent_manual):
+                last_dispatch = time.monotonic()
+        except (GoogleAPICallError, sqlite3.Error):
+            print('Fila aguardando recuperação do armazenamento.', flush=True)
+
+    while not stopped.is_set():
+        instant = time.monotonic()
+        dispatches = [(thread, started) for thread, started in dispatches if thread.is_alive()]
+        if len(dispatches) < 2:
+            thread = threading.Thread(target=dispatch, args=(prefer_manual,), daemon=True)
+            thread.start()
+            dispatches.append((thread, instant))
+            prefer_manual = not prefer_manual
+        if instant >= next_telemetry:
+            age = max((instant - started for thread, started in dispatches if thread.is_alive()), default=0)
+            worker_status('dispatch', instant - last_dispatch < 10 or age > 5,
+                          'stalled' if age > 120 else 'running')
+            next_telemetry = instant + 5
+        stopped.wait(2)
+    for thread, _ in dispatches:
+        thread.join(timeout=2)
+
+
 def main():
     profile = load_profile()
     if profile.name!='production':os.environ.setdefault("FIRESTORE_EMULATOR_HOST", profile.firestore_host)
@@ -45,11 +78,9 @@ def main():
     results = Results(operations)
     notifications = Notifications(operations)
     automation_threads = {}
-    dispatch_threads = []
-    last_dispatch = 0
+    publication_thread = None
     scout_thread = None
     links_thread = None
-    recent_manual = True
     automations = Automations(operations)
     distribution = Distribution(operations, transport=web_runner.dispatch if web_runner else None)
     schedules_ready = False
@@ -67,13 +98,6 @@ def main():
         except (ValueError,AccessDenied):
             print('Automação aguardando recuperação ou revisão.',flush=True)
 
-    def run_dispatch(prefer_manual):
-        nonlocal last_dispatch
-        try:
-            if distribution.tick(recent_manual=prefer_manual):last_dispatch=time.monotonic()
-        except (GoogleAPICallError,sqlite3.Error):
-            print('Fila aguardando recuperação do armazenamento.',flush=True)
-
     def run_scout():
         try:
             Scout(operations).tick()
@@ -86,6 +110,9 @@ def main():
                 automations.restore_missing_group_schedules()
                 distribution.repair_publication_waits()
                 schedules_ready = True
+            if publication_thread is None or not publication_thread.is_alive():
+                publication_thread = threading.Thread(target=publish_pending, args=(distribution, stopped), daemon=True)
+                publication_thread.start()
             try:
                 operations.search.work()
             except sqlite3.Error:
@@ -100,12 +127,6 @@ def main():
             Migration(operations).tick()
             results.work()
             distribution.tick_group_release()
-            dispatch_threads=[(thread,started) for thread,started in dispatch_threads if thread.is_alive()]
-            if len(dispatch_threads)<2:
-                thread=threading.Thread(target=run_dispatch,args=(recent_manual,),daemon=True)
-                thread.start()
-                dispatch_threads.append((thread,time.monotonic()))
-                recent_manual=not recent_manual
             automation_threads={sid:(thread,started) for sid,(thread,started) in automation_threads.items() if thread.is_alive()}
             while len(automation_threads)<2:
                 row=automations.due(exclude=automation_threads)
@@ -127,10 +148,8 @@ def main():
                 next_cleanup = time.monotonic() + 60
             monotonic=time.monotonic()
             if monotonic >= next_telemetry:
-                for name,threads,limit in [('scout',list(automation_threads.values()),150),('dispatch',dispatch_threads,120)]:
-                    active=[started for thread,started in threads if thread.is_alive()]
-                    working=bool(active) if name=='scout' else monotonic-last_dispatch<10 or any(monotonic-started>5 for started in active)
-                    worker_status(name,working,'stalled' if active and monotonic-min(active)>limit else 'running')
+                active=[started for thread,started in automation_threads.values() if thread.is_alive()]
+                worker_status('scout',bool(active),'stalled' if active and monotonic-min(active)>150 else 'running')
                 next_telemetry=monotonic+5
             if monotonic>=next_log_cleanup:
                 cleanup_logs(platform)
@@ -141,7 +160,8 @@ def main():
         stopped.wait(2)
     if web_thread:web_thread.join()
     if links_thread:links_thread.join(timeout=3)
-    for thread in [*(thread for thread,_ in automation_threads.values()),*(thread for thread,_ in dispatch_threads),*([scout_thread] if scout_thread else [])]:
+    if publication_thread:publication_thread.join(timeout=5)
+    for thread in [*(thread for thread,_ in automation_threads.values()),*([scout_thread] if scout_thread else [])]:
         thread.join(timeout=2)
     platform.db.close()
 

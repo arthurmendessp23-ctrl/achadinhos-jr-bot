@@ -44,7 +44,7 @@ EVENTS = {
 }
 IDS = {'operation', 'group', 'automation', 'offer', 'job', 'correlation'}
 NUMBERS = {'found', 'eligible', 'queued', 'duplicates', 'rejected', 'errors', 'interval', 'price_min',
-           'price_max', 'commission_min', 'discount_min', 'page', 'provider_code'}
+           'price_max', 'commission_min', 'discount_min', 'page', 'provider_code', 'queue_delay_seconds'}
 FLAGS = {'photo', 'affiliate_link', 'message_ready', 'simulated', 'permitted', 'connected'}
 DATES = {'due_at', 'confirmed_at', 'lease_until', 'next_search', 'server_time'}
 REASONS = {'no_group', 'lookup_failed', 'not_group', 'read_only', 'permission_unverified', 'different_group', 'disconnected', 'invalid_message',

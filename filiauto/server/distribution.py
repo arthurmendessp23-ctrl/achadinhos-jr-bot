@@ -1108,6 +1108,7 @@ class Distribution:
                 tx.set(lane_ref,{'jobId':row.id,'fence':token,'leaseUntil':lease_until},merge=True)
                 tx.update(ref,{'state':'running','fence':token,'leaseUntil':lease_until,'attempts':job.get('attempts',0)+1,'blocked':firestore.DELETE_FIELD,**bound})
                 job_event(self.db,'reserved',job,tx,due_at=job['dueAt'],lease_until=lease_until,
+                          queue_delay_seconds=round(max(0,(instant-job['dueAt']).total_seconds()),3),
                           permitted=True,connected=True,simulated=job.get('simulated',True))
                 return {'id':row.id,**job,**bound,'fence':token}
             try:
