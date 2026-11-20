@@ -1,3 +1,9 @@
+## Janelas de publicação e fuso
+
+- Relógio controlado em todas as bordas solicitadas, incluindo virada da meia-noite. A janela 09:00–21:00 aceitou 16:49. Editar a janela ativa manteve a fila, permitiu a primeira publicação simulada às 16:49 e preservou a cadência para 16:59. Foram verificados recuperação de espera antiga, vencimento dentro da janela, espera do fornecedor e opção explícita de 24 horas.
+- Chrome confirmou a janela configurada e a opção 24 horas, com persistência depois de reiniciar o backend. O navegador identificou `America/Sao_Paulo` e exibiu 16:58 para o instante 19:58 UTC. Os grupos reais pausados permaneceram pausados. Nenhum envio real de teste foi solicitado.
+- A regressão dirigida passou com 26 testes. O worker publicou em simulação antes e depois da meia-noite, às 23:45 e 00:15, com intervalo de 30 minutos. O cenário de seis automações e três ciclos continuou aprovado. Build TypeScript/Vite aprovado.
+
 ## Auditoria operacional do Garimpo
 
 - Regressão dirigida e reexecuções cobriram 36 casos distintos. Seis automações com respostas controladas completaram três ciclos e 16 publicações simuladas. Também foram verificados reabastecimento, deduplicação, limites do fornecedor, remoção em lote, envio concorrente isolado e continuação após GraphQL 10000.

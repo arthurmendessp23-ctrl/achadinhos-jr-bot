@@ -6,6 +6,9 @@ from .group_operation import permits
 class DispatchRejected(ValueError):
     """The local gateway confirmed that it did not call the send API."""
 
+class DispatchWindowClosed(DispatchRejected):
+    """The window closed between reserving the task and calling the transport."""
+
 
 def authorize(op, uid, tid, destination, tx=None):
     if op.platform.profile.name != 'development':
@@ -36,7 +39,9 @@ def prepare(op, job):
     """Reserve exactly one IPC attempt after canonical revalidation, even across crashes."""
     from google.cloud import firestore
     from .distribution import Distribution
+    from .destinations import workflow_settings
     from .operations import identifier
+    from .publication_schedule import local_time,open_window
     distribution = Distribution(op)
     uid, tid = job['actor'], job['tenantId']
     op.platform.actor_active(uid)
@@ -59,6 +64,10 @@ def prepare(op, job):
         if not permits(dest,current) or (control.get('paused', True) and not manual) or (not current.get('automationId') and dest.get('manualPaused')) or not distribution.destination_matches(current,dest) or offer.get('updatedAt') != current['offerRevision'] or current['expiresAt'] <= now():
             raise ValueError('Pausa, conteúdo ou autorização alterados antes do envio.')
         if not distribution.dest.check(uid, tid, current['destinationId'], current['offerId'], tx=tx, workflow=current.get('workflow'))['rules_accepted']:raise AccessDenied
-        tx.update(ref, {'dispatchAttemptedAt': now()})
+        instant=now()
+        rules=workflow_settings(dest,current.get('workflow'))
+        if not open_window(rules.get('windows',[]),local_time(instant,rules['timezone'])):
+            raise DispatchWindowClosed('A janela de publicação fechou antes do envio.')
+        tx.update(ref, {'dispatchAttemptedAt': instant})
         return {**connection, 'action': 'send', 'request_id': job['id'] + ':' + job['fence'], 'message': current['message']}
     return reserve(op.db.transaction())

@@ -30,6 +30,7 @@ const states: Record<string,string> = {
   shopee_busy: 'Aguardando disponibilidade para consultar a Shopee.',
   plan_quota: 'Limite de consultas da operação atingido.',
   window: 'Aguardando o próximo horário permitido',
+  no_slot: 'Nenhuma oferta tem horário disponível antes de vencer.',
 }
 
 export function predictedTime(slot:string, timezone:string, serverTime:string) {
@@ -55,6 +56,7 @@ export function QueueForecast({schedule, offset}:{schedule:Schedule;offset:numbe
       {schedule.previous_uncertain?'A tentativa anterior ficou sem confirmação. Confira o histórico e o grupo.':states[schedule.status]||states.empty}</p>
       {schedule.reservation_until&&<small>Reserva do envio até {predictedTime(schedule.reservation_until,schedule.timezone,schedule.server_time)}</small>}
       {schedule.retry_at&&<small>Nova consulta prevista {predictedTime(schedule.retry_at,schedule.timezone,schedule.server_time)}</small>}
+      {schedule.status==='window'&&next&&<small>Próxima publicação prevista {predictedTime(next,schedule.timezone,schedule.server_time)} · {schedule.timezone}</small>}
     </div>
   }
   const display=[Math.floor(remaining/3600),Math.floor(remaining/60)%60,remaining%60]

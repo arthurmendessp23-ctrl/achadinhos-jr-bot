@@ -1,5 +1,4 @@
 """Destination rules: content, schedule and transport capability remain distinct."""
-from datetime import timedelta
 from zoneinfo import ZoneInfo,ZoneInfoNotFoundError
 import re
 import secrets
@@ -8,6 +7,7 @@ from . import models
 from .operations import identifier
 from .repository import now,AccessDenied
 from .presentation import normalized
+from .publication_schedule import after_interval,local_time,open_window
 from .scout import explain
 
 
@@ -16,17 +16,6 @@ def capability(channel):
     if channel=='manual':return {'automatic':False,'simulated':False,'reason':'Preparação e compartilhamento humano; não é envio automático.'}
     if channel=='whatsapp_group':return {'automatic':False,'simulated':False,'reason':'Envio local por WhatsApp Web depende de conexão e consentimento por grupo. Não é integração oficial homologada.'}
     return {'automatic':False,'simulated':False,'reason':'Canal privado oficial pendente de conexão, elegibilidade e autorização específica para envios reais.'}
-
-
-def open_window(windows,local):
-    if not windows:return True
-    minute=local.hour*60+local.minute
-    for window in windows:
-        start=sum(int(v)*s for v,s in zip(window['start'].split(':'),(60,1)))
-        end=sum(int(v)*s for v,s in zip(window['end'].split(':'),(60,1)))
-        if start<end and local.weekday() in window['weekdays'] and start<=minute<end:return True
-        if start>end and ((local.weekday() in window['weekdays'] and minute>=start) or ((local.weekday()-1)%7 in window['weekdays'] and minute<end)):return True
-    return False
 
 
 def workflow_settings(destination,workflow):
@@ -70,10 +59,10 @@ def evaluate(destination,offer,niches,usage=None,at=None):
         if normalized(term) not in title:failed.append('Palavra obrigatória ausente: '+term)
     for term in rules.excluded_words:
         if normalized(term) in title:failed.append('Palavra bloqueada: '+term)
-    local=at.astimezone(ZoneInfo(rules.timezone));timing=[]
+    local=local_time(at,rules.timezone);timing=[]
     if not open_window(destination.get('windows',[]),local):timing.append('Fora do horário de funcionamento no fuso '+rules.timezone)
     if not publication_capacity(destination,lambda:usage.get('count',0)):timing.append('Limite diário do destino atingido')
-    if usage.get('lastAt') and usage['lastAt']+timedelta(minutes=rules.interval_minutes)>at:timing.append('Intervalo entre publicações ainda não cumprido')
+    if after_interval(at,usage.get('lastAt'),rules.interval_minutes)>at:timing.append('Intervalo entre publicações ainda não cumprido')
     channel=capability(rules.channel)
     return {'rules_accepted':not failed,'ready':not failed and not timing and channel['automatic'],
         'accepted_reasons':passed,'rejected_reasons':failed,'timing_reasons':timing,'capability':channel,
@@ -173,7 +162,7 @@ class Destinations:
         for nid in destination.get('niche_ids',[]):
             n=tenant.collection('niches').document(nid).get(transaction=tx).to_dict()
             if n:niches.append(n)
-        date=(at or now()).astimezone(ZoneInfo(destination['timezone'])).date().isoformat()
+        date=local_time(at or now(),destination['timezone']).date().isoformat()
         group=tenant.collection('destinations').document(did)
         usage=group.collection('usage').document(date).get(transaction=tx).to_dict() or {}
         lane=group.collection('settings').document('dispatch').get(transaction=tx).to_dict() or {}

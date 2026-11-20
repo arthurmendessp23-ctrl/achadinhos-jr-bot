@@ -1,5 +1,7 @@
 ## Central de automações Pro
 
+- `publication_schedule.py` calcula janelas locais pelo fuso IANA e cadência a partir de `confirmedAt`. Instantes persistidos usam fuso explícito. Janelas noturnas pertencem ao dia de abertura, e 24 horas exige `all_day`. Esperas de publicação podem ser reavaliadas na edição/retomada, sem antecipar bloqueios da Shopee, alterar pedidos de calendário ou reativar grupos pausados.
+
 - Catálogo Shopee: HTTP 200 pode carregar erro GraphQL. Registre só categoria e código numérico. O código 10000 observado em termos individuais avança a varredura e preserva o cursor; HTTP 429 e GraphQL 10030 continuam parando a busca conforme a espera do fornecedor. Separe correspondência de nicho, elegibilidade após deduplicação e inserção.
 
 - O worker mantém até duas pesquisas agendadas e dois despachos independentes no mesmo serviço. Distribua horários vencidos por agenda, preserve lease/fence e mantenha separados o controle compartilhado da Shopee e a fila do aparelho. No bootstrap, repare agenda ausente apenas de rotina canônica habilitada com consentimento, modo automático e acesso válido. Não reative grupos pausados.

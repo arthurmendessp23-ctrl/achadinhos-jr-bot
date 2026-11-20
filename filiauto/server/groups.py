@@ -37,6 +37,7 @@ class GroupInput(models.Command):
     daily_limit:int=Field(default=10,ge=1,le=10000)
     start:str=Field(default='08:00',pattern=r'^([01][0-9]|2[0-3]):[0-5][0-9]$')
     end:str=Field(default='22:00',pattern=r'^([01][0-9]|2[0-3]):[0-5][0-9]$')
+    all_day:bool=False
     minimum_cents:int=Field(default=0,ge=0,le=100000000)
     maximum_cents:int=Field(default=100000000,ge=1,le=100000000)
     minimum_commission_cents:int=Field(default=0,ge=0,le=100000000)
@@ -65,6 +66,7 @@ class AutomationPreferences(models.Command):
     interval_minutes:int=Field(ge=1,le=10080)
     start:str
     end:str
+    all_day:bool=False
     minimum_cents:int=Field(default=0,ge=0,le=100000000)
     maximum_cents:int=Field(default=100000000,ge=1,le=100000000)
     minimum_rate_percent:float=Field(default=0,ge=0,le=100,allow_inf_nan=False)
@@ -100,7 +102,7 @@ class Groups:
                 'prepared': data.offer_mode=='queue' and data.prepared,
             })
         if data.enabled and data.prepared:raise ValueError('Escolha apenas um modo de envio para este grupo.')
-        if data.start==data.end or (data.manual_start and data.manual_start==data.manual_end) or data.minimum_cents>data.maximum_cents:raise ValueError('Revise os horários e a faixa de preço.')
+        if (not data.all_day and data.start==data.end) or (data.manual_start and data.manual_start==data.manual_end) or data.minimum_cents>data.maximum_cents:raise ValueError('Revise os horários e a faixa de preço.')
         collect=data.enabled if data.collect is None else data.collect
         split=data.offer_mode=='separate'
         if (data.enabled or collect or data.prepared or data.local_sending) and not data.consent:raise ValueError('Confirme a autorização das rotinas deste grupo.')
@@ -150,6 +152,8 @@ class Groups:
                     'manual_start': data.manual_start or previous.get('manual_start') or previous.get('start') or data.start,
                     'manual_end': data.manual_end or previous.get('manual_end') or previous.get('end') or data.end,
                 }
+                if data.all_day and data_manual['manual_start']==data_manual['manual_end']:
+                    data_manual={'manual_start':'08:00','manual_end':'22:00'}
             else:
                 data_manual = {}
             same_binding=(previous.get('connection_id'),previous.get('external_id'))==(data.connection_id,data.external_id)
@@ -199,7 +203,7 @@ class Groups:
                 repeat_min_delta_cents=data.repeat_min_delta_cents,repeat_min_delta_percent=data.repeat_min_delta_percent,
                 interval_minutes=data.interval_minutes,daily_limit=(old or {}).get('daily_limit',10),minimum_cents=data.minimum_cents,maximum_cents=data.maximum_cents,
                 minimum_commission_cents=data.minimum_commission_cents,minimum_rate_percent=data.minimum_rate_percent,minimum_discount_percent=data.minimum_discount_percent,message_template=data.message_template,
-                windows=[models.TimeWindow(weekdays=list(range(7)),start=data.start,end=data.end)])
+                windows=[] if data.all_day else [models.TimeWindow(weekdays=list(range(7)),start=data.start,end=data.end)])
             profile=models.ScoutProfile(name=data.name,niche=data.niche,keywords=[data.niche],destination_id=did,
                 minimum_cents=data.minimum_cents,maximum_cents=data.maximum_cents,minimum_commission_cents=data.minimum_commission_cents,
                 minimum_rate_percent=data.minimum_rate_percent,minimum_discount_percent=data.minimum_discount_percent,order=data.order,
@@ -216,18 +220,24 @@ class Groups:
                 config['manual_daily_limit']=previous['manual_daily_limit']
             same_split = split and previous.get('offer_mode')=='separate' and same_binding
             scout_fields = ('enabled','collect','consent','local_sending','niche','minimum_cents','maximum_cents','minimum_rate_percent',
-                            'minimum_commission_cents','minimum_discount_percent','order','interval_minutes','start','end','image','approval','message_template')
+                            'minimum_commission_cents','minimum_discount_percent','order','interval_minutes','start','end','all_day','image','approval','message_template')
             manual_fields = ('prepared','consent','local_sending','manual_interval_minutes','manual_start','manual_end')
             refresh_scout = not same_split or any(previous.get(field)!=config.get(field) for field in scout_fields)
             refresh_manual = not same_split or any(previous.get(field)!=config.get(field) for field in manual_fields)
             auto_schedule=self.db.collection('automationSchedules').document(key(tid+':'+aid))
             old_schedule=(auto_schedule.get(transaction=tx).to_dict() or {}) if refresh_scout else {}
+            from .distribution import publication_waiting_jobs,wake_publication_jobs
+            timing_changed=any(previous.get(field,False if field=='all_day' else None)!=config[field]
+                               for field in ('start','end','all_day','interval_minutes'))
+            starting=operation is not None and operation.mode=='automated'
+            waiting=(publication_waiting_jobs(self.db,tid,did,tx,resuming=starting) if data.enabled and (timing_changed or starting) else [])
             if template is not None:
                 from .message_preferences import validate_body
                 self.p.require(uid,tid,'custom_messages',owner=True,tx=tx)
                 if template:validate_body(template)
                 operating['automationMessageTemplate']=template or None
             tx.set(ref,{**(old or {}),**destination.model_dump(),**common,**operating,'groupConfig':config,'scout_profile_id':pid})
+            wake_publication_jobs(tx,waiting,common['updatedAt'])
             if registry_version is not None:tx.set(registry,{'version':registry_version})
             if deferred and operating.get('operationRun'):
                 tx.create(tenant.collection('queueCommands').document(operating['operationRun']),{
@@ -246,6 +256,10 @@ class Groups:
                     'dueAt':now(),'revision':revision,'fence':secrets.token_hex(16),**resource}
                 if collection=='automationSchedules' and old_schedule:
                     if 'lastResult' in old_schedule:schedule_data['lastResult']=old_schedule['lastResult']
+                    if 'lastSearch' in old_schedule:schedule_data['lastSearch']=old_schedule['lastSearch']
+                    wait=old_schedule.get('phase')
+                    if data.enabled and wait in {'shopee_rate','plan_quota','run_quota'} and old_schedule.get('dueAt',now())>now():
+                        schedule_data.update(dueAt=old_schedule['dueAt'],phase=wait)
                     if all(previous.get(field)==config.get(field) for field in ('niche','minimum_cents','maximum_cents','minimum_rate_percent',
                         'minimum_commission_cents','minimum_discount_percent','order')):
                         if old_schedule.get('scan'):schedule_data['scan']=old_schedule['scan']

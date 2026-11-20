@@ -2,6 +2,7 @@
 from datetime import timedelta
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
+from zoneinfo import ZoneInfo
 from unittest import TestCase
 from unittest.mock import patch
 from uuid import uuid4
@@ -13,6 +14,7 @@ from server.billing import Billing
 from server.distribution import Distribution
 from server.groups import GroupInput, Groups, OperationInput
 from server.private_bot import PrivateBot
+from server.publication_schedule import local_time,next_publication,open_window
 from server.repository import key, now
 from server.scout import candidate
 from server.scout_niches import terms
@@ -40,6 +42,109 @@ class AutomationCenterTest(TestCase):
                 batch.commit()
         finally:
             Harness.tearDown(self)
+
+    def test_publication_windows_use_local_time_and_active_edits_wake_existing_jobs(self):
+        self.pro()
+        uid,tid=self.a['localId'],self.ta
+        zone=ZoneInfo('America/Sao_Paulo')
+        today=now().astimezone(zone)
+        def at(hour,minute):
+            return today.replace(hour=hour,minute=minute,second=0,microsecond=0)
+        def windows(start,end):
+            return [{'start':start,'end':end,'weekdays':list(range(7))}]
+        for hour,minute,start,end,expected in (
+            (8,59,'09:00','21:00',False),(9,0,'09:00','21:00',True),(12,0,'09:00','21:00',True),
+            (16,49,'09:00','21:00',True),(20,59,'09:00','21:00',True),(21,0,'09:00','21:00',False),
+            (8,0,'08:00','18:00',True),(18,0,'08:00','18:00',False),
+            (23,0,'22:00','06:00',True),(3,0,'22:00','06:00',True),(6,0,'22:00','06:00',False),
+        ):
+            with self.subTest(hour=hour,minute=minute,start=start):
+                utc=local_time(at(hour,minute),'UTC')
+                self.assertEqual(open_window(windows(start,end),local_time(utc,zone)),expected)
+        friday=at(23,0)
+        overnight=[{'start':'22:00','end':'06:00','weekdays':[friday.weekday()]}]
+        after_midnight=friday+timedelta(hours=4)
+        self.assertEqual(next_publication(after_midnight,after_midnight+timedelta(hours=1),overnight,zone,lambda _:True),after_midnight)
+        self.assertEqual(next_publication(at(21,0),at(21,0)+timedelta(days=1),windows('09:00','21:00'),zone,lambda _:True),
+                         at(9,0)+timedelta(days=1))
+        self.assertTrue(open_window([],at(3,0)))
+        groups,distribution=Groups(self.operations),Distribution(self.operations)
+        tenant=self.repo.db.collection('tenants').document(tid)
+        conn=PrivateBot(self.operations).save_connection(uid,tid,models.ChannelConnection(name='Janela de teste'))
+        clock=at(16,49)
+        with ExitStack() as stack:
+            for module in ('groups','distribution','destinations','automations'):
+                stack.enter_context(patch('server.'+module+'.now',side_effect=lambda:clock))
+            group=groups.save(uid,tid,GroupInput(name='Cozinha',connection_id=conn['id'],external_id='sandbox-offers',
+                niche='Cozinha',start='18:00',end='21:00',interval_minutes=10))
+            did=group['id']
+            group=groups.operate(uid,tid,did,OperationInput(mode='automated',expected_revision=group['revision']))
+            aid=key('group-automation:'+did)[:32]
+            ref=self.repo.db.collection('automationSchedules').document(key(tid+':'+aid))
+            self.assertEqual(ref.get().get('dueAt'),clock)
+            jobs=[]
+            for index in (1,2):
+                offer=self.operations.save_draft(uid,tid,models.Draft(
+                    name='Panela de inox '+str(index),niche='Cozinha',price_cents=2990,url=f'https://shopee.com.br/product/1/{index}'))
+                jobs.append(distribution.enqueue(uid,tid,models.DistributionRequest(
+                    offer_id=offer['id'],destination_id=did,require_review=False),automation_id=aid))
+            before=distribution.schedule(uid,tid,did,'automated')
+            self.assertEqual(before['status'],'window')
+            self.assertEqual(before['slots'][before['next_id']],at(18,0))
+            self.assertFalse(distribution.tick(tenant_id=tid,actor=uid))
+            self.assertTrue(all(distribution.job(uid,tid,job['id'])['dueAt']==at(18,0) for job in jobs))
+            path='/workspaces/'+tid+'/group-automations/'+did
+            settings={'niche':'Cozinha','start':'09:00','end':'21:00','interval_minutes':10,'expected_revision':group['revision']}
+            edited=self.call(path,settings,'PUT')
+            self.assertEqual(edited.status_code,200,edited.text)
+            self.assertEqual(ref.get().get('dueAt'),clock)
+            after=distribution.schedule(uid,tid,did,'automated')
+            self.assertEqual(after['status'],'scheduled')
+            self.assertEqual(after['slots'][after['next_id']],clock)
+            self.assertTrue(distribution.tick(tenant_id=tid,actor=uid))
+            self.assertFalse(distribution.tick(tenant_id=tid,actor=uid))
+            pending=distribution.page(uid,tid,destination_id=did,state='pending')['items'][0]
+            recent=distribution.schedule(uid,tid,did,'automated')
+            self.assertEqual(recent['slots'][pending['id']],at(16,59))
+            pending_ref=self.repo.db.collection('distributionJobs').document(pending['id'])
+            pending_ref.update({'dueAt':at(16,59),'expiresAt':at(16,58)})
+            self.assertEqual(distribution.schedule(uid,tid,did,'automated')['status'],'no_slot')
+            pending_ref.update({'expiresAt':at(23,59)})
+            pending_ref.update({'dueAt':at(21,0),'blocked':'Fora do horário de funcionamento no fuso America/Sao_Paulo'})
+            distribution.repair_publication_waits(tenant_id=tid)
+            self.assertEqual(pending_ref.get().get('dueAt'),at(16,59))
+            clock=at(16,59)
+            self.assertTrue(distribution.tick(tenant_id=tid,actor=uid))
+            self.assertEqual(distribution.job(uid,tid,pending['id'])['state'],'simulated')
+            settings.update(expected_revision=edited.json()['revision'],start='09:00',end='09:00')
+            self.assertEqual(self.call(path,settings,'PUT').status_code,400)
+            provider_retry=clock+timedelta(minutes=2)
+            ref.update({'phase':'shopee_rate','dueAt':provider_retry})
+            all_day=self.call(path,{**settings,'all_day':True},'PUT')
+            self.assertEqual(all_day.status_code,200,all_day.text)
+            self.assertEqual(tenant.collection('destinations').document(did).get().get('windows'),[])
+            self.assertEqual(ref.get().get('dueAt'),provider_retry)
+            night=PrivateBot(self.operations).save_connection(uid,tid,models.ChannelConnection(name='Janela noturna'))
+            night_group=groups.save(uid,tid,GroupInput(name='Cozinha noturna',connection_id=night['id'],
+                external_id='sandbox-offers',niche='Cozinha',start='22:00',end='06:00',interval_minutes=30))
+            night_group=groups.operate(uid,tid,night_group['id'],OperationInput(mode='automated',expected_revision=night_group['revision']))
+            night_id=night_group['id']
+            night_aid=key('group-automation:'+night_id)[:32]
+            night_jobs=[]
+            for index in (3,4):
+                offer=self.operations.save_draft(uid,tid,models.Draft(
+                    name='Panela de inox '+str(index),niche='Cozinha',price_cents=2990,url=f'https://shopee.com.br/product/1/{index}'))
+                night_jobs.append(distribution.enqueue(uid,tid,models.DistributionRequest(
+                    offer_id=offer['id'],destination_id=night_id,require_review=False),automation_id=night_aid))
+            self.assertFalse(distribution.tick(tenant_id=tid,actor=uid))
+            clock=at(23,45)
+            self.assertTrue(distribution.tick(tenant_id=tid,actor=uid))
+            self.assertFalse(distribution.tick(tenant_id=tid,actor=uid))
+            clock+=timedelta(minutes=29)
+            self.assertFalse(distribution.tick(tenant_id=tid,actor=uid))
+            clock+=timedelta(minutes=1)
+            self.assertTrue(distribution.tick(tenant_id=tid,actor=uid))
+            self.assertTrue(all(distribution.job(uid,tid,job['id'])['state']=='simulated' for job in night_jobs))
 
     def test_six_schedules_three_cycles_and_scoped_queue_removal(self):
         self.pro()

@@ -30,6 +30,11 @@ def main():
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(channel='chrome')
             page = browser.new_page(viewport={'width': 1440, 'height': 900})
+            print('Relógio Chromium:',page.evaluate("""() => ({
+                fuso: Intl.DateTimeFormat().resolvedOptions().timeZone,
+                utc: new Date().toISOString(),
+                saoPaulo: new Date().toLocaleTimeString('pt-BR',{timeZone:'America/Sao_Paulo'})
+            })"""))
             errors = []
             page.on('pageerror', lambda _: errors.append('erro de JavaScript'))
             page.route('**/*', lambda route: route.continue_() if route.request.url.startswith(BASE+'/') else route.abort())
@@ -68,6 +73,12 @@ def main():
                 page.get_by_label('Grupo de destino').select_option(group_id)
                 page.get_by_label('Nicho dos produtos').fill(name.split()[0])
                 page.get_by_label('Intervalo entre publicações').select_option(str(interval))
+                if interval==5:
+                    page.get_by_label('Horário inicial').fill('09:00')
+                    page.get_by_label('Horário final').fill('21:00')
+                elif interval==10:
+                    page.get_by_label('Permitir publicações 24 horas').check()
+                    expect(page.get_by_label('Horário inicial')).to_have_count(0)
                 page.get_by_role('button', name='Criar automação').click()
                 card = cards.filter(has_text=name)
                 expect(card.get_by_role('button', name='Iniciar automação')).to_be_visible()
@@ -88,6 +99,8 @@ def main():
                 run([*compose, 'up', '-d', '--no-deps', '--wait', 'backend'], cwd=cwd, check=True)
             page.goto(center)
             expect(page.get_by_role('button', name='Pausar automação')).to_have_count(3)
+            expect(cards.filter(has_text=names[0]).get_by_text('09:00–21:00',exact=True)).to_be_visible()
+            expect(cards.filter(has_text=names[2]).get_by_text('24 horas',exact=True)).to_be_visible()
             assert [cards.filter(has_text=name).inner_text().count(f'A cada {n} min')
                     for name, n in zip(names, (5, 15, 10))] == [1, 1, 1]
             for name in names:

@@ -123,6 +123,8 @@ Compose define `FILIAUTO_CONTAINER`, `FILIAUTO_DATA`, `FIRESTORE_EMULATOR_HOST` 
 
 ## Automação
 
+Os horários de publicação são interpretados no fuso do grupo. Uma janela de 22:00 a 06:00 atravessa a meia-noite. Use **Permitir publicações 24 horas** para retirar a restrição de horário. Ao editar uma rotina ativa, a previsão é recalculada com a fila existente e com o intervalo desde o último envio confirmado. A pesquisa de produtos tem seu próprio agendamento.
+
 O Garimpo pode avançar para outro termo do nicho quando o catálogo devolve o erro GraphQL 10000 em uma consulta individual. Pausas por limite da Shopee continuam visíveis e respeitadas. Na atividade, compare produtos encontrados, elegíveis após deduplicação e ofertas na fila.
 
 Cada grupo pode ter uma rotina cadastrada. O limite total é administrado por plano. Pausar ou remover uma rotina preserva fila e histórico. O envio contínuo manual e a automação são exclusivos dentro de um grupo. A troca pede confirmação e preserva as ofertas das duas filas. Ao vencer o Pro, as rotinas são bloqueadas e pausadas. Após recuperar o acesso, inicie novamente as rotinas desejadas.

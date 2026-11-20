@@ -176,6 +176,7 @@ class WebRunner:
         if not done.wait(45):
             box['expired']=True
             raise ValueError('Resultado incerto; confira o grupo antes de qualquer nova tentativa.')
+        if box.get('preflight'):raise box['preflight']
         if box.get('rejected'):raise DispatchRejected(box['rejected'])
         if box.get('error'):raise ValueError('Envio não confirmado. Sem repetição automática.')
         return box['receipt']
@@ -196,6 +197,9 @@ class WebRunner:
             if not self.process or self.process.poll() is not None:raise ValueError('Conexão indisponível.')
             self.receipts[command['request_id']]=(done,box,command['key'],command['revision'])
             self.process.stdin.write(json.dumps(command)+'\n');self.process.stdin.flush()
+        except DispatchRejected as error:
+            box['preflight']=error
+            done.set()
         except (ValueError,AccessDenied,OSError,GoogleAPICallError):box['error']=True;done.set()
 
     def start(self):

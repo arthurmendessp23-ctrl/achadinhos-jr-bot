@@ -77,6 +77,7 @@ def main():
             if not schedules_ready:
                 automations.restore_legacy_group_quota()
                 automations.restore_missing_group_schedules()
+                distribution.repair_publication_waits()
                 schedules_ready = True
             try:
                 operations.search.work()

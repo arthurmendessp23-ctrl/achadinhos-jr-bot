@@ -1,5 +1,5 @@
 """Durable simulated and local distribution. Transport acceptance is not delivery."""
-from datetime import datetime, time, timedelta
+from datetime import timedelta
 from zoneinfo import ZoneInfo
 from .group_operation import automation_access,permits,visible_mode
 import secrets
@@ -7,10 +7,11 @@ from random import SystemRandom
 from google.cloud import firestore
 from google.api_core.exceptions import FailedPrecondition
 from . import models
-from .destinations import Destinations,evaluate,message,open_window,publication_capacity,workflow_settings
+from .destinations import Destinations,evaluate,message,publication_capacity,workflow_settings
+from .publication_schedule import after_interval,local_time,next_publication,open_window,timing_hold
 from .operations import identifier
 from .repository import now,key,AccessDenied
-from .local_delivery import DispatchRejected, allowed
+from .local_delivery import DispatchRejected, DispatchWindowClosed, allowed
 from .scout_niches import classify,known as known_niche
 from .shopee import RequestWait
 
@@ -47,25 +48,61 @@ def automatic_order(job, jid, instant):
 
 
 def forecast_slot(earliest, expires, rules, timezone, usage):
-    current=earliest
-    limit=min(expires,earliest+timedelta(days=7))
-    while current<limit:
-        local=current.astimezone(timezone)
-        day=local.date()
-        tomorrow=datetime.combine(day+timedelta(days=1),time.min,tzinfo=timezone)
-        next_slot=tomorrow
-        if publication_capacity(rules,lambda:usage(day.isoformat())):
-            windows=rules.get('windows',[])
-            if open_window(windows,local):return current
-            for window in windows:
-                if local.weekday() in window['weekdays']:
-                    start=datetime.combine(day,time.fromisoformat(window['start']),tzinfo=timezone)
-                    if local<start<next_slot:next_slot=start
-        current=next_slot.astimezone(earliest.tzinfo)
-    return None
+    return next_publication(earliest,expires,rules.get('windows',[]),timezone,
+                            lambda day:publication_capacity(rules,lambda:usage(day)))
+
+def publication_waiting_jobs(db,tid,did,tx,*,resuming=False):
+    query=db.collection('distributionJobs')
+    for field,value in [('tenantId',tid),('destinationId',did),('workflow','automated'),('state','pending')]:
+        query=query.where(filter=firestore.FieldFilter(field,'==',value))
+    rows=[]
+    for row in query.limit(100).stream(transaction=tx):
+        job=row.to_dict();blocked=job.get('blocked')
+        if not job.get('dispatchAttemptedAt') and (timing_hold(blocked) or (resuming and blocked=='mode_paused')):
+            rows.append(row)
+    return rows
+
+
+def wake_publication_jobs(tx,rows,instant):
+    for row in rows:
+        job=row.to_dict()
+        if job['expiresAt']<=instant:continue
+        planned=job.get('calendarAt',instant) if job.get('request',{}).get('scheduled_at') else instant
+        tx.update(row.reference,{'dueAt':max(instant,planned),'blocked':firestore.DELETE_FIELD})
 
 
 class Distribution:
+    def repair_publication_waits(self,*,tenant_id=None):
+        schedules=self.db.collection('automationSchedules').where(filter=firestore.FieldFilter('enabled','==',True))
+        if tenant_id:schedules=schedules.where(filter=firestore.FieldFilter('tenantId','==',tenant_id))
+        for row in schedules.stream():
+            schedule=row.to_dict()
+            tid,aid=schedule['tenantId'],schedule['automationId']
+            tenant=self.db.collection('tenants').document(tid)
+            rule=tenant.collection('automations').document(aid).get().to_dict() or {}
+            targets=rule.get('destination_ids',[])
+            if len(targets)!=1 or aid!=key('group-automation:'+targets[0])[:32]:continue
+            did=targets[0]
+            @firestore.transactional
+            def repair(tx):
+                dest_ref=tenant.collection('destinations').document(did)
+                group=dest_ref.get(transaction=tx).to_dict() or {}
+                state=row.reference.get(transaction=tx).to_dict() or {}
+                if group.get('operationMode')!='automated' or not state.get('enabled'):return
+                instant=now()
+                if not open_window(group.get('windows',[]),local_time(instant,group['timezone'])):return
+                lane=dest_ref.collection('settings').document('dispatch').get(transaction=tx).to_dict() or {}
+                confirmed=lane.get('confirmedAt')
+                cadence=after_interval(instant,confirmed,group['interval_minutes'])
+                jobs=publication_waiting_jobs(self.db,tid,did,tx)
+                for job_ref in jobs:
+                    job=job_ref.to_dict()
+                    planned=job.get('calendarAt',instant) if job.get('request',{}).get('scheduled_at') else instant
+                    slot=next_publication(max(cadence,planned),job['expiresAt'],group.get('windows',[]),group['timezone'],lambda _:True)
+                    if slot and job['dueAt']>slot:
+                        tx.update(job_ref.reference,{'dueAt':slot,'blocked':firestore.DELETE_FIELD})
+            repair(self.db.transaction())
+
     def ensure_publication_history(self,uid,tid):
         tenant=self.tenant(uid,tid,True);marker=tenant.collection('settings').document('publicationHistory')
         state=marker.get().to_dict() or {}
@@ -586,10 +623,12 @@ class Distribution:
             return days[day]
         consumed={}
         def usage(day):return daily(day).get('count',0)+consumed.get(day,0)
-        today=current.astimezone(timezone).date().isoformat()
+        local=local_time(current,timezone)
+        inside_window=open_window(rules.get('windows',[]),local)
+        today=local.date().isoformat()
         last=lane.get('confirmedAt') or daily(today).get('lastAt')
-        earliest=max(current,last+interval) if last else current
-        may_advance=((workflow=='manual' or earliest<=current) and open_window(rules.get('windows',[]),current.astimezone(timezone))
+        earliest=after_interval(current,last,rules['interval_minutes'])
+        may_advance=((workflow=='manual' or earliest<=current) and inside_window
                      and publication_capacity(rules,lambda:usage(today)))
         output['status']='approval' if review else 'empty'
         authorized={}
@@ -632,12 +671,12 @@ class Distribution:
                 output['advance_blockers'][row.id]='A oferta já tem uma tentativa registrada.' if job.get('dispatchAttemptedAt') else 'Aguarde o horário permitido e a disponibilidade do grupo.'
             slot=forecast_slot(max(earliest,job['dueAt']),expiry,rules,timezone,usage)
             if slot is None:
-                if not output['slots']:output['status']='window'
+                if not output['slots']:output['status']='no_slot' if inside_window else 'window'
                 continue
             output['slots'][row.id]=slot
             if output['next_id'] is None:
                 output['next_id']=row.id
-                output['status']='scheduled' if open_window(rules.get('windows',[]),current.astimezone(timezone)) and publication_capacity(rules,lambda:usage(today)) else 'window'
+                output['status']='scheduled' if inside_window else 'window'
                 if workflow=='automated' and output['status']=='scheduled' and waiting_for_price:
                     output.update(status=job['blocked'],retry_at=job['dueAt'])
             day=slot.astimezone(timezone).date().isoformat()
@@ -695,7 +734,7 @@ class Distribution:
                     raise ValueError('Há outra oferta antecipada neste grupo.')
                 rules=workflow_settings(dest,'manual')
                 confirmed=lane.get('confirmedAt')
-                earliest=max(instant,confirmed+timedelta(minutes=rules['interval_minutes'])) if confirmed else instant
+                earliest=after_interval(instant,confirmed,rules['interval_minutes'])
                 tx.set(lane_ref,{'expeditedJobId':jid},merge=True)
                 tx.update(ref,{'dueAt':earliest,'expeditedAt':instant})
                 return
@@ -1017,7 +1056,17 @@ class Distribution:
                 if lane.get('leaseUntil',instant)>instant:
                     tx.update(ref,{'dueAt':min(lane['leaseUntil'],instant+timedelta(seconds=10))})
                     return None
-                if check['timing_reasons']:tx.update(ref,{'dueAt':instant+timedelta(seconds=10),'blocked':'; '.join(check['timing_reasons'])});return None
+                if check['timing_reasons']:
+                    rules=workflow_settings(dest,job.get('workflow'))
+                    day_usage=group.collection('usage').document(check['date_key']).get(transaction=tx).to_dict() or {}
+                    confirmed=lane.get('confirmedAt') or day_usage.get('lastAt')
+                    earliest=after_interval(instant,confirmed,rules['interval_minutes'])
+                    def usage(day):
+                        data=day_usage if day==check['date_key'] else group.collection('usage').document(day).get(transaction=tx).to_dict() or {}
+                        return data.get('count',0)
+                    slot=forecast_slot(earliest,job['expiresAt'],rules,rules['timezone'],usage)
+                    tx.update(ref,{'dueAt':slot or job['expiresAt'],'blocked':'publication_timing'})
+                    return None
                 publication=group.collection('productPublications').document(publication_key(offer))
                 last=publication.get(transaction=tx).to_dict()
                 stale=offer.get('source')=='shopee' and offer.get('verifiedAt',now()-timedelta(days=1))<now()-timedelta(minutes=15)
@@ -1145,7 +1194,13 @@ class Distribution:
                     tx.update(lane_ref,{'jobId':firestore.DELETE_FIELD,'fence':firestore.DELETE_FIELD,'leaseUntil':firestore.DELETE_FIELD})
                     if ledger.get('previous'):tx.set(publication,ledger['previous'])
                     else:tx.delete(publication)
-                    tx.update(ref,{'state':'review','error':reason,'dispatchAttemptedAt':firestore.DELETE_FIELD})
+                    deferred=isinstance(error,DispatchWindowClosed)
+                    changes={'dispatchAttemptedAt':firestore.DELETE_FIELD}
+                    if deferred:
+                        changes.update(state='pending',dueAt=now(),attempts=max(0,current.get('attempts',1)-1))
+                    else:
+                        changes.update(state='review',error=reason)
+                    tx.update(ref,changes)
                     tx.create(tenant.collection('audit').document(),{'actor':current['actor'],'action':'distribution.rejected','resource':row.id,'at':firestore.SERVER_TIMESTAMP})
                 reject(self.db.transaction())
             except (ValueError,AccessDenied,OSError):

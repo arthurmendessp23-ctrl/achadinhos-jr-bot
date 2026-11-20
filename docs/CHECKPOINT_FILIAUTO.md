@@ -1,3 +1,9 @@
+## Janela e cadência de publicação
+
+Em 20/11/2026, Windows mostrou 16:53 no fuso de São Paulo; Docker, backend, worker, frontend e emulador mostraram 19:53 UTC. O timestamp de leitura do Firestore coincidiu com o backend, que converteu para 16:53. Os grupos observados com janela 09:00–21:00 estavam pausados e a janela estava aberta. A previsão anterior confundia “sem horário antes de vencer” com “fora da janela”. O worker usava adiamentos de dez segundos em vez do próximo horário permitido.
+
+Previsão, worker e verificação antes do transporte usam a mesma lógica IANA. Alterações de horário ou intervalo reavaliam esperas temporais da fila automática existente e reagendam o garimpo sem reduzir bloqueios legítimos. O worker reconcilia esperas inconsistentes de grupos ativos no início. Horários noturnos atravessam o dia e a seleção explícita de 24 horas mantém as outras regras. Nenhuma automação pausada foi reativada para testar.
+
 ## Auditoria operacional do Garimpo e do WhatsApp
 
 Na rodada relatada, quatro produtos passaram pelos filtros, três já estavam na fila na hora da seleção e um tinha repetição bloqueada. Outro termo retornava HTTP 200 com erro GraphQL 10000. A varredura deixava o cursor parado nesse termo e o painel tratava o erro genérico como indisponibilidade. As buscas manual por nicho e automática agora tentam os próximos termos nesse caso, preservando as esperas do fornecedor. O painel distingue falha de catálogo de descartes e conta elegibilidade após deduplicação.
