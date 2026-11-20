@@ -6,7 +6,7 @@ type Event={id:string;at:string;level:string;service:string;message:string;code:
 type Page={items:Event[];next_cursor:string|null;watermark:string|null}
 type Diagnostics={backend:string;database:string;scout:{status:string;heartbeat?:string};dispatch:{status:string;heartbeat?:string};pending?:number;overdue?:number;shopee?:string;whatsapp?:string;retention_days?:number}
 const severity:Record<string,string>={info:'Info',success:'Sucesso',warning:'Aviso',error:'Erro'}
-const states:Record<string,string>={ready:'Respondendo',responding:'Respondendo',unavailable:'Indisponível',idle:'Ocioso',busy:'Processando',stalled:'Travado',connected:'Conectado',read_only:'Grupo somente para leitura',simulation:'Em simulação',verified:'Verificada em consulta',configured:'Configurada',not_configured:'Não configurada'}
+const states:Record<string,string>={ready:'Respondendo',responding:'Respondendo',unavailable:'Indisponível',idle:'Ocioso',busy:'Processando',stalled:'Travado',connected:'Conectado',read_only:'Conta sem permissão de publicar',permission_unverified:'Permissão de publicação pendente',simulation:'Em simulação',verified:'Verificada em consulta',configured:'Configurada',not_configured:'Não configurada'}
 const stamp=(value:string)=>new Date(value).toLocaleString('pt-BR')
 
 export function OperationalLogs({root,initialGroup='',admin=false}:{root:string;initialGroup?:string;admin?:boolean}){

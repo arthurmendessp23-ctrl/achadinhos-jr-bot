@@ -24,7 +24,20 @@ async function checkGroup(entry,recipient){
   if(!chat)throw new PreflightError('no_group');
   if(!chat.isGroup)throw new PreflightError('not_group');
   if(chat.id?._serialized!==recipient)throw new PreflightError('different_group');
-  if(chat.isReadOnly)throw new PreflightError('read_only');
+  if(chat.isReadOnly) {
+    // whatsapp-web.js maps the group's "announce" setting to isReadOnly.
+    // Ask the same Web model whether the linked account is allowed to post.
+    const restriction=await entry.client.pupPage?.evaluate((id)=>{
+      const group=window.require('WAWebCollections').Chat.get(id);
+      if(!group?.groupMetadata) return 'permission_unverified';
+      if(group.isReadOnly===true) return 'read_only';
+      const admin=group.iAmAdmin?.();
+      if(group.groupMetadata.announce===true && admin===false) return 'read_only';
+      if(group.isReadOnly===false && (admin===true || group.groupMetadata.announce===false)) return 'ready';
+      return 'permission_unverified';
+    },recipient).catch(()=>null);
+    if(restriction!=='ready')throw new PreflightError(restriction==='read_only'?'read_only':'permission_unverified');
+  }
   if(entry.stopped)throw new PreflightError('disconnected');
 }
 module.exports={sendOffer,PreflightError,checkGroup};

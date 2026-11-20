@@ -14,7 +14,7 @@ from google.cloud import firestore
 from fastapi import Depends
 from pydantic import Field
 from .models import Command
-from .local_delivery import DispatchRejected,READ_ONLY_MESSAGE
+from .local_delivery import DispatchRejected,GROUP_PERMISSION_PROBE_VERSION,POSTING_HOLDS
 from .operational_logs import job_event,record
 from .repository import AccessDenied,key as document_key,now
 from .operations import identifier
@@ -25,7 +25,7 @@ REJECTIONS = {
     'no_group': 'O WhatsApp não encontrou o grupo ao preparar o envio.',
     'not_group': 'O WhatsApp retornou um destino que não é um grupo.',
     'different_group': 'O destino retornado pelo WhatsApp diverge do grupo autorizado.',
-    'read_only': READ_ONLY_MESSAGE,
+    **POSTING_HOLDS,
     'invalid_message': 'A mensagem foi recusada antes do envio. Confira o texto da oferta.',
     'invalid_media': 'A fotografia foi recusada antes do envio. Revise a imagem da oferta.',
     'invalid_request': 'A solicitação de envio foi recusada pelo serviço local.',
@@ -203,9 +203,9 @@ class WebRunner:
                     or not config.get('local_sending') or not config.get('consent')):return
             probe=group.collection('settings').document('whatsappProbe')
             previous=probe.get(transaction=tx).to_dict() or {}
-            tx.set(probe,{'status':result,'at':now(),'revision':event['revision']})
-            if result!=previous.get('status'):
-                code={'ready':'group_ready','read_only':'group_read_only'}.get(result,'waiting_connection')
+            tx.set(probe,{'status':result,'at':now(),'revision':event['revision'],'version':GROUP_PERMISSION_PROBE_VERSION})
+            if result!=previous.get('status') or previous.get('version')!=GROUP_PERMISSION_PROBE_VERSION:
+                code={'ready':'group_ready','read_only':'group_read_only','permission_unverified':'group_permission_unverified'}.get(result,'waiting_connection')
                 record(self.db,code,tx=tx,
                        operation=tid,group=group.id,reason=result)
         update(self.db.transaction())

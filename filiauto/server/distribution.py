@@ -11,7 +11,7 @@ from .destinations import Destinations,evaluate,message,publication_capacity,wor
 from .publication_schedule import after_interval,local_time,next_publication,open_window,timing_hold
 from .operations import identifier
 from .repository import now,key,AccessDenied
-from .local_delivery import DispatchRejected, DispatchWindowClosed, allowed,authorize
+from .local_delivery import DispatchRejected, DispatchWindowClosed, POSTING_HOLDS, allowed,authorize
 from .scout_niches import classify,known as known_niche
 from .shopee import RequestWait
 from .operational_logs import job_event
@@ -1062,7 +1062,7 @@ class Distribution:
                     try:authorize(self.op,uid,tid,dest,tx,group_id=job['destinationId'])
                     except (ValueError,AccessDenied) as error:
                         reason=error.code if isinstance(error,DispatchRejected) else 'channel_unavailable'
-                        tx.update(ref,{'dueAt':instant+timedelta(seconds=60 if reason=='read_only' else 15),'blocked':reason})
+                        tx.update(ref,{'dueAt':instant+timedelta(seconds=60 if reason in POSTING_HOLDS else 15),'blocked':reason})
                         if job.get('blocked')!=reason:
                             job_event(self.db,'waiting_connection',job,tx,connected=False,reason=reason)
                         return None
@@ -1221,10 +1221,10 @@ class Distribution:
                     tx.update(lane_ref,{'jobId':firestore.DELETE_FIELD,'fence':firestore.DELETE_FIELD,'leaseUntil':firestore.DELETE_FIELD})
                     if ledger.get('previous'):tx.set(publication,ledger['previous'])
                     else:tx.delete(publication)
-                    deferred=isinstance(error,DispatchWindowClosed) or error.code=='read_only'
+                    deferred=isinstance(error,DispatchWindowClosed) or error.code in POSTING_HOLDS
                     changes={'dispatchAttemptedAt':firestore.DELETE_FIELD}
                     if deferred:
-                        changes.update(state='pending',dueAt=now()+timedelta(seconds=60 if error.code=='read_only' else 0),
+                        changes.update(state='pending',dueAt=now()+timedelta(seconds=60 if error.code in POSTING_HOLDS else 0),
                                        blocked=error.code,attempts=max(0,current.get('attempts',1)-1))
                     else:
                         changes.update(state='review',error=reason)

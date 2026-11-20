@@ -1,4 +1,6 @@
 """Development-only dispatch authorization; consent is per group, never inferred."""
+from datetime import timedelta
+
 from .repository import AccessDenied, now
 from .group_operation import permits
 
@@ -14,7 +16,19 @@ class DispatchWindowClosed(DispatchRejected):
     """The window closed between reserving the task and calling the transport."""
 
 
-READ_ONLY_MESSAGE='O WhatsApp informa que este grupo está somente para leitura neste aparelho. Confira a permissão de postar com a conta vinculada.'
+GROUP_PERMISSION_PROBE_VERSION=2
+POSTING_HOLDS={
+    'read_only': 'A conta vinculada está sem permissão para publicar neste grupo no WhatsApp Web.',
+    'permission_unverified': 'O WhatsApp Web ainda não confirmou a permissão de publicação da conta vinculada.',
+}
+
+
+def recent_posting_hold(probe,revision):
+    observed=probe.get('at')
+    status=probe.get('status')
+    if (probe.get('version')==GROUP_PERMISSION_PROBE_VERSION and status in POSTING_HOLDS
+            and probe.get('revision')==revision and observed and now()-observed<timedelta(seconds=120)):
+        return status
 
 
 def authorize(op, uid, tid, destination, tx=None, *, group_id=None):
@@ -34,12 +48,10 @@ def authorize(op, uid, tid, destination, tx=None, *, group_id=None):
         raise ValueError('Reconecte o WhatsApp e atualize os grupos antes de enviar.')
     if config.get('external_id') != address:raise AccessDenied
     if group_id:
-        from datetime import timedelta
         probe=op.db.collection('tenants').document(tid).collection('destinations').document(group_id).collection(
             'settings').document('whatsappProbe').get(transaction=tx).to_dict() or {}
-        if (probe.get('status')=='read_only' and probe.get('revision')==connection['revision']
-                and probe.get('at',now()-timedelta(minutes=5))>now()-timedelta(seconds=120)):
-            raise DispatchRejected(READ_ONLY_MESSAGE,'read_only')
+        hold=recent_posting_hold(probe,connection['revision'])
+        if hold:raise DispatchRejected(POSTING_HOLDS[hold],hold)
     return {'key': tid + ':' + cid, 'revision': connection['revision'], 'recipient': address}
 
 

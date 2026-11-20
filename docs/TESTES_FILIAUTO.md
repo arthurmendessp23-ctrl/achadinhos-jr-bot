@@ -1,3 +1,9 @@
+## Permissão de publicação no WhatsApp Web
+
+- A sondagem somente leitura, executando a verificação do gateway contra a sessão local, retornou `ready` para JR Fashion e JR Casa & Cozinha. Ambos restringem o envio aos administradores, e ambos reconheceram a conta vinculada como administradora. O modelo nativo informou que as duas conversas estavam graváveis.
+- Oito testes Node passaram, incluindo administrador, participante sem permissão, conversa realmente bloqueada e permissão desconhecida. Três testes Python passaram em um projeto Docker isolado, sem worker, após a execução no ambiente compartilhado apresentar duas falhas. Os casos cobriram a fila pendente, o descarte da sondagem antiga e a prevenção de repetição em resultados incertos. Build do frontend aprovado.
+- A validação atual não chamou o envio. Carregar a correção no worker local pode retomar os envios já programados. A aplicação no worker aguarda autorização para reiniciar e retomar a operação.
+
 ## Publicação e logs operacionais
 
 - Docker local: 24 testes de automação, distribuição e fila passaram na mesma execução. O teste de regressão de destino somente leitura também passou isoladamente. A fila permaneceu pendente sem chamar o envio e voltou a ser elegível após a liberação do destino. Os seis testes Node do transporte passaram.

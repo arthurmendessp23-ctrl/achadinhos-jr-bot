@@ -6,7 +6,7 @@ from tests import test_web_whatsapp as web_harness
 from server import models
 from server.groups import Groups, GroupInput
 from server.distribution import Distribution
-from server.local_delivery import DispatchRejected, prepare, authorize
+from server.local_delivery import DispatchRejected, GROUP_PERMISSION_PROBE_VERSION, prepare, authorize
 from server.repository import AccessDenied, now
 
 
@@ -435,12 +435,18 @@ class LocalDeliveryTest(unittest.TestCase):
         probe=self.repo.db.collection('tenants').document(self.ta).collection('destinations').document(
             group['id']).collection('settings').document('whatsappProbe')
         probe.set({'status':'read_only','at':now(),'revision':connection['revision']})
-        self.assertFalse(distribution.tick(tenant_id=self.ta,actor=uid))
-        queued=distribution.job(uid,self.ta,job['id'])
-        self.assertEqual((queued['state'],queued['blocked']),('pending','read_only'))
-        transport.assert_not_called()
+        stored_group=probe.parent.parent.get().to_dict()
+        authorize(distribution.op,uid,self.ta,stored_group,group_id=group['id'])
+        job_ref=self.repo.db.collection('distributionJobs').document(job['id'])
+        for hold in ('read_only','permission_unverified'):
+            probe.update({'status':hold,'version':GROUP_PERMISSION_PROBE_VERSION})
+            job_ref.update({'dueAt':now()})
+            self.assertFalse(distribution.tick(tenant_id=self.ta,actor=uid))
+            queued=distribution.job(uid,self.ta,job['id'])
+            self.assertEqual((queued['state'],queued['blocked']),('pending',hold))
+            transport.assert_not_called()
         probe.update({'status':'ready'})
-        self.repo.db.collection('distributionJobs').document(job['id']).update({'dueAt':now()})
+        job_ref.update({'dueAt':now()})
         self.assertTrue(distribution.tick(tenant_id=self.ta,actor=uid))
         self.assertEqual(distribution.job(uid,self.ta,job['id'])['state'],'sent')
         transport.assert_called_once()

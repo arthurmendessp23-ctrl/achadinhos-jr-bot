@@ -10,6 +10,7 @@ from google.cloud import firestore
 from pydantic import Field
 
 from .config import data_directory
+from .local_delivery import recent_posting_hold
 from .models import Command
 from .operations import identifier
 from .repository import AccessDenied, now
@@ -27,7 +28,8 @@ EVENTS = {
     'timing': ('warning', 'agendamento', 'Publicação adiada pelas regras de horário ou intervalo.'),
     'waiting_connection': ('warning', 'whatsapp', 'O vínculo do grupo não está disponível para publicar.'),
     'group_ready': ('success', 'whatsapp', 'Grupo autorizado localizado pelo aparelho.'),
-    'group_read_only': ('warning', 'whatsapp', 'O WhatsApp marcou o grupo como somente leitura neste aparelho.'),
+    'group_read_only': ('warning', 'whatsapp', 'A conta vinculada não pode publicar neste grupo pelo WhatsApp Web.'),
+    'group_permission_unverified': ('warning', 'whatsapp', 'A permissão de publicação da conta vinculada ainda não foi confirmada.'),
     'connection_state': ('info', 'whatsapp', 'O estado da conexão WhatsApp mudou.'),
     'price_check': ('info', 'preparação', 'Confirmando os dados comerciais antes da publicação.'),
     'reserved': ('info', 'publicação', 'Worker reservou a oferta e validou as permissões.'),
@@ -45,7 +47,7 @@ NUMBERS = {'found', 'eligible', 'queued', 'duplicates', 'rejected', 'errors', 'i
            'price_max', 'commission_min', 'discount_min', 'page', 'provider_code'}
 FLAGS = {'photo', 'affiliate_link', 'message_ready', 'simulated', 'permitted', 'connected'}
 DATES = {'due_at', 'confirmed_at', 'lease_until', 'next_search', 'server_time'}
-REASONS = {'no_group', 'lookup_failed', 'not_group', 'read_only', 'different_group', 'disconnected', 'invalid_message',
+REASONS = {'no_group', 'lookup_failed', 'not_group', 'read_only', 'permission_unverified', 'different_group', 'disconnected', 'invalid_message',
            'invalid_media', 'invalid_request', 'window_closed', 'not_confirmed', 'mode_paused', 'shopee_rate',
            'shopee_busy', 'plan_quota', 'run_quota', 'empty', 'provider', 'catalogue_error', 'error',
            'candidate_invalid', 'product_not_returned', 'lookup_provider', 'lookup_redirect', 'lookup_credentials',
@@ -170,8 +172,8 @@ def diagnostics(platform,operation='',group=''):
                 result['whatsapp']='connected' if connection.get('status')=='connected' and observed and now()-observed<timedelta(seconds=90) else 'simulation' if destination.get('channel')=='simulation' else 'unavailable'
                 if result['whatsapp']=='connected':
                     probe=destination_ref.collection('settings').document('whatsappProbe').get().to_dict() or {}
-                    if (probe.get('status')=='read_only' and probe.get('revision')==connection.get('revision')
-                            and now()-probe['at']<timedelta(seconds=120)):result['whatsapp']='read_only'
+                    hold=recent_posting_hold(probe,connection.get('revision'))
+                    if hold:result['whatsapp']=hold
     except GoogleAPICallError:result['database']='unavailable'
     return result
 
