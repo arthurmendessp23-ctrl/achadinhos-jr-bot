@@ -6,11 +6,18 @@ from .group_operation import permits
 class DispatchRejected(ValueError):
     """The local gateway confirmed that it did not call the send API."""
 
+    def __init__(self,message,code='unknown'):
+        super().__init__(message)
+        self.code=code
+
 class DispatchWindowClosed(DispatchRejected):
     """The window closed between reserving the task and calling the transport."""
 
 
-def authorize(op, uid, tid, destination, tx=None):
+READ_ONLY_MESSAGE='O WhatsApp informa que este grupo está somente para leitura neste aparelho. Confira a permissão de postar com a conta vinculada.'
+
+
+def authorize(op, uid, tid, destination, tx=None, *, group_id=None):
     if op.platform.profile.name != 'development':
         raise ValueError('Envio WhatsApp Web disponível somente no desenvolvimento local.')
     config = destination.get('groupConfig', {})
@@ -26,12 +33,19 @@ def authorize(op, uid, tid, destination, tx=None):
     if state['status'] != 'connected' or not any(g['id'] == address for g in state['groups']):
         raise ValueError('Reconecte o WhatsApp e atualize os grupos antes de enviar.')
     if config.get('external_id') != address:raise AccessDenied
+    if group_id:
+        from datetime import timedelta
+        probe=op.db.collection('tenants').document(tid).collection('destinations').document(group_id).collection(
+            'settings').document('whatsappProbe').get(transaction=tx).to_dict() or {}
+        if (probe.get('status')=='read_only' and probe.get('revision')==connection['revision']
+                and probe.get('at',now()-timedelta(minutes=5))>now()-timedelta(seconds=120)):
+            raise DispatchRejected(READ_ONLY_MESSAGE,'read_only')
     return {'key': tid + ':' + cid, 'revision': connection['revision'], 'recipient': address}
 
 
-def allowed(op, uid, tid, destination, tx=None):
+def allowed(op, uid, tid, destination, tx=None, *, group_id=None):
     if destination['channel'] == 'simulation':return True
-    try:authorize(op, uid, tid, destination, tx);return True
+    try:authorize(op, uid, tid, destination, tx,group_id=group_id);return True
     except (ValueError, AccessDenied):return False
 
 
@@ -57,7 +71,7 @@ def prepare(op, job):
         lane=tenant.collection('destinations').document(current['destinationId']).collection('settings').document('dispatch').get(transaction=tx).to_dict() or {}
         if lane.get('jobId')!=job['id'] or lane.get('fence')!=job['fence'] or lane.get('leaseUntil',now())<=now():
             raise ValueError('A reserva de envio deste grupo expirou.')
-        connection = authorize(op, uid, tid, dest, tx)
+        connection = authorize(op, uid, tid, dest, tx,group_id=current['destinationId'])
         control = tenant.collection('settings').document('distribution').get(transaction=tx).to_dict() or {}
         manual = not current.get('automationId') and current.get('manualReleased') and (control.get('manualOverride') or bool(dest.get('operationRun') and dest['operationRun']==current.get('manualReleaseKey')))
         offer = tenant.collection('offers').document(current['offerId']).get(transaction=tx).to_dict() or {}
@@ -67,7 +81,7 @@ def prepare(op, job):
         instant=now()
         rules=workflow_settings(dest,current.get('workflow'))
         if not open_window(rules.get('windows',[]),local_time(instant,rules['timezone'])):
-            raise DispatchWindowClosed('A janela de publicação fechou antes do envio.')
+            raise DispatchWindowClosed('A janela de publicação fechou antes do envio.','window_closed')
         tx.update(ref, {'dispatchAttemptedAt': instant})
         return {**connection, 'action': 'send', 'request_id': job['id'] + ':' + job['fence'], 'message': current['message']}
     return reserve(op.db.transaction())

@@ -7,6 +7,7 @@ import {CockpitAdmin} from './setup'
 import {CommercialAdmin} from './commercial'
 import {Icon} from './ui'
 import {AffiliateProfile} from './welcome'
+import {OperationalLogs} from './operational_logs'
 
 type Plan = {id: string; name: string; monthly_cents: number | null; annual_cents: number | null; benefits: string[];
   description?:string;access_type?:string;
@@ -51,6 +52,7 @@ export function Admin() {
   const [reason, setReason] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
+  const [logsOpen,setLogsOpen]=useState(false)
   const [clientQuery,setClientQuery]=useState(''),[clientStatus,setClientStatus]=useState(''),[clientOrder,setClientOrder]=useState('name'),[clientPage,setClientPage]=useState(1)
   const filteredClients=clients.filter(c=>c.displayName.toLocaleLowerCase().includes(clientQuery.toLocaleLowerCase())&&(!clientStatus||c.status===clientStatus)).sort((a,b)=>clientOrder==='name'?a.displayName.localeCompare(b.displayName):a.status.localeCompare(b.status))
   async function load() {
@@ -86,7 +88,7 @@ export function Admin() {
     {notice && <p role="status" className="feedback">{notice}</p>}
     {tab==='support'&&<SupportPanel admin/>}
     {tab==='billing'&&<BillingAdmin/>}
-    {tab==='overview'&&<CockpitAdmin/>}
+    {tab==='overview'&&<><CockpitAdmin/><button type="button" className="secondary" aria-expanded={logsOpen} onClick={()=>setLogsOpen(!logsOpen)}>{logsOpen?'Ocultar logs operacionais':'Ver logs operacionais'}</button>{logsOpen&&<OperationalLogs root="/platform" admin/>}</>}
     {tab==='commercial'&&<CommercialAdmin/>}
     {tab==='affiliate-profile'&&<AffiliateProfile/>}
     {tab === 'clients' && <div className="split-view"><section className="panel">

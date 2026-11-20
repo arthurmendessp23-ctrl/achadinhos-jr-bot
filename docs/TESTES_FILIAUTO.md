@@ -1,3 +1,10 @@
+## Publicação e logs operacionais
+
+- Docker local: 24 testes de automação, distribuição e fila passaram na mesma execução. O teste de regressão de destino somente leitura também passou isoladamente. A fila permaneceu pendente sem chamar o envio e voltou a ser elegível após a liberação do destino. Os seis testes Node do transporte passaram.
+- Chrome em desktop e mobile verificou navegação, filas separadas, eventos de fila na interface, filtro por erro e persistência após recarregar. Build TypeScript/Vite aprovado.
+- No GRUPO TESTE, a primeira oferta foi barrada pela deduplicação antes do transporte. Uma oferta inédita, consultada na Shopee real e com foto, preço e link de afiliado, foi aceita pelo WhatsApp em uma tentativa. O histórico tem um registro e os logs mostram entrada, reserva, solicitação e aceite. O transporte não apresentou ACK de entrega.
+- Após reiniciar somente o backend local, o histórico e os quatro eventos do envio de teste continuaram disponíveis. O grupo de teste voltou ao estado parado e os quatro serviços Docker estavam saudáveis na verificação.
+
 ## Janelas de publicação e fuso
 
 - Relógio controlado em todas as bordas solicitadas, incluindo virada da meia-noite. A janela 09:00–21:00 aceitou 16:49. Editar a janela ativa manteve a fila, permitiu a primeira publicação simulada às 16:49 e preservou a cadência para 16:59. Foram verificados recuperação de espera antiga, vencimento dentro da janela, espera do fornecedor e opção explícita de 24 horas.

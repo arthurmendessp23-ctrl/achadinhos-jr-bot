@@ -161,6 +161,12 @@ def main():
             page.get_by_role('button',name='Remover ofertas',exact=True).click()
             expect(page.get_by_role('dialog').get_by_text('Chaleira sintética',exact=True)).to_be_visible()
             expect(page.get_by_role('dialog').get_by_role('checkbox')).to_have_count(2)
+            page.get_by_role('dialog').get_by_role('button',name='Cancelar').click()
+            page.get_by_role('button',name='Ver logs',exact=True).click()
+            expect(page.get_by_role('heading',name='Logs operacionais')).to_be_visible()
+            expect(page.get_by_text('Oferta inserida na fila.',exact=True)).to_have_count(3)
+            page.get_by_label('Gravidade').select_option('error')
+            expect(page.get_by_text('Nenhum evento encontrado nesta página.')).to_be_visible()
             assert not errors
             browser.close()
         print('Central Pro: garimpo com catálogo simulado, ofertas manuais, três rotinas, fila, remoção, histórico, desktop e mobile, persistência após '+

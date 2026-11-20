@@ -1,3 +1,13 @@
+## Diagnóstico de publicação e logs operacionais
+
+O histórico de JR Fashion mostrou uma oferta antecipada e reservada pelo worker, seguida de recusa antes de chamar o envio. A sondagem somente leitura do mesmo gateway confirmou `read_only` em JR Fashion e JR Casa & Cozinha, enquanto o GRUPO TESTE estava disponível. A interface agora mostra a restrição e preserva as próximas ofertas pendentes, sem repetir tentativas incertas.
+
+`operational_logs.py` registra eventos sanitizados por operação, grupo, automação e tarefa, incluindo correlação do garimpo, janelas, reserva, envio e histórico. A visão por cliente exige membership e a visão global exige MFA. A consulta paginada recebe novos eventos a cada cinco segundos. Retenção padrão de sete dias, administrável entre um e 30 dias, com limpeza separada do histórico comercial. Diagnóstico usa heartbeats de execução e estados observados.
+
+Enviar agora grava uma reserva por fluxo e devolve o horário previsto pelas regras do grupo. O resultado de publicação só aparece após a conclusão do worker.
+
+O teste externo autorizado no GRUPO TESTE teve um único aceite do WhatsApp. A oferta usou foto, preço e link de afiliado consultados na Shopee. Histórico e eventos permaneceram após reiniciar o backend. Os resultados da regressão e a confirmação de entrega estão em `docs/TESTES_FILIAUTO.md`.
+
 ## Janela e cadência de publicação
 
 Em 20/11/2026, Windows mostrou 16:53 no fuso de São Paulo; Docker, backend, worker, frontend e emulador mostraram 19:53 UTC. O timestamp de leitura do Firestore coincidiu com o backend, que converteu para 16:53. Os grupos observados com janela 09:00–21:00 estavam pausados e a janela estava aberta. A previsão anterior confundia “sem horário antes de vencer” com “fora da janela”. O worker usava adiamentos de dez segundos em vez do próximo horário permitido.

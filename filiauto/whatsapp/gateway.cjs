@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const readline = require('node:readline');
 const {Client, LocalAuth, MessageMedia} = require('whatsapp-web.js');
-const {sendOffer,PreflightError} = require('./sender.cjs');
+const {sendOffer,PreflightError,checkGroup} = require('./sender.cjs');
 const QRCode = require('qrcode');
 const ROOT = '/data/whatsapp';
 process.umask(0o077);
@@ -12,7 +12,7 @@ const clients = new Map();
 const maxClients = 2; // Technical local pilot capacity, never advertised as a plan quota.
 const emit = (key, revision, value) => process.stdout.write(JSON.stringify({key,revision,...value})+'\n');
 function valid(command) {
-  return command && /^[a-f0-9]{64}:[a-f0-9]{32}$/.test(command.key) && /^[a-f0-9]{32}$/.test(command.revision) && ['connect','disconnect','logout','refresh','send'].includes(command.action);
+  return command && /^[a-f0-9]{64}:[a-f0-9]{32}$/.test(command.key) && /^[a-f0-9]{32}$/.test(command.revision) && ['connect','disconnect','logout','refresh','send','check_groups'].includes(command.action);
 }
 function profile(key) {
   const [tenant, id] = key.split(':');
@@ -110,6 +110,23 @@ async function connect(command) {
 const pending=new Map();
 async function command(value) {
   if(!valid(value))return;
+  if(value.action==='check_groups'){
+    const entry=clients.get(value.key);
+    if(!entry?.ready||entry.stopped||entry.probing||entry.revision!==value.revision||!Array.isArray(value.groups))return;
+    entry.probing=true;
+    try{
+      for(const recipient of value.groups.slice(0,10)){
+        if(entry.stopped||!entry.groups.some(group=>group.id===recipient))continue;
+        let result='ready';
+        try{await checkGroup(entry,recipient);}
+        catch(error){result=error instanceof PreflightError?error.message:'lookup_failed';}
+        if(!entry.stopped)emit(entry.key,entry.revision,{group_probe:true,recipient,result});
+      }
+    }finally{
+      entry.probing=false;
+    }
+    return;
+  }
   if(value.action==='send'){
     if(!/^[a-f0-9]{32}:[a-f0-9]{32}$/.test(value.request_id||''))return;
     let state='unknown',reason;
@@ -130,6 +147,7 @@ readline.createInterface({input:process.stdin,terminal:false}).on('line',line=>{
   if(line.length>7_000_000)return;
   let value;try{value=JSON.parse(line);}catch{return;}
   if(!valid(value))return;
+  if(value.action==='check_groups'){void command(value).catch(()=>{});return;}
   const next=(pending.get(value.key)||Promise.resolve()).then(()=>command(value)).catch(()=>emit(value.key,value.revision,{state:'error',groups:[],number:null}));
   pending.set(value.key,next);void next.finally(()=>{if(pending.get(value.key)===next)pending.delete(value.key);});
 });

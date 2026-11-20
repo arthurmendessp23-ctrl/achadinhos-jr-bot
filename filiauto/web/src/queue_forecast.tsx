@@ -20,6 +20,7 @@ const states: Record<string,string> = {
   paused: 'Envio pausado',
   preparing: 'Preparando a fila deste grupo…',
   disconnected: 'WhatsApp desconectado ou envio sem autorização',
+  read_only: 'O grupo está somente para leitura no WhatsApp deste aparelho.',
   sending: 'Enviando oferta…',
   waiting_transport: 'Aguardando liberação da tentativa anterior',
   empty: 'Aguardando produtos',

@@ -1,5 +1,8 @@
 ## Central de automações Pro
 
+- Logs operacionais usam `operationalEvents` com códigos e campos permitidos em `operational_logs.py`. Correlacione preparo e despacho por tarefa/rodada, preserve MFA na visão global e membership na operação, e separe retenção do histórico comercial. Nunca registre payloads do WhatsApp, fotos, links afiliados, identificadores de conversas ou respostas brutas de fornecedor.
+- `whatsappProbe` é uma sondagem sem envio, vinculada ao grupo autorizado, à sessão/revisão e a um observado recente. `read_only` mantém tarefas elegíveis pendentes; o gateway continua conferindo a permissão antes de cada publicação. O aceite do aparelho não equivale a recebimento.
+
 - `publication_schedule.py` calcula janelas locais pelo fuso IANA e cadência a partir de `confirmedAt`. Instantes persistidos usam fuso explícito. Janelas noturnas pertencem ao dia de abertura, e 24 horas exige `all_day`. Esperas de publicação podem ser reavaliadas na edição/retomada, sem antecipar bloqueios da Shopee, alterar pedidos de calendário ou reativar grupos pausados.
 
 - Catálogo Shopee: HTTP 200 pode carregar erro GraphQL. Registre só categoria e código numérico. O código 10000 observado em termos individuais avança a varredura e preserva o cursor; HTTP 429 e GraphQL 10030 continuam parando a busca conforme a espera do fornecedor. Separe correspondência de nicho, elegibilidade após deduplicação e inserção.

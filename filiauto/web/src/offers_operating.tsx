@@ -7,6 +7,7 @@ import {ScoutFilters,scoutOrderLabel,type ScoutCriteria,emptyScoutCriteria,scout
 import {LucideIcon,NavigationCards} from './navigation_cards'
 import {GroupAvatar,useGroupIdentity} from './groups_simple'
 import {QueueRemovalDialog,type RemovableOffer} from './queue_removal'
+import {OperationalLogs} from './operational_logs'
 
 type Row={origin?:string;niche?:string;id:string;url:string;state:string;fence:string;error?:string;retry_at?:string|null;product:Offer|null}
 type Mode='manual'|'queue'|'scout'|'separate'
@@ -93,6 +94,7 @@ export function OffersOperating({workspace,initialLink='',initialTab='products',
  const [activity,setActivity]=useState<Activity|null>(null)
  const [policy,setPolicy]=useState<Record<string,boolean>>({}),[history,setHistory]=useState(initialHistory),[handoff,setHandoff]=useState(false)
  const [refreshError,setRefreshError]=useState('')
+ const [showLogs,setShowLogs]=useState(false)
  const [removal,setRemoval]=useState<{group:string;items:RemovableOffer[]}|null>(null),[removalError,setRemovalError]=useState('')
  const selected=groups.find(g=>g.id===group),config=selected?.groupConfig
  const identity=useGroupIdentity(root,selected?.id,selected?.revision)
@@ -164,8 +166,9 @@ export function OffersOperating({workspace,initialLink='',initialTab='products',
  usePolling(group&&!reading&&!history&&!handoff?root+'/'+group+'/'+workflow:'',4000,
   async()=>{if(!mutating.current)await updateForecast().catch(()=>{})})
  async function expedite(id:string){
-  await offerApi(root+'/distribution/'+id+'/expedite','POST',{})
-  setNotice('Oferta antecipada para o próximo horário permitido.')
+  const result=await offerApi<{due_at:string;timezone:string}>(root+'/distribution/'+id+'/expedite','POST',{})
+  const current=schedule?.server_time||new Date().toISOString()
+  setNotice('Solicitação de envio registrada. Processamento previsto '+predictedTime(result.due_at,result.timezone,current)+'. Consulte o histórico para conferir o resultado.')
   await Promise.all([queue(),updateForecast()])
  }
  async function reorder(id?:string){
@@ -353,6 +356,8 @@ export function OffersOperating({workspace,initialLink='',initialTab='products',
      <button type="button" className="queue-remove-button operation-pill" disabled={busy||!group||!pending.some(job=>['pending','review'].includes(job.state))} onClick={()=>run(openRemoval)}><LucideIcon name="trash2"/> Remover ofertas</button>
     </div>}
    </div>
+    {group&&<button type="button" className="secondary" aria-expanded={showLogs} onClick={()=>setShowLogs(!showLogs)}>{showLogs?'Ocultar logs':'Ver logs'}</button>}
+    {group&&showLogs&&<OperationalLogs key={group} root={root} initialGroup={group}/>}
     {!automation&&!history&&batch?.state==='complete'&&batch.releasedCount===0&&<p role="status">Nenhuma oferta ficou elegível. Confira a conexão e as ofertas que precisam de revisão.</p>}
     {!automation&&!history&&batch?.state==='aborted'&&<p role="status">A preparação do lote foi interrompida. Inicie o envio para tentar novamente.</p>}
     {automation&&activity?.reasons&&Object.keys(activity.reasons).length>0&&<details><summary>Por que alguns produtos não entraram na fila?</summary><ul>{Object.entries(activity.reasons).map(([reason,n])=><li key={reason}>{reason} · {n}</li>)}</ul></details>}

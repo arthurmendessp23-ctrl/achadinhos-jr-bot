@@ -418,7 +418,7 @@ def install(app,current_session):
     def status(tid:str,did:str,session=Depends(current_session)):
         from .distribution import Distribution
         from .destinations import Destinations
-        from .local_delivery import allowed
+        from .local_delivery import authorize,DispatchRejected
         uid=session['uid']
         group=Destinations(app.state.operations).get(session['uid'],tid,did)
         db=app.state.operations.db
@@ -428,13 +428,15 @@ def install(app,current_session):
             config=group.get('groupConfig') or {}
             if group['channel']=='whatsapp_group' and not(config.get('consent') and config.get('local_sending')):
                 blocker='Autorize os envios locais em Meus grupos.'
-            elif not allowed(app.state.operations,uid,tid,group):
-                blocker='WhatsApp desconectado ou grupo indisponível na conexão.'
-            elif current=='automated' and not db.collection('tenants').document(tid).collection('connections').document('shopee').get().exists:
+            elif group['channel']!='simulation':
+                try:authorize(app.state.operations,uid,tid,group,group_id=did)
+                except DispatchRejected as error:blocker=str(error)
+                except (ValueError,AccessDenied):blocker='WhatsApp desconectado ou grupo indisponível na conexão.'
+            if not blocker and current=='automated' and not db.collection('tenants').document(tid).collection('connections').document('shopee').get().exists:
                 blocker='Conecte a Shopee para começar a buscar produtos.'
-            elif (current=='automated' or not group.get('operationRun')) and Distribution(app.state.operations).control(uid,tid).get('paused',True):
+            elif not blocker and (current=='automated' or not group.get('operationRun')) and Distribution(app.state.operations).control(uid,tid).get('paused',True):
                 blocker='Envios pausados na operação.'
-            elif app.state.repository.profile.name=='development':
+            elif not blocker and app.state.repository.profile.name=='development':
                 try:worker_ready=time()-(data_directory()/'worker.heartbeat').stat().st_mtime<90
                 except OSError:worker_ready=False
                 if not worker_ready:blocker='Serviço de automação indisponível. A fila será retomada quando ele voltar.'

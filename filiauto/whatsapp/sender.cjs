@@ -9,8 +9,7 @@ async function sendOffer(entry, value, MessageMedia) {
   entry.attempted.add(value.request_id);
   if(!/^[0-9-]{5,80}@g\.us$/.test(value.recipient||'')||typeof value.message!=='string'||!value.message.trim()||value.message.length>3000)throw new PreflightError('invalid_message');
   if(await entry.client.getState().catch(()=>null)!=='CONNECTED')throw new PreflightError('disconnected');
-  const chat=await entry.client.getChatById(value.recipient).catch(()=>null);
-  if(!chat?.isGroup||chat.isReadOnly||chat.id?._serialized!==value.recipient||entry.stopped)throw new PreflightError('group_unavailable');
+  await checkGroup(entry,value.recipient);
   let result;
   if(value.media){
     if(typeof value.media!=='string'||value.media.length>6_666_668||!/^iVBORw0KGgo[A-Za-z0-9+/=]+$/.test(value.media))throw new PreflightError('invalid_media');
@@ -20,4 +19,12 @@ async function sendOffer(entry, value, MessageMedia) {
   // A returned message object is not proof of recipient delivery/read.
   return 'sent';
 }
-module.exports={sendOffer,PreflightError};
+async function checkGroup(entry,recipient){
+  const chat=await entry.client.getChatById(recipient).catch(()=>{throw new PreflightError('lookup_failed');});
+  if(!chat)throw new PreflightError('no_group');
+  if(!chat.isGroup)throw new PreflightError('not_group');
+  if(chat.id?._serialized!==recipient)throw new PreflightError('different_group');
+  if(chat.isReadOnly)throw new PreflightError('read_only');
+  if(entry.stopped)throw new PreflightError('disconnected');
+}
+module.exports={sendOffer,PreflightError,checkGroup};

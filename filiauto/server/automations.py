@@ -12,6 +12,8 @@ from .scout_niches import classify,known as known_niche,terms as niche_terms
 from .presentation import normalized
 from .operations import identifier
 from .repository import now,key,AccessDenied
+from .operational_logs import record
+from .scout_niches import policy as niche_policy
 
 SEARCH_PAGES_PER_ROUND=3
 DETAIL_CHECKS_PER_ROUND=5
@@ -134,6 +136,14 @@ class Automations:
             return state.get('cursor'),None
         cursor,idle=claim(self.db.transaction())
         if idle:return {'status':idle,'queued':0,'real_delivery':False}
+        correlation=secrets.token_hex(16)
+        trace={'operation':tid,'automation':aid,'group':did,'correlation':correlation}
+        group_settings=(target or {}).get('groupConfig',{})
+        niche=group_settings.get('niche','')
+        matching=niche_policy(niche)
+        record(self.db,'scout_started',**trace,niche=matching.aliases[0] if matching else 'variedades' if known_niche(niche) else 'personalizado',
+               price_min=group_settings.get('minimum_cents'),price_max=group_settings.get('maximum_cents'),
+               commission_min=group_settings.get('minimum_commission_cents'),discount_min=group_settings.get('minimum_discount_percent'))
         def guard(tx):
             self.tenant(uid,tid,True,True,tx)
             current=self.get(uid,tid,aid,tx)
@@ -160,7 +170,7 @@ class Automations:
                         result['status']='disconnected'
                         attempt_limit=0
                     if attempt_limit:
-                        self.sweep(uid,tid,config,target,schedule,guard,result,note,attempt_limit)
+                        self.sweep(uid,tid,config,target,schedule,guard,result,note,attempt_limit,trace)
                 elif config.get('collectOnRun',True):
                     try:
                         found=Scout(self.op).search(uid,tid,config['scout_profile_id'],automatic=True)
@@ -249,6 +259,8 @@ class Automations:
                     validate(self.db.transaction())
                     if managed and result.get('verified',0)>=min(DETAIL_CHECKS_PER_ROUND,attempt_limit+2):break
                     result['eligible']+=1
+                    record(self.db,'candidate_review',**trace,offer=oid if ranked and len(config['destination_ids'])==1 else None,
+                           affiliate_link=item.get('affiliate_link_provided',False))
                     if managed:result['verified']=result.get('verified',0)+1
                     if managed and result['verified']==1:
                         @firestore.transactional
@@ -260,6 +272,7 @@ class Automations:
                     approval=Scout(self.op).approve(uid,tid,[row.id],guard=guard,refresh=config.get('rankedSelection',False),**kwargs)['results'][0]
                     if approval['status']=='error':
                         result['errors']+=1
+                        record(self.db,'candidate_rejected',**trace,reason=approval.get('code'))
                         if approval.get('code') in WAIT_REASONS:
                             wait_for(result,approval['code'],approval['retry_at'],approval.get('evidence'))
                             break
@@ -286,7 +299,7 @@ class Automations:
                     try:
                         priority = 101 - result['attempted'] if config.get('rankedSelection') else config['priority']
                         task=self.queue.enqueue(uid,tid,models.DistributionRequest(offer_id=oid,destination_id=did,require_review=config['require_review'],
-                            art=config['art'],send_photo=config.get('sendPhoto',False),format=config['format'],priority=max(0,priority)),guard=guard,automation_id=aid)
+                            art=config['art'],send_photo=config.get('sendPhoto',False),format=config['format'],priority=max(0,priority)),guard=guard,automation_id=aid,correlation=correlation)
                         if task.get('createdAt',now())<result['at']:
                             result['duplicates']+=1
                             note('Oferta já registrada na fila')
@@ -321,6 +334,10 @@ class Automations:
                                'phase':result.get('status'),'dueAt':next_run,
                                **({'lastSearch':result['last_search']} if result.get('last_search') else {})})
             tx.create(tenant.collection('automationRuns').document(secrets.token_hex(16)),result)
+            record(self.db,'scout_finished' if result['queued'] else 'scout_wait',tx=tx,**trace,
+                   found=result.get('found',result['matched']),eligible=result['eligible'],queued=result['queued'],
+                   errors=result['errors'],duplicates=result['duplicates'],rejected=result['rejected'],
+                   reason=result.get('status'),provider_code=(result.get('catalogue_error') or {}).get('code'),next_search=next_run)
         finish(self.db.transaction())
         self.tenant(uid,tid)
         return result
@@ -331,7 +348,7 @@ class Automations:
             query=query.where(filter=firestore.FieldFilter(field,'==',value))
         return query.where(filter=firestore.FieldFilter('state','in',['pending','running']))
 
-    def sweep(self,uid,tid,config,target,schedule,guard,result,note,desired):
+    def sweep(self,uid,tid,config,target,schedule,guard,result,note,desired,trace):
         scout=Scout(self.op)
         pid=config['scout_profile_id']
         profile=scout.profile(uid,tid,pid)
@@ -375,6 +392,8 @@ class Automations:
                 note('A consulta não terminou devido à configuração ou ao estado da operação')
                 break
             position=found['next'] or default
+            record(self.db,'scout_response',**trace,page=found.get('page'),
+                   found=len(found['items'])+found['rejected']+found['invalid'],rejected=found['rejected'])
             result['last_search']=found['queried_at']
             result['found']=result.get('found',0)+len(found['items'])+found['rejected']+found['invalid']
             progress(self.db.transaction(),'analyzing',position)

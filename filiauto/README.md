@@ -123,6 +123,8 @@ Compose define `FILIAUTO_CONTAINER`, `FILIAUTO_DATA`, `FIRESTORE_EMULATOR_HOST` 
 
 ## Automação
 
+Abra **Ver logs** no menu da automação ou na fila para acompanhar pesquisa, preparação, reserva e publicação. Filtre por grupo, automação, gravidade ou período e expanda o evento para consultar o código e a correlação. **Grupo somente para leitura** indica que o WhatsApp não permite publicar pelo aparelho vinculado. **Resultado incerto** indica que a tarefa não será repetida automaticamente. **Envio aceito pelo aparelho** é diferente de recebimento confirmado no grupo. A visão global fica na área administrativa e exige MFA. A retenção de logs pode ser configurada de 1 a 30 dias e preserva o histórico de ofertas.
+
 Os horários de publicação são interpretados no fuso do grupo. Uma janela de 22:00 a 06:00 atravessa a meia-noite. Use **Permitir publicações 24 horas** para retirar a restrição de horário. Ao editar uma rotina ativa, a previsão é recalculada com a fila existente e com o intervalo desde o último envio confirmado. A pesquisa de produtos tem seu próprio agendamento.
 
 O Garimpo pode avançar para outro termo do nicho quando o catálogo devolve o erro GraphQL 10000 em uma consulta individual. Pausas por limite da Shopee continuam visíveis e respeitadas. Na atividade, compare produtos encontrados, elegíveis após deduplicação e ofertas na fila.

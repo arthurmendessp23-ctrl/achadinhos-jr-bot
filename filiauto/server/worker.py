@@ -23,6 +23,7 @@ from .migration import Migration
 from .link_ingestion import Links
 from .demo_operating import Demo
 from .web_whatsapp import WebRunner
+from .operational_logs import cleanup as cleanup_logs,record,worker_status
 
 
 def main():
@@ -38,11 +39,14 @@ def main():
     if web_thread:web_thread.start()
     next_cleanup = 0
     next_background = 0
+    next_telemetry = 0
+    next_log_cleanup = 0
     calendar_ready = False
     results = Results(operations)
     notifications = Notifications(operations)
     automation_threads = {}
     dispatch_threads = []
+    last_dispatch = 0
     scout_thread = None
     links_thread = None
     recent_manual = True
@@ -58,12 +62,15 @@ def main():
     def run_automation(row):
         try:
             automations.tick(row=row)
-        except (GoogleAPICallError,ValueError,AccessDenied,sqlite3.Error):
+        except (GoogleAPICallError,sqlite3.Error):
+            record(platform.db,'database_error',operation=row.get('tenantId'),automation=row.get('automationId'))
+        except (ValueError,AccessDenied):
             print('Automação aguardando recuperação ou revisão.',flush=True)
 
     def run_dispatch(prefer_manual):
+        nonlocal last_dispatch
         try:
-            distribution.tick(recent_manual=prefer_manual)
+            if distribution.tick(recent_manual=prefer_manual):last_dispatch=time.monotonic()
         except (GoogleAPICallError,sqlite3.Error):
             print('Fila aguardando recuperação do armazenamento.',flush=True)
 
@@ -93,18 +100,18 @@ def main():
             Migration(operations).tick()
             results.work()
             distribution.tick_group_release()
-            dispatch_threads=[thread for thread in dispatch_threads if thread.is_alive()]
+            dispatch_threads=[(thread,started) for thread,started in dispatch_threads if thread.is_alive()]
             if len(dispatch_threads)<2:
                 thread=threading.Thread(target=run_dispatch,args=(recent_manual,),daemon=True)
                 thread.start()
-                dispatch_threads.append(thread)
+                dispatch_threads.append((thread,time.monotonic()))
                 recent_manual=not recent_manual
-            automation_threads={sid:thread for sid,thread in automation_threads.items() if thread.is_alive()}
+            automation_threads={sid:(thread,started) for sid,(thread,started) in automation_threads.items() if thread.is_alive()}
             while len(automation_threads)<2:
                 row=automations.due(exclude=automation_threads)
                 if row is None:break
                 thread=threading.Thread(target=run_automation,args=(row,),daemon=True)
-                automation_threads[row.id]=thread
+                automation_threads[row.id]=(thread,time.monotonic())
                 thread.start()
             PrivateBot(operations).tick()
             if time.monotonic() >= next_background:
@@ -118,13 +125,23 @@ def main():
                 platform.expire_transient()
                 Demo(platform).cleanup()
                 next_cleanup = time.monotonic() + 60
+            monotonic=time.monotonic()
+            if monotonic >= next_telemetry:
+                for name,threads,limit in [('scout',list(automation_threads.values()),150),('dispatch',dispatch_threads,120)]:
+                    active=[started for thread,started in threads if thread.is_alive()]
+                    working=bool(active) if name=='scout' else monotonic-last_dispatch<10 or any(monotonic-started>5 for started in active)
+                    worker_status(name,working,'stalled' if active and monotonic-min(active)>limit else 'running')
+                next_telemetry=monotonic+5
+            if monotonic>=next_log_cleanup:
+                cleanup_logs(platform)
+                next_log_cleanup=monotonic+60
             (data_directory() / "worker.heartbeat").touch()
         except GoogleAPICallError:
             print("Worker aguardando recuperação do emulador.", flush=True)
         stopped.wait(2)
     if web_thread:web_thread.join()
     if links_thread:links_thread.join(timeout=3)
-    for thread in [*automation_threads.values(),*dispatch_threads,*([scout_thread] if scout_thread else [])]:
+    for thread in [*(thread for thread,_ in automation_threads.values()),*(thread for thread,_ in dispatch_threads),*([scout_thread] if scout_thread else [])]:
         thread.join(timeout=2)
     platform.db.close()
 

@@ -428,6 +428,23 @@ class LocalDeliveryTest(unittest.TestCase):
         # No schedule from this synthetic operation remains enabled.
         self.repo.db.collection('automationSchedules').document(key(self.ta+':'+aid)).update({'enabled':False})
 
+    def test_read_only_group_holds_task_without_trying_transport(self):
+        uid,connection,group,offer=self.fixture()
+        transport=Mock(return_value={'state':'sent','transport_accepted':True})
+        distribution,job=self.queue(group,offer,transport)
+        probe=self.repo.db.collection('tenants').document(self.ta).collection('destinations').document(
+            group['id']).collection('settings').document('whatsappProbe')
+        probe.set({'status':'read_only','at':now(),'revision':connection['revision']})
+        self.assertFalse(distribution.tick(tenant_id=self.ta,actor=uid))
+        queued=distribution.job(uid,self.ta,job['id'])
+        self.assertEqual((queued['state'],queued['blocked']),('pending','read_only'))
+        transport.assert_not_called()
+        probe.update({'status':'ready'})
+        self.repo.db.collection('distributionJobs').document(job['id']).update({'dueAt':now()})
+        self.assertTrue(distribution.tick(tenant_id=self.ta,actor=uid))
+        self.assertEqual(distribution.job(uid,self.ta,job['id'])['state'],'sent')
+        transport.assert_called_once()
+
     def test_pause_after_dispatch_acceptance_is_unknown_and_cannot_retry(self):
         uid, _, group, oid = self.fixture()
 

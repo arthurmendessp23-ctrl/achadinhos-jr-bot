@@ -14,6 +14,7 @@ from server.billing import Billing
 from server.distribution import Distribution
 from server.groups import GroupInput, Groups, OperationInput
 from server.private_bot import PrivateBot
+from server.operational_logs import record
 from server.publication_schedule import local_time,next_publication,open_window
 from server.repository import key, now
 from server.scout import candidate
@@ -42,6 +43,24 @@ class AutomationCenterTest(TestCase):
                 batch.commit()
         finally:
             Harness.tearDown(self)
+
+    def test_operational_logs_filter_cursors_redaction_and_authorization(self):
+        root='/workspaces/'+self.ta+'/operational-logs'
+        group,correlation=uuid4().hex,uuid4().hex
+        record(self.repo.db,'queued',operation=self.ta,group=group,correlation=correlation,
+               token='secret fixture',raw_error='private phone',reason='raw model error',photo=True)
+        first=self.call(root+'?group='+group,method='GET')
+        self.assertEqual(first.status_code,200,first.text)
+        item=first.json()['items'][0]
+        self.assertEqual((item['correlation'],item['details']),(correlation,{'photo':True}))
+        self.assertNotIn('secret fixture',first.text)
+        record(self.repo.db,'rejected',operation=self.ta,group=group,correlation=correlation,reason='read_only')
+        response=self.call(root+'?group='+group+'&after='+item['id']+'&level=error&search=recusada',method='GET')
+        self.assertEqual([(x['code'],x['details']) for x in response.json()['items']],[('rejected',{'reason':'read_only'})])
+        self.assertEqual(self.call('/platform/operational-logs',method='GET').status_code,404)
+        self.login(self.b)
+        self.assertEqual(self.call(root,method='GET').status_code,404)
+        self.assertEqual(self.call('/workspaces/'+self.tb+'/operational-logs?after='+item['id'],method='GET').status_code,404)
 
     def test_publication_windows_use_local_time_and_active_edits_wake_existing_jobs(self):
         self.pro()
@@ -357,6 +376,11 @@ class AutomationCenterTest(TestCase):
         self.login(self.b)
         self.assertEqual(self.call(shuffle,{}).status_code,404)
         self.login(self.a)
+        pick=after[1]['id']
+        expedited=self.call(root+'/distribution/'+pick+'/expedite',{})
+        self.assertEqual(expedited.status_code,200,expedited.text)
+        self.assertEqual(self.call(root+'/distribution/'+after[0]['id']+'/expedite',{}).status_code,400)
+        self.assertEqual(distribution.schedule(uid,tid,kitchen,'automated')['next_id'],pick)
         for group,(niche,interval,*_) in zip(groups,specs):
             jobs=distribution.page(uid,tid,destination_id=group['id'],workflow='automated')['items']
             self.assertEqual(len(jobs),2)
@@ -366,8 +390,12 @@ class AutomationCenterTest(TestCase):
             self.assertEqual((slots[1]-slots[0]).total_seconds(),interval*60)
         for _ in groups:self.assertTrue(distribution.tick(tenant_id=tid,actor=uid))
         self.assertFalse(distribution.tick(tenant_id=tid,actor=uid))
-        self.assertEqual(distribution.job(uid,tid,after[0]['id'])['state'],'simulated')
-        self.assertEqual(distribution.job(uid,tid,after[1]['id'])['state'],'pending')
+        self.assertEqual(distribution.job(uid,tid,pick)['state'],'simulated')
+        self.assertEqual(distribution.job(uid,tid,after[0]['id'])['state'],'pending')
+        visible=self.call(root+'/operational-logs?group='+kitchen,method='GET').json()['items']
+        trace=[event for event in visible if event.get('job')==pick]
+        self.assertEqual({event['code'] for event in trace},{'queued','expedited','reserved','simulated'})
+        self.assertEqual(len({event['correlation'] for event in trace}),1)
         stopped=self.call(root+'/groups/'+groups[0]['id']+'/operation',{'mode':'stopped','expected_revision':groups[0]['revision']},'PUT').json()
         edit=self.call(path+'/'+groups[0]['id'],{**prefs[groups[0]['id']],'expected_revision':stopped['revision'],'interval_minutes':30},'PUT')
         self.assertEqual(edit.status_code,200,edit.text)

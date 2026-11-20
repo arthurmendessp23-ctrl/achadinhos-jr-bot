@@ -8,18 +8,24 @@ import re
 import secrets
 import subprocess
 import threading
+import time
 from google.api_core.exceptions import GoogleAPICallError
 from google.cloud import firestore
 from fastapi import Depends
 from pydantic import Field
 from .models import Command
-from .local_delivery import DispatchRejected
-from .repository import AccessDenied,now
+from .local_delivery import DispatchRejected,READ_ONLY_MESSAGE
+from .operational_logs import job_event,record
+from .repository import AccessDenied,key as document_key,now
 from .operations import identifier
 
 REJECTIONS = {
     'disconnected': 'O WhatsApp estava desconectado antes do envio.',
-    'group_unavailable': 'O grupo não estava disponível para publicação. Confira o acesso e a permissão de postar no grupo.',
+    'lookup_failed': 'O WhatsApp falhou ao consultar o grupo antes de publicar.',
+    'no_group': 'O WhatsApp não encontrou o grupo ao preparar o envio.',
+    'not_group': 'O WhatsApp retornou um destino que não é um grupo.',
+    'different_group': 'O destino retornado pelo WhatsApp diverge do grupo autorizado.',
+    'read_only': READ_ONLY_MESSAGE,
     'invalid_message': 'A mensagem foi recusada antes do envio. Confira o texto da oferta.',
     'invalid_media': 'A fotografia foi recusada antes do envio. Revise a imagem da oferta.',
     'invalid_request': 'A solicitação de envio foi recusada pelo serviço local.',
@@ -149,6 +155,7 @@ class WebWhatsApp:
             if current.get('desired')!='connected' and not terminal:return
             tx.update(ref,{'status':status,'runtimeEncrypted':encrypted,'observedAt':now(),'updatedAt':now()})
             if terminal:tx.update(control,{'active':False,'desired':'disconnected'})
+            if connection.get('status')!=status:record(self.db,'connection_state',tx=tx,operation=tid,reason=status)
         update(self.db.transaction())
 
 
@@ -158,6 +165,50 @@ class WebRunner:
         self.service=WebWhatsApp(op);self.p=op.platform;self.db=self.p.db
         self.process=None;self.events=queue.Queue(maxsize=64);self.sent={};self.owner=secrets.token_hex(16)
         self.requests=queue.Queue(maxsize=8);self.receipts={}
+        self.next_probes={}
+
+    def check_groups(self,tid,cid,revision):
+        key=tid+':'+cid
+        if self.next_probes.get(key,0)>time.monotonic():return
+        rows=self.db.collection('tenants').document(tid).collection('destinations').where(
+            filter=firestore.FieldFilter('groupConfig.connection_id','==',cid)).where(
+            filter=firestore.FieldFilter('status','==','active')).limit(10).stream()
+        groups=[d['address'] for d in (row.to_dict() for row in rows) if
+                d['channel']=='whatsapp_group' and d['groupConfig'].get('local_sending') and d['groupConfig'].get('consent')]
+        if not groups:return
+        self.next_probes[key]=time.monotonic()+60
+        self.process.stdin.write(json.dumps({'key':key,'revision':revision,'action':'check_groups','groups':groups})+'\n')
+        self.process.stdin.flush()
+
+    def group_probe(self,event):
+        key=event.get('key','')
+        if not re.fullmatch(r'[a-f0-9]{64}:[a-f0-9]{32}',key):return
+        result=event.get('result')
+        if result not in {'ready',*REJECTIONS}:return
+        tid,cid=key.split(':')
+        control=self.db.collection('webSessions').document(key)
+        tenant=self.db.collection('tenants').document(tid)
+        binding=tenant.collection('groupBindings').document(
+            document_key(cid+':'+str(event.get('recipient','')))[:32])
+        @firestore.transactional
+        def update(tx):
+            session=control.get(transaction=tx).to_dict() or {}
+            if not session.get('active') or session.get('revision')!=event.get('revision'):return
+            bound=binding.get(transaction=tx).to_dict() or {}
+            if not bound.get('destinationId'):return
+            group=tenant.collection('destinations').document(bound['destinationId'])
+            dest=group.get(transaction=tx).to_dict() or {}
+            config=dest.get('groupConfig') or {}
+            if (dest.get('status')!='active' or config.get('connection_id')!=cid or dest.get('address')!=event.get('recipient')
+                    or not config.get('local_sending') or not config.get('consent')):return
+            probe=group.collection('settings').document('whatsappProbe')
+            previous=probe.get(transaction=tx).to_dict() or {}
+            tx.set(probe,{'status':result,'at':now(),'revision':event['revision']})
+            if result!=previous.get('status'):
+                code={'ready':'group_ready','read_only':'group_read_only'}.get(result,'waiting_connection')
+                record(self.db,code,tx=tx,
+                       operation=tid,group=group.id,reason=result)
+        update(self.db.transaction())
 
     def run(self,stopped):
         try:
@@ -177,7 +228,9 @@ class WebRunner:
             box['expired']=True
             raise ValueError('Resultado incerto; confira o grupo antes de qualquer nova tentativa.')
         if box.get('preflight'):raise box['preflight']
-        if box.get('rejected'):raise DispatchRejected(box['rejected'])
+        if box.get('rejected'):
+            code=box['rejected']
+            raise DispatchRejected(REJECTIONS[code],code)
         if box.get('error'):raise ValueError('Envio não confirmado. Sem repetição automática.')
         return box['receipt']
 
@@ -197,6 +250,7 @@ class WebRunner:
             if not self.process or self.process.poll() is not None:raise ValueError('Conexão indisponível.')
             self.receipts[command['request_id']]=(done,box,command['key'],command['revision'])
             self.process.stdin.write(json.dumps(command)+'\n');self.process.stdin.flush()
+            job_event(self.db,'dispatch_requested',job,photo=bool(media),connected=True)
         except DispatchRejected as error:
             box['preflight']=error
             done.set()
@@ -238,13 +292,16 @@ class WebRunner:
             try:event=self.events.get_nowait()
             except queue.Empty:break
             if not isinstance(event, dict):continue
+            if event.get('group_probe'):
+                self.group_probe(event)
+                continue
             if event.get('request_id'):
                 pending=self.receipts.pop(event['request_id'],None)
                 if pending:
                     done,box,session_key,revision=pending
                     if event.get('key')!=session_key or event.get('revision')!=revision:box['error']=True
                     elif event.get('state')=='rejected' and event.get('reason') in REJECTIONS:
-                        box['rejected']=REJECTIONS[event['reason']]
+                        box['rejected']=event['reason']
                     elif event.get('state')=='sent':
                         box['receipt']={'id':event['request_id'],'state':'sent','real_delivery':False,'transport_accepted':True}
                     else:box['error']=True
@@ -269,7 +326,10 @@ class WebRunner:
             signature=(value['revision'],value['desired'],value.get('refresh',0))
             if self.process and self.process.poll() is not None:self.sent={}
             previous=self.sent.get(session_key)
-            if previous==signature:continue
+            if previous==signature:
+                if value['desired']=='connected' and connection.get('status')=='connected':
+                    self.check_groups(tid,cid,value['revision'])
+                continue
             action=value['desired']
             if action=='connected':action='refresh' if previous and previous[:2]==signature[:2] else 'connect'
             self.send(session_key,value['revision'],action,value.get('previousRevision'))
@@ -282,6 +342,7 @@ class WebRunner:
             try:self.process.wait(timeout=15)
             except subprocess.TimeoutExpired:self.process.kill();self.process.wait(timeout=5)
         self.sent={}
+        self.next_probes.clear()
         for done,box,*_ in self.receipts.values():box['error']=True;done.set()
         self.receipts.clear()
         self.process=None

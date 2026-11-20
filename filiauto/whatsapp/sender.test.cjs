@@ -24,7 +24,13 @@ test('ambiguous provider exception is never automatically repeated',async()=>{
 test('group lookup rejection is distinct from a send with unknown result',async()=>{
  const x=setup();
  x.entry.client.getChatById=async()=>{throw Error('private provider details')};
- await assert.rejects(sendOffer(x.entry,x.value),{name:'Error',message:'group_unavailable'});
+ await assert.rejects(sendOffer(x.entry,x.value),error=>error instanceof PreflightError&&error.message==='lookup_failed');
+ assert.equal(x.calls.length,0);
+});
+test('read-only chat is reported separately and never reaches sendMessage',async()=>{
+ const x=setup();
+ x.entry.client.getChatById=async id=>({id:{_serialized:id},isGroup:true,isReadOnly:true});
+ await assert.rejects(sendOffer(x.entry,x.value),error=>error instanceof PreflightError&&error.message==='read_only');
  assert.equal(x.calls.length,0);
 });
 test('PNG uses caption without mutating commercial message',async()=>{

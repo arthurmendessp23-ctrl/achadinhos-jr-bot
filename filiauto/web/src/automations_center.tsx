@@ -2,6 +2,7 @@ import {useEffect,useState} from 'react'
 import {ApiError,api,errorMessage,money,type Workspace} from './api'
 import {GroupAvatar,useGroupIdentity} from './groups_simple'
 import {OffersOperating} from './offers_operating'
+import {OperationalLogs} from './operational_logs'
 import {QueueForecast,type Schedule} from './queue_forecast'
 import {ScoutFilters,scoutOrderLabel,scoutPayload,type ScoutCriteria} from './scout_filters'
 import './automations_center.css'
@@ -60,6 +61,7 @@ function RoutineCard({row,root,owner,busy,edit,toggle,remove}:{
    <div><h2>{name}</h2><span className={active?'automation-live':'muted'}>{active?'● Em andamento':'● Pausada'}{row.channel==='simulation'?' · Simulação':''}</span></div>
    <details className="operation-menu"><summary aria-label={'Ações de '+name}>⋯</summary><div className="row-actions">
     <a href={address(row.id)}>Visualizar fila</a><a href={address(row.id,true)}>Visualizar histórico</a>
+    <a href={address(row.id)+'&view=logs'}>Ver logs</a>
     {owner&&<><button type="button" className="text-button" disabled={busy} onClick={edit}>Editar preferências</button>
      <button type="button" className="text-button" disabled={busy} onClick={remove}>Remover automação</button></>}
    </div></details>
@@ -88,6 +90,7 @@ export function AutomationsCenter({workspace,enabled,customMessages,suggestedNic
  const owner=workspace.role==='owner'
  const query=new URLSearchParams(location.search)
  const selected=query.get('group'),history=query.get('view')==='history'
+ const showLogs=Boolean(selected&&query.get('view')==='logs')
  const access=enabled&&!restricted
  async function load(){
   try{setRows((await api<{items:Routine[]}>(root+'/group-automations','GET',undefined,AbortSignal.timeout(15000))).items)}
@@ -97,7 +100,7 @@ export function AutomationsCenter({workspace,enabled,customMessages,suggestedNic
   setRestricted(false)
  },[root,enabled])
  useEffect(()=>{
-  if(!access)return
+  if(!access||showLogs)return
   let alive=true,timer:number
   async function refresh(){
    try{await load()}catch(e){if(alive)setNotice(errorMessage(e))}
@@ -105,13 +108,14 @@ export function AutomationsCenter({workspace,enabled,customMessages,suggestedNic
   }
   void refresh()
   return()=>{alive=false;window.clearTimeout(timer)}
- },[root,access,selected])
+ },[root,access,selected,showLogs])
  async function run(action:()=>Promise<unknown>){
   setBusy(true);setNotice('')
   try{await action();await load()}
   catch(e){setNotice(errorMessage(e))}
   finally{setBusy(false)}
  }
+ if(showLogs&&selected)return <><a href={address(selected)}>‹ Voltar à fila</a><OperationalLogs root={root} initialGroup={selected}/></>
  if(!access)return <section className="panel"><h2>Automações <span className="tag">Pro</span></h2><p>Encontre ofertas e abasteça a fila de cada grupo com filtros e horários próprios.</p>{owner&&<a className="primary inline" href="/conta/assinatura">Ver Filiauto Pro</a>}</section>
  if(selected&&!rows)return <p role="status">{notice||'Carregando automação…'}</p>
  if(selected&&!rows?.some(row=>row.id===selected&&row.registered))return <section className="panel"><p>Automação indisponível.</p><a href="/app?area=automations">Todas as automações</a></section>

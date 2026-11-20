@@ -65,6 +65,7 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && mkdir -p /state /app && chown filiauto:filiauto /state /app
 WORKDIR /app
 COPY docker/firebase.json firestore.rules ./
+COPY docker/operational.indexes.json ./docker/operational.indexes.json
 COPY docker/emulators.cjs ./
 COPY docker/console-links.cjs docker/test-console-links.cjs ./
 COPY docker/state-health.cjs docker/test-state-health.cjs ./

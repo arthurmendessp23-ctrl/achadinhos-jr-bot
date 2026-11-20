@@ -226,6 +226,8 @@ def create_app():
         return asdict(app.state.repository.tenant_context(session["uid"], tenant_id))
 
     install(app, current_session)
+    from .operational_logs import install as install_operational_logs
+    install_operational_logs(app,current_session)
     from .account import install as install_account
     install_account(app,current_session)
     from .groups import install as install_groups
