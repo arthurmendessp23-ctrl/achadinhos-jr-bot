@@ -1,3 +1,9 @@
+## Finalidade do produto e fila manual
+
+`scout_niches` é o classificador comum. Preserve a precedência da finalidade específica, das categorias textuais quando fornecidas e da evidência de tipo. Campos do contrato Shopee continuam restritos à seleção validada. Nunca atribua nomes a IDs de categoria sem taxonomia homologada. IA de Garimpo tem opt-in próprio, cache por evidência e orçamento BYOK existente. A sugestão não libera produto incerto nem altera preço, link ou fila.
+
+A execução manual usa `manualOrderAt` e, em registros antigos, `createdAt`. Novas ofertas entram no fim. `Embaralhar` ou `Priorizar` são ações explícitas e só mexem na posição. `Enviar agora` reserva um único item no documento de despacho do grupo, protegido por transação. A confirmação do worker continua governando cadência, deduplicação e resultado. O worker alterna a busca global normal com tarefas manuais recentes ou antecipadas para que um passivo global não retenha o novo envio.
+
 ## Ofertas manuais
 
 O worker processa links em uma única thread separada do ciclo de distribuição. Preserve a lease e o fence de `linkIngestItems` e o acesso por operação. Em espera externa, o usuário pode preencher a oferta mantendo o link original, com revalidação atômica da espera e da revisão. O painel faz uma atualização por vez por lista e busca detalhes de produtos em lote. Preserve os timeouts e o estado de erro visível.

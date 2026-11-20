@@ -43,6 +43,7 @@ def main():
     notifications = Notifications(operations)
     automation_thread = None
     links_thread = None
+    recent_manual = True
     legacy_quota_checked = False
     def run_links():
         try:
@@ -78,7 +79,8 @@ def main():
             results.work()
             distribution=Distribution(operations,transport=web_runner.dispatch if web_runner else None)
             distribution.tick_group_release()
-            distribution.tick()
+            distribution.tick(recent_manual=recent_manual)
+            recent_manual=not recent_manual
             PrivateBot(operations).tick()
             if time.monotonic() >= next_background:
                 Billing(platform).tick()

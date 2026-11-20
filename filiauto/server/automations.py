@@ -8,7 +8,7 @@ from .group_operation import permits
 from .local_delivery import allowed
 from .destinations import Destinations
 from .scout import Scout,explain,ranking
-from .scout_niches import classify,terms as niche_terms
+from .scout_niches import classify,known as known_niche,terms as niche_terms
 from .presentation import normalized
 from .operations import identifier
 from .repository import now,key,AccessDenied
@@ -164,9 +164,9 @@ class Automations:
                         if found.get('rejected'):result['reasons']['Filtros da busca']=found['rejected']
                         if found.get('invalid'):result['reasons']['Dados incompletos da Shopee']=found['invalid']
                 collection=tenant.collection('scoutCandidates')
+                profile=Scout(self.op).profile(uid,tid,config['scout_profile_id'])
                 query=collection.where(filter=firestore.FieldFilter('profileId','==',config['scout_profile_id'])).order_by('foundAt',direction='DESCENDING').order_by('__name__')
                 if config.get('rankedSelection'):
-                    profile=Scout(self.op).profile(uid,tid,config['scout_profile_id'])
                     query=collection.where(filter=firestore.FieldFilter('profileId','==',config['scout_profile_id'])).where(
                         filter=firestore.FieldFilter('niche','==',profile['niche'])).order_by('lastSeenAt',direction='DESCENDING').order_by('__name__')
             else:
@@ -195,7 +195,8 @@ class Automations:
                     if outside_niche:note('Nicho fora das preferências')
                     continue
                 if config['source']=='scout':
-                    if managed and (classify(rules.niche,item)!='compatible' or not item.get('affiliate_link_provided')):
+                    niche=profile.get('niche','')
+                    if (managed or known_niche(niche)) and (classify(niche,item)!='compatible' or not item.get('affiliate_link_provided')):
                         result['rejected']+=1
                         note('Tipo de produto ou link de afiliado não confirmado')
                         continue

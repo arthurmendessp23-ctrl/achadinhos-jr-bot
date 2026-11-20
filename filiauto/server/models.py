@@ -218,6 +218,7 @@ class BulkOffers(Command):
 
 class AISettings(Command):
     enabled: bool = False
+    scout_classification: bool = False
     provider: Literal['openai','gemini'] = 'openai'
     model: str = Field(default='gpt-4.1-mini',max_length=80)
     daily_requests: int = Field(default=30,ge=1,le=10000)

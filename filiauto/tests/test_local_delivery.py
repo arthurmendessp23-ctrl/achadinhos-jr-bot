@@ -166,7 +166,8 @@ class LocalDeliveryTest(unittest.TestCase):
         groups=Groups(self.operations)
         configured=groups.save(uid,self.ta,config,group['id'])
         nodes = [node(12,sales=10,productName='Panela de indução'),node(13,sales=50,productName='Air fryer digital'),
-                 node(14,sales=900,commissionRate='0.01',productName='Liquidificador portátil')]
+                 node(14,sales=900,commissionRate='0.01',productName='Liquidificador portátil'),
+                 node(19,productName='Panela elétrica Termocera para depilação')]
         published=node(15,productName='Kit de panelas')
         outside=node(16,productName='Tênis com tecnologia de amortecimento')
         pricey=node(17,priceMin='9999.00',productName='Forno elétrico')
@@ -184,8 +185,8 @@ class LocalDeliveryTest(unittest.TestCase):
         ledger=tenant.collection('destinations').document(group['id']).collection('productPublications')
         def feed(keyword,page,_credentials):
             if keyword=='Casa':return {'nodes':nodes,'has_next':False}
-            if (keyword,page)==('panela',1):return {'nodes':[published,outside,pricey],'has_next':True}
-            if (keyword,page)==('panela',2):return {'nodes':nodes,'has_next':False}
+            if (keyword,page)==('panela cozinha',1):return {'nodes':[published,outside,pricey],'has_next':True}
+            if (keyword,page)==('panela cozinha',2):return {'nodes':nodes,'has_next':False}
             return {'nodes':[],'has_next':False}
         with patch('server.shopee.search',side_effect=feed) as search, patch.object(self.operations,'lookup',side_effect=lookup):
             legacy = Automations(self.operations).run(uid,self.ta,aid)
@@ -198,7 +199,7 @@ class LocalDeliveryTest(unittest.TestCase):
             MessagePreferences(self.repo).save(uid,self.ta,group['id'],DraftTemplate(body='Automação da cozinha: {nome}\n{link}'))
             ledger.document(publication_key(candidate(published))).set({'state':'sent','price_cents':10000,'verified':True})
             process = Automations(self.operations).run(uid,self.ta,aid)
-            self.assertEqual([call.args[:2] for call in search.call_args_list[1:]],[('panela',1),('panela',2),('frigideira',1)])
+            self.assertEqual([call.args[:2] for call in search.call_args_list[1:]],[('panela cozinha',1),('panela cozinha',2),('frigideira',1)])
             self.assertGreaterEqual(process['rejected'],2)
         tasks = Distribution(self.operations).page(uid,self.ta,destination_id=group['id'])['items']
         historical=[task for task in tasks if task['state']=='review']
@@ -283,7 +284,7 @@ class LocalDeliveryTest(unittest.TestCase):
         tenant.collection('automations').document(aid).update({'daily_tasks':2})
         items = [node(201,productName='Panela de indução',priceMin='55.00'),
                  node(202,productName='Chaleira elétrica',priceMin='90.00'),
-                 node(203,productName='Tênis feminino',priceMin='70.00'),
+                 node(203,productName='Aquecedor Panela De Cera Quente Panela Elétrica Depilação Termocera 110v ou 220v',priceMin='70.00'),
                  node(204,productName='Air fryer digital',priceMin='299.00'),
                  node(205,productName='Kit de talheres inox',priceMin='31.00')]
         def lookup(_uid,_tid,url,**kwargs):
@@ -310,8 +311,8 @@ class LocalDeliveryTest(unittest.TestCase):
         tenant.collection('usage').document('scout-'+now().strftime('%Y-%m-%d')).set({'requests':1000,'profiles':{pid:20}})
         phase = 1
         def feed(keyword,page,_credentials):
-            if phase==1 and (keyword,page)==('panela',1):
-                return {'nodes':items[:4],'has_next':True}
+            if phase==1 and (keyword,page)==('panela cozinha',1):
+                return {'nodes':items[:4]+[node(206,productName='Artigo multifuncional premium')],'has_next':True}
             if phase==2 and (keyword,page)==('kit talheres',1):
                 return {'nodes':[items[0],items[4]],'has_next':False}
             return {'nodes':[],'has_next':False}
@@ -319,12 +320,12 @@ class LocalDeliveryTest(unittest.TestCase):
         with patch('server.shopee.search',side_effect=feed) as search, patch.object(self.operations,'lookup',side_effect=lookup):
             manual=self.call('/workspaces/'+self.ta+'/scout/discover',{'niche':'Cozinha','minimum_cents':500,
                 'maximum_cents':15000,'order':'relevance'}).json()
-            self.assertEqual(manual['keyword'],'panela')
+            self.assertEqual(manual['keyword'],'panela cozinha')
             self.assertEqual({item['url'] for item in manual['items']},{items[0]['offerLink'],items[1]['offerLink']})
             first = automation.run(uid,self.ta,aid)
             self.assertEqual(first['queued'],2)
             self.assertGreaterEqual(first['rejected'],2)
-            self.assertEqual(sum(call.args[:2]==('panela',1) for call in search.call_args_list),1)
+            self.assertEqual(sum(call.args[:2]==('panela cozinha',1) for call in search.call_args_list),1)
             phase = 2
             later = automation.run(uid,self.ta,aid)
             self.assertEqual(later['queued'],1)

@@ -1,3 +1,9 @@
+## Classificação por finalidade e controles da fila manual
+
+A regra anterior aceitava o aquecedor de cera pelo termo “panela”. O classificador compartilhado prioriza finalidade específica, processa os metadados disponíveis e mantém itens incertos fora da Automação. A IA opcional só sugere o tipo em casos ambíguos.
+
+A fila manual tem ordem persistente por grupo, botão Embaralhar e Enviar agora por oferta, com motivo quando indisponível. A antecipação reserva só o item escolhido e mantém a ordem dos outros. O intervalo continua baseado na confirmação do transporte.
+
 ## Estabilidade de Ofertas manuais
 
 A atualização das listas aguarda a resposta antes de consultar novamente. O backend lê produtos em lote e o worker separa a leitura de links do ciclo da fila. A espera da Shopee tem horário de nova tentativa e alternativa de preenchimento manual com o link original. A mudança preserva grupo, cadência, consentimento e isolamento.

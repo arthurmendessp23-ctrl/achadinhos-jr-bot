@@ -135,7 +135,7 @@ def lookup(url, credentials):
             maximum_cents = None
         from .scout import candidate
         metrics=candidate(node) or {}
-        return {**{k:metrics.get(k) for k in ('commission_cents','rate_percent','rating','sales','discount_percent')},
+        return {**{k:metrics.get(k) for k in ('commission_cents','rate_percent','rating','sales','discount_percent','nicheEvidence')},
                 "name": node["productName"], "price_cents": int(price * 100), "maximum_price_cents": maximum_cents,
                 "url": node.get("offerLink") or node["productLink"], "image_url": node.get("imageUrl"),
                 "source": "shopee"}

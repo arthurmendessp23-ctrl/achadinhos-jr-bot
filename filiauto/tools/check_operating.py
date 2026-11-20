@@ -1,6 +1,7 @@
 """Focused DOM acceptance; no screenshots or external calls. Synthetic account only."""
 from uuid import uuid4
 from hashlib import sha256
+from time import monotonic
 from playwright.sync_api import sync_playwright,expect
 from check_v2 import BASE,AUTH,call
 
@@ -185,8 +186,39 @@ def main():
                 }""")
             page.locator('.operation-summary').wait_for()
             verify_vertical_operation()
+            for name in ('Frigideira de teste','Chaleira de teste'):
+                offer=page.request.post(root+'/offers',data={'name':name,'price_cents':3290},headers=headers)
+                assert offer.ok
+                queued=page.request.post(root+'/distribution',data={'offer_id':offer.json()['id'],'destination_id':group.json()['id'],
+                    'require_review':True,'stage_only':True},headers=headers)
+                assert queued.ok
+            upcoming=page.locator('.operation-queue')
+            send_buttons=upcoming.get_by_role('button',name='Enviar agora',exact=True)
+            expect(send_buttons).to_have_count(3)
+            expect(send_buttons.first).to_be_disabled()
+            product_names=upcoming.locator('.queue-product-title')
+            before=product_names.all_text_contents()
+            upcoming.get_by_role('button',name='Embaralhar',exact=True).click()
+            expect(page.get_by_text('Fila embaralhada.',exact=True)).to_be_visible()
+            shuffled=product_names.all_text_contents()
+            assert sorted(before)==sorted(shuffled) and before!=shuffled
+            page.reload()
+            navigation.get_by_role('button',name='Enviar ofertas').click()
+            expect(product_names).to_have_text(shuffled)
             page.get_by_role('button',name='Iniciar envio',exact=True).click()
-            page.wait_for_function("async(root)=>{const r=await fetch(root+'/distribution');return (await r.json()).items.some(j=>j.state==='simulated')}",arg='/api/v1/workspaces/'+tid,timeout=45000)
+            deadline=monotonic()+105
+            while True:
+                response=page.request.get(root+'/distribution')
+                assert response.ok
+                if any(row['state']=='simulated' for row in response.json()['items']):break
+                assert monotonic()<deadline,'O worker ainda não confirmou a primeira publicação simulada.'
+                page.wait_for_timeout(1500)
+            expect(send_buttons).to_have_count(2)
+            expect(send_buttons.first).to_be_enabled()
+            expect(send_buttons.last).to_be_enabled()
+            page.set_viewport_size({'width':390,'height':844})
+            assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
+            page.set_viewport_size({'width':1440,'height':900})
             page.reload()
             expect(page.locator('.operating-product').first.get_by_text('Produto corrigido no próprio fluxo',exact=True)).to_be_visible()
             assert page.request.get(BASE+'/api/v1/workspaces/'+tid+'/links').json()['items'][0]['product']['url']=='https://shopee.com.br/product/1/2?affiliate=preservado'

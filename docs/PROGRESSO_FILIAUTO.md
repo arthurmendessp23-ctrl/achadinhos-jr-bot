@@ -1,3 +1,9 @@
+## Classificação por finalidade e controles da fila manual
+
+- Reproduzido no classificador anterior o aceite do aquecedor de cera no nicho Cozinha. A regra compartilhada considera a finalidade antes da associação pelo título. Usa categoria, descrição, tipo e atributos textuais quando presentes no registro do fornecedor. A seleção GraphQL homologada localmente não comprova a oferta de metadados de categoria. Nenhum campo ou ID foi presumido na consulta externa.
+- No Garimpo e na Automação, a IA é opcional em Integrações, com cache por produto/evidência, lote por página e limites BYOK. A sugestão ajuda a identificar itens ambíguos sem substituir a evidência exigida para o envio automático.
+- A ordem manual fica no Firestore por grupo, com fallback para a criação nas tarefas anteriores. Novas ofertas entram no fim, alterações manuais explícitas não mudam os horários de calendário, antecipar reserva apenas um item e o agendador mantém o intervalo e as regras do canal. O Achadinhos JR foi preservado.
+
 ## Estabilidade de Ofertas manuais
 
 - A inspeção agregada do ambiente local encontrou backend e worker saudáveis e nenhum lote deferido vencido. A revisão identificou sobreposição de requisições lentas na lista e processamento de links externos no ciclo da fila.

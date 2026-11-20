@@ -9,6 +9,8 @@ export type Schedule = {
   slots: Record<string, string>
   next_id: string | null
   advance_ids: string[]
+  advance_blockers?: Record<string,string>
+  expedited_id?: string|null
 }
 
 const states: Record<string,string> = {
@@ -19,7 +21,7 @@ const states: Record<string,string> = {
   waiting_transport: 'Aguardando liberação da tentativa anterior',
   empty: 'Aguardando produtos',
   approval: 'Aguardando aprovação',
-  window: 'Aguardando horário permitido ou limite diário',
+  window: 'Aguardando o próximo horário permitido',
 }
 
 export function predictedTime(slot:string, timezone:string, serverTime:string) {

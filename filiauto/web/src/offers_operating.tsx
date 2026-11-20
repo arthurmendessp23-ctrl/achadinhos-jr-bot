@@ -4,7 +4,7 @@ import {draftPayload} from './operational'
 import {Icon,ProductPhoto} from './ui'
 import {QueueForecast,predictedTime,type Schedule} from './queue_forecast'
 import {ScoutFilters,scoutOrderLabel,type ScoutCriteria,emptyScoutCriteria,scoutPayload} from './scout_filters'
-import {NavigationCards} from './navigation_cards'
+import {LucideIcon,NavigationCards} from './navigation_cards'
 import {GroupAvatar,useGroupIdentity} from './groups_simple'
 
 type Row={origin?:string;niche?:string;id:string;url:string;state:string;fence:string;error?:string;retry_at?:string|null;product:Offer|null}
@@ -34,7 +34,7 @@ function activityStatus(activity:Activity,niche?:string){
  return 'Aguardando a próxima busca'
 }
 const waiting=(job:Job)=>['pending','review','running'].includes(job.state)
-type Job={origin?:string;id:string;state:string;destinationId:string;fence:string;message:string;priority:number;blocked?:string;error?:string;automationId?:string|null;snapshot:Offer}
+type Job={origin?:string;id:string;state:string;destinationId:string;fence:string;message:string;priority:number;blocked?:string;error?:string;automationId?:string|null;request?:{scheduled_at?:string|null};snapshot:Offer}
 const labels:Record<string,string>={pending:'Aguardando',running:'Identificando produto',missing_offer:'Oferta removida',needs_input:'Precisa de dados',sent:'Enviada pelo aparelho · recebimento não confirmado',ready:'Pronta',review:'Aguardando aprovação',simulated:'Publicação simulada',unknown:'Resultado incerto',failed:'Falhou',cancelled:'Cancelada',expired:'Expirada'}
 
 function offerApi<T>(path:string,method='GET',body?:object){
@@ -90,7 +90,8 @@ export function OffersOperating({workspace,initialLink='',initialTab='products',
  const workflow=automation?'automated':'manual'
  const schedule=forecast?.group===group?forecast.schedule:null
  const bySchedule=(a:Job,b:Job)=>(schedule?.slots[a.id]||'~').localeCompare(schedule?.slots[b.id]||'~')||b.priority-a.priority
- const pending=jobs.filter(j=>waiting(j)&&(!automation||j.state!=='review')).sort(bySchedule)
+ const pending=jobs.filter(j=>waiting(j)&&(!automation||j.state!=='review'))
+ if(automation)pending.sort(bySchedule)
  const recent=jobs.filter(j=>!waiting(j)||automation&&j.state==='review')
  const displayed=history?recent:pending
  const prepared=rows.filter(row=>row.state==='ready'&&row.product&&row.origin!=='auto_scout')
@@ -104,7 +105,7 @@ export function OffersOperating({workspace,initialLink='',initialTab='products',
   try{await fn()}catch(e){setNotice(errorMessage(e))}finally{mutating.current=false;setBusy(false)}
  }
  async function load(before=''){const generation=++latest.current;let next=before;let collected:Row[]=[];const pages=before?1:linkPages.current;for(let pageIndex=0;pageIndex<pages;pageIndex++){const page=await offerApi<{items:Row[];next_cursor:string|null}>(root+'/links?before='+next);collected=[...collected,...page.items];next=page.next_cursor||'';if(!next)break}if(generation!==latest.current)return;if(before)linkPages.current++;setRows(p=>before?[...p,...collected]:collected);setCursor(next||null)}
- async function queue(before=''){if(!group){setJobs([]);return}const selectedGroup=group,generation=++queueGeneration.current;let next=before;let collected:Job[]=[];const pages=before?1:jobPages.current;for(let index=0;index<pages;index++){const page=await offerApi<{items:Job[];next_cursor:string|null}>(root+'/distribution?'+new URLSearchParams({destination_id:selectedGroup,before:next,workflow}));collected=[...collected,...page.items];next=page.next_cursor||'';if(!next)break}if(generation!==queueGeneration.current||selectedGroup!==currentGroup.current)return;if(before)jobPages.current++;setJobs(p=>before?[...p,...collected]:collected);setJobCursor(next||null)}
+ async function queue(before=''){if(!group){setJobs([]);return}const selectedGroup=group,generation=++queueGeneration.current;let next=before;let collected:Job[]=[];const pages=before?1:jobPages.current;for(let index=0;index<pages;index++){const page=await offerApi<{items:Job[];next_cursor:string|null}>(root+'/distribution?'+new URLSearchParams({destination_id:selectedGroup,before:next,workflow,upcoming:String(!automation&&!history)}));collected=[...collected,...page.items];next=page.next_cursor||'';if(!next)break}if(generation!==queueGeneration.current||selectedGroup!==currentGroup.current)return;if(before)jobPages.current++;setJobs(p=>before?[...p,...collected]:collected);setJobCursor(next||null)}
  useEffect(()=>{let active=true;(async()=>{let before='';const all:Group[]=[];do{const p=await offerApi<{items:Group[];next_cursor:string|null}>(root+'/destinations?status=active&before='+before);all.push(...p.items);before=p.next_cursor||''}while(before);if(active){setGroups(all);setGroup(g=>all.some(x=>x.id===g)?g:'')}})().catch(e=>setNotice(errorMessage(e)));return()=>{active=false;latest.current++}},[root])
  const reading=!automation&&tab==='products'
  async function refreshList(refresh:()=>Promise<void>){
@@ -121,8 +122,8 @@ export function OffersOperating({workspace,initialLink='',initialTab='products',
   setEnd((automation?config?.end:config?.manual_end||config?.end)||'22:00')
   setCriteria(config?{niche:config.niche,minimum:config.minimum_cents?String(config.minimum_cents/100):'',maximum:config.maximum_cents<100000000?String(config.maximum_cents/100):'',rate:config.minimum_rate_percent?String(config.minimum_rate_percent):'',order:config.order||'relevance',discounted:!!config.minimum_discount_percent}:emptyScoutCriteria)
  },[selected?.id,selected?.revision])
- useEffect(()=>{jobPages.current=1;queueGeneration.current++;setJobs([]);setEditing(null);sessionStorage.setItem('filiauto-group-'+workspace.tenant_id,group);releaseKey.current=crypto.randomUUID().replaceAll('-','');setJobCursor(null)},[group,root])
- usePolling(!reading&&group?root+'/'+group:'',4000,()=>refreshList(queue))
+ useEffect(()=>{jobPages.current=1;queueGeneration.current++;setJobs([]);setEditing(null);sessionStorage.setItem('filiauto-group-'+workspace.tenant_id,group);releaseKey.current=crypto.randomUUID().replaceAll('-','');setJobCursor(null)},[group,root,history])
+ usePolling(!reading&&group?root+'/'+group+'/'+history:'',4000,()=>refreshList(queue))
  async function updateForecast(){
   if(!group)return
   const before=Date.now(), generation=++forecastGeneration.current
@@ -133,8 +134,25 @@ export function OffersOperating({workspace,initialLink='',initialTab='products',
   async()=>{if(!mutating.current)await updateForecast().catch(()=>{})})
  async function expedite(id:string){
   await offerApi(root+'/distribution/'+id+'/expedite','POST',{})
-  setNotice('Oferta priorizada para execução pelo Filiauto.')
+  setNotice('Oferta antecipada para o próximo horário permitido.')
   await Promise.all([queue(),updateForecast()])
+ }
+ async function reorder(id?:string){
+  const result=await offerApi<{reordered:number}>(root+'/distribution/manual/'+group+(id?'/prioritize/'+id:'/shuffle'),'POST',{})
+  await Promise.all([queue(),updateForecast()])
+  setNotice(id?'Oferta movida para o início da fila.':result.reordered>1?'Fila embaralhada.':'A fila precisa de duas ofertas reordenáveis para embaralhar.')
+ }
+ function expediteBlocker(job:Job){
+  if(job.state==='review')return job.error||'Inicie o envio para liberar esta oferta.'
+  if(schedule?.expedited_id===job.id)return 'Oferta antecipada. Aguarde a execução.'
+  if(schedule?.advance_ids.includes(job.id))return ''
+  return schedule?.advance_blockers?.[job.id]||(
+   schedule?.status==='disconnected'?'Conecte o WhatsApp e autorize o grupo.':
+   schedule?.status==='window'?'Aguarde o horário permitido.':
+   schedule?.status==='preparing'?'O lote está sendo preparado.':
+   schedule?.status==='sending'||schedule?.status==='waiting_transport'?'Aguarde a publicação em curso.':
+   !active?'Inicie o envio deste grupo.':job.error||'Esta oferta não está liberada para antecipação.'
+  )
  }
  useEffect(()=>{
   setActivity(null)
@@ -165,7 +183,7 @@ export function OffersOperating({workspace,initialLink='',initialTab='products',
   if(!group)return
   const errors:string[]=[]
   let added=0
-  for(const row of prepared){
+  for(const row of [...prepared].reverse()){
    try{await offerApi(root+'/distribution','POST',{offer_id:row.product!.id,destination_id:group,require_review:true,stage_only:true,send_photo:true,art:false,format:'square'});added++}
    catch(e){errors.push(row.product!.name+': '+errorMessage(e))}
   }
@@ -277,7 +295,10 @@ export function OffersOperating({workspace,initialLink='',initialTab='products',
     {automation&&active&&activity&&!operation?.blocker&&<p role="status">{activityStatus(activity,config?.niche)}</p>}
     {automation&&active&&activity?.next_search&&!['searching','preparing','stocked'].includes(activity.phase||'')&&<small>Próxima busca {predictedTime(activity.next_search,schedule?.timezone||'America/Sao_Paulo',schedule?.server_time||new Date().toISOString())}</small>}
    </section>}
-   <section className="panel operation-queue"><h2>{history?'Histórico de envios':'Próximas ofertas'}</h2>
+   <section className="panel operation-queue"><div className="section-heading queue-header">
+    <div><h2>{history?'Histórico de envios':'Próximas ofertas'}</h2>{!automation&&!history&&!!pending.length&&<small>{pending.length} {jobCursor?'ofertas listadas':pending.length===1?'oferta na fila':'ofertas na fila'}</small>}</div>
+    {!automation&&!history&&workspace.role!=='reader'&&<button type="button" className="secondary operation-pill" disabled={busy||preparing||!group||pending.filter(job=>['pending','review'].includes(job.state)&&!job.request?.scheduled_at&&schedule?.expedited_id!==job.id).length<2} onClick={()=>run(()=>reorder())}><LucideIcon name="shuffle"/> Embaralhar</button>}
+   </div>
     {!automation&&!history&&batch?.state==='complete'&&batch.releasedCount===0&&<p role="status">Nenhuma oferta ficou elegível. Confira a conexão e as ofertas que precisam de revisão.</p>}
     {!automation&&!history&&batch?.state==='aborted'&&<p role="status">A preparação do lote foi interrompida. Inicie o envio para tentar novamente.</p>}
     {automation&&activity?.reasons&&Object.keys(activity.reasons).length>0&&<details><summary>Por que alguns produtos não entraram na fila?</summary><ul>{Object.entries(activity.reasons).map(([reason,n])=><li key={reason}>{reason} · {n}</li>)}</ul></details>}
@@ -291,11 +312,16 @@ export function OffersOperating({workspace,initialLink='',initialTab='products',
      <div className="queue-product-timing"><small className="offers-accent">{j.state==='running'?'Enviando':j.state==='review'&&!j.error?'Pronta para iniciar':labels[j.state]||j.state}</small>
      {!history&&schedule?.slots[j.id]&&<time dateTime={schedule.slots[j.id]}>Previsto {predictedTime(schedule.slots[j.id],schedule.timezone,schedule.server_time)}</time>}</div>
      <div className="queue-product-actions">
-     {!history&&owner&&schedule?.next_id===j.id&&<button className="primary queue-expedite" disabled={busy||!schedule.advance_ids.includes(j.id)} onClick={()=>run(()=>expedite(j.id))}>Enviar agora</button>}
+     {!history&&owner&&!automation&&['pending','review'].includes(j.state)&&<div className="queue-send-control">
+      <button type="button" className="secondary operation-pill queue-expedite" disabled={busy||Boolean(expediteBlocker(j))}
+       aria-describedby={expediteBlocker(j)?'advance-'+j.id:undefined} onClick={()=>run(()=>expedite(j.id))}><LucideIcon name="send"/> Enviar agora</button>
+      {expediteBlocker(j)&&<small id={'advance-'+j.id}>{expediteBlocker(j)}</small>}
+     </div>}
+     {!history&&owner&&automation&&schedule?.next_id===j.id&&<button className="primary queue-expedite" disabled={busy||!schedule.advance_ids.includes(j.id)} onClick={()=>run(()=>expedite(j.id))}>Enviar agora</button>}
      {!history&&workspace.role!=='reader'&&['pending','review'].includes(j.state)&&<details className="operation-menu"><summary aria-label="Ações da oferta">⋯</summary><div className="row-actions">
       <button className="text-button" onClick={()=>setEditing(j)}>Editar mensagem</button>
-      {owner&&schedule?.next_id!==j.id&&schedule?.advance_ids.includes(j.id)&&<button className="text-button" disabled={busy} onClick={()=>run(()=>expedite(j.id))}>Enviar agora</button>}
-      <button className="text-button" disabled={busy||j.priority>=100} onClick={()=>run(async()=>{await offerApi(root+'/distribution/'+j.id,'PATCH',{expected_fence:j.fence,priority:Math.min(100,Math.max(...pending.map(p=>p.priority))+1)});await queue()})}>Priorizar</button>
+      {owner&&automation&&schedule?.next_id!==j.id&&schedule?.advance_ids.includes(j.id)&&<button className="text-button" disabled={busy} onClick={()=>run(()=>expedite(j.id))}>Enviar agora</button>}
+      <button className="text-button" disabled={busy||(automation?j.priority>=100:Boolean(j.request?.scheduled_at)||schedule?.expedited_id===j.id)} onClick={()=>run(async()=>{if(!automation){await reorder(j.id);return}await offerApi(root+'/distribution/'+j.id,'PATCH',{expected_fence:j.fence,priority:Math.min(100,Math.max(...pending.map(p=>p.priority))+1)});await queue()})}>Priorizar</button>
       <button className="text-button" disabled={busy} onClick={()=>run(async()=>{await offerApi(root+'/distribution/'+j.id+'/action','POST',{action:'cancel'});await queue()})}>Retirar</button>
      </div></details>}
     </div></div></article></div>)}

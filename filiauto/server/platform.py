@@ -231,7 +231,7 @@ class Platform(Repository):
                 batch.commit()
         # Discovery cache is reconstructible and never retained as product history.
         batch=self.db.batch();count=0
-        for collection in ('scoutCache','privateInbound','privateConversations'):
+        for collection in ('scoutCache','scoutNicheHints','privateInbound','privateConversations'):
             for row in self.db.collection_group(collection).where(filter=firestore.FieldFilter('expiresAt','<=',now())).limit(30).stream():
                 if row.to_dict().get('leaseUntil',now())>now():continue
                 batch.delete(row.reference);count+=1

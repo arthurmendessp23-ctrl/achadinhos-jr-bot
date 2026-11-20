@@ -73,9 +73,53 @@ class DistributionTest(unittest.TestCase):
         forecast=service.schedule(uid,self.ta,did,'manual')
         slot=forecast['slots'][first['id']]
         self.assertAlmostEqual((slot-published['completedAt']).total_seconds(),60,places=2)
-        with self.assertRaisesRegex(ValueError,'Intervalo'):
-            service.expedite(uid,self.ta,first['id'])
+        service.expedite(uid,self.ta,first['id'])
+        self.assertFalse(service.tick(tenant_id=self.ta,actor=uid))
         self.assertEqual(self.service().schedule(uid,self.ta,did,'manual')['slots'][first['id']],slot)
+
+    def test_manual_shuffle_persists_and_middle_expedite_preserves_remaining_order(self):
+        uid=self.a['localId']
+        did,oid=self.fixture()
+        service=self.service()
+        group=self.repo.db.collection('tenants').document(self.ta).collection('destinations').document(did)
+        group.update({'operationMode':'manual'})
+        def create(name,priority):
+            offer=self.operations.save_draft(uid,self.ta,models.Draft(name=name,price_cents=1990))
+            return self.enqueue(did,offer['id'],require_review=False,priority=priority)['id']
+        def order():
+            return [item['id'] for item in Distribution(self.operations).page(uid,self.ta,destination_id=did,workflow='manual',upcoming=True)['items']]
+        first=self.enqueue(did,oid,require_review=False)['id']
+        second=create('Frigideira de cozinha',90)
+        third=create('Chaleira elétrica',10)
+        self.assertEqual(order(),[first,second,third])
+        self.assertFalse(service.tick(tenant_id=self.ta,actor=uid,recent_manual=True))
+        self.assertEqual(order(),[first,second,third])
+        self.enable()
+        with self.assertRaises(AccessDenied):
+            service.reorder_manual(self.b['localId'],self.tb,did)
+        service.reorder_manual(uid,self.ta,did)
+        shuffled=order()
+        self.assertCountEqual(shuffled,[first,second,third])
+        self.assertNotEqual(shuffled,[first,second,third])
+        fourth=create('Liquidificador portátil',100)
+        self.assertEqual(order(),shuffled+[fourth])
+        forecast=service.schedule(uid,self.ta,did,'manual')
+        self.assertCountEqual(forecast['advance_ids'],shuffled+[fourth])
+        chosen=shuffled[1]
+        service.expedite(uid,self.ta,chosen)
+        service.expedite(uid,self.ta,chosen)
+        self.assertEqual(order(),shuffled+[fourth])
+        self.assertEqual(service.schedule(uid,self.ta,did,'manual')['next_id'],chosen)
+        self.assertTrue(service.tick(tenant_id=self.ta,actor=uid,recent_manual=True))
+        self.assertFalse(service.tick(tenant_id=self.ta,actor=uid))
+        pending=[shuffled[0],shuffled[2],fourth]
+        self.assertEqual(order(),pending)
+        completed=service.job(uid,self.ta,chosen)
+        self.assertEqual(completed['state'],'simulated')
+        self.assertFalse(completed['real_delivery'])
+        forecast=service.schedule(uid,self.ta,did,'manual')
+        self.assertEqual(list(forecast['slots']),pending)
+        self.assertAlmostEqual((forecast['slots'][pending[0]]-completed['completedAt']).total_seconds(),60,places=2)
 
     def test_explicit_review_idempotency_simulated_receipt_and_cross_tenant(self):
         did,oid=self.fixture();job=self.enqueue(did,oid)

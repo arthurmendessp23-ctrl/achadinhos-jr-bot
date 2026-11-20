@@ -1,3 +1,9 @@
+## Classificação por finalidade e controles da fila manual
+
+- 44 casos distintos passaram entre a regressão e as reexecuções dirigidas. O classificador anterior aceitou o título relatado de depilação. O novo rejeitou esse título no nicho Cozinha, brinquedos e itens de alimentação infantil. Panela de uso culinário e teclado foram aceitos. Tênis, xampu e colchão continuaram fora de Tecnologia. As respostas de categoria, atributos e IA foram simuladas.
+- Garimpo manual e Automação usaram o mesmo termo específico, descartaram o aquecedor e itens ambíguos e mantiveram o abastecimento preventivo. O cenário Cozinha confirmou três publicações simuladas. A IA opcional foi testada em lote, com cache e isolamento.
+- O backend confirmou ordem original, embaralhamento explícito, nova oferta ao final, antecipação de um item do meio, bloqueio de concorrência, recálculo da cadência após confirmação e ausência de duplicatas. Chrome confirmou três botões de envio para três tarefas, estado indisponível até a liberação, ordem embaralhada após recarga e disponibilidade dos dois botões restantes após a primeira publicação simulada. Build TypeScript/Vite aprovado. Sem envios externos.
+
 ## Estabilidade de Ofertas manuais
 
 - 17 testes de leitura e fila passaram em Docker, incluindo espera da Shopee seguida de preenchimento manual com o link original, revalidação de sessão, isolamento, pausa e deduplicação.

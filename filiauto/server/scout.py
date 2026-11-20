@@ -12,7 +12,7 @@ from google.cloud import firestore
 from . import models, shopee
 from .operations import identifier
 from .repository import AccessDenied, key, now
-from .scout_niches import classify,normalize,policy as niche_policy,terms as niche_terms
+from .scout_niches import classify,evidence,known as known_niche,policy as niche_policy,terms as niche_terms
 from .shopee_gate import request_slot
 
 
@@ -56,7 +56,7 @@ def candidate(node):
             'rating':float(rating) if rating is not None else None,'sales':int(sales) if sales is not None else None,
             'discount_percent':float(discount) if discount is not None else None,
             'product_url':'https://shopee.com.br/product/'+shop+'/'+item,
-            'affiliate_link_provided':bool(node.get('offerLink'))}
+            'affiliate_link_provided':bool(node.get('offerLink')),'nicheEvidence':evidence(node)}
 
 
 def explain(item,profile):
@@ -195,7 +195,7 @@ class Scout:
         complete(self.db.transaction())
         return feed,False,queried_at
 
-    def search(self,uid,tid,pid,page=1,keyword_index=0,*,automatic=False,managed=False,guard=None,strict_niche=False):
+    def search(self,uid,tid,pid,page=1,keyword_index=0,*,automatic=False,managed=False,guard=None):
         self.p.actor_active(uid)
         if automatic:self.p.require(uid,tid,'scout_automatic',write=True,owner=True)
         tenant=self.tenant(uid,tid,True)
@@ -218,14 +218,24 @@ class Scout:
         feed,cached,queried_at=self.cached_feed(uid,tid,pid,value['revision'],connection,terms[keyword_index],page,automatic=automatic,guard=guard)
         self.p.actor_active(uid)
         items=[];rejected=0;invalid=0;duplicates=0;relevance={}
-        for node in feed['nodes']:
-            item=candidate(node)
+        strict_niche=managed or known_niche(profile.niche)
+        parsed=[candidate(node) for node in feed['nodes']]
+        hints={}
+        if strict_niche:
+            from .ai import AI
+            ambiguous=[item for item in parsed if item and item['affiliate_link_provided'] and classify(profile.niche,item)=='uncertain' and not explain(item,profile)[1]]
+            if ambiguous:hints=AI(self.p).niche_hints(uid,tid,ambiguous)
+        for item in parsed:
             if item is None:invalid+=1;continue
-            if managed or strict_niche:
+            if strict_niche:
                 status=classify(profile.niche,item)
                 if status!='compatible' or not item['affiliate_link_provided']:
                     reason='Sem link de afiliado' if not item['affiliate_link_provided'] else {
                         'uncertain':'Tipo de produto não confirmado','incompatible':'Produto de outro nicho'}[status]
+                    hint=hints.get(item['product_key'])
+                    policy=niche_policy(profile.niche)
+                    if status=='uncertain' and hint and hint!='incerto' and policy and hint!=policy.aliases[0]:
+                        reason='Tipo não confirmado; IA sugeriu outro nicho'
                     relevance[reason]=relevance.get(reason,0)+1
                     rejected+=1
                     continue
@@ -314,13 +324,14 @@ class Scout:
         for ref in refs:
             item=ref.get().to_dict()
             original_profile=self.profile(uid,tid,item['profileId'])
+            confirm_type=managed or known_niche(original_profile.get('niche',''))
             import_key = ('scout-auto:'+item['profileId']+':' if guard else 'scout:')+item['product_key']
             oid=key(import_key)[:32]
             existing=tenant.collection('offers').document(oid).get().to_dict()
             if existing and (not refresh or (
                 existing.get('verifiedAt',now()-timedelta(days=1)) > now()-timedelta(minutes=10)
                 and existing.get('price_cents') == item['price_cents']
-                and (not managed or classify(original_profile.get('niche',''),existing)=='compatible')
+                and (not confirm_type or classify(original_profile.get('niche',''),existing)=='compatible')
             )):
                 results.append({'id':ref.id,'offer_id':oid,'status':'existing'});continue
             try:
@@ -339,7 +350,7 @@ class Scout:
                 if p['revision']!=original_profile['revision']:raise ValueError('O perfil mudou durante a aprovação. Revise os critérios.')
                 current_profile=models.ScoutProfile(**{k:p[k] for k in models.ScoutProfile.model_fields if k in p})
                 _,failures=explain(fresh,current_profile)
-                if managed and (classify(current_profile.niche,fresh)!='compatible' or not item.get('affiliate_link_provided')):
+                if confirm_type and (classify(current_profile.niche,fresh)!='compatible' or not item.get('affiliate_link_provided')):
                     failures.append('Tipo de produto ou link de afiliado não confirmado')
                 if failures:raise ValueError('Produto deixou de atender aos filtros: '+ '; '.join(failures))
                 # Commercial price/rate filters must be reviewed if price changed.
@@ -449,11 +460,10 @@ def install(app,current_session):
     def discover(tid:str,data:models.ScoutDiscovery,session=Depends(current_session)):
         s=scout();uid=session['uid'];s.p.require(uid,tid,'scout',owner=True,write=True)
         pid=key('manual-discovery:'+uid)[:32]
-        known_niche=bool(niche_policy(data.niche)) or normalize(data.niche) in {'variedades','geral'}
-        keyword=data.keyword.strip() or (niche_terms(data.niche,[])[0] if known_niche else data.niche.strip())
+        keyword=data.keyword.strip() or (niche_terms(data.niche,[])[0] if known_niche(data.niche) else data.niche.strip())
         s.save_profile(uid,tid,models.ScoutProfile(name='Pesquisa manual',niche=data.niche,keywords=[keyword] if keyword else [],
             minimum_cents=data.minimum_cents,maximum_cents=data.maximum_cents,minimum_commission_cents=data.minimum_commission_cents,minimum_rate_percent=data.minimum_rate_percent,minimum_discount_percent=data.minimum_discount_percent,order=data.order),pid)
-        return s.search(uid,tid,pid,data.page,strict_niche=known_niche)
+        return s.search(uid,tid,pid,data.page)
     @app.get('/api/v1/workspaces/{tid}/scout/candidates/{cid}/image')
     def image(tid:str,cid:str,session=Depends(current_session)):return Response(scout().image(session['uid'],tid,cid),media_type='image/png')
     @app.get('/api/v1/workspaces/{tid}/scout/profiles')

@@ -3,13 +3,15 @@ from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 from .group_operation import permits,visible_mode
 import secrets
+from random import SystemRandom
 from google.cloud import firestore
+from google.api_core.exceptions import FailedPrecondition
 from . import models
-from .destinations import Destinations,message,open_window,publication_capacity,workflow_settings
+from .destinations import Destinations,evaluate,message,open_window,publication_capacity,workflow_settings
 from .operations import identifier
 from .repository import now,key,AccessDenied
 from .local_delivery import allowed
-from .scout_niches import classify
+from .scout_niches import classify,known as known_niche
 from .shopee import RequestWait
 
 
@@ -33,6 +35,9 @@ def repeat_allowed(previous,offer,destination):
 
 def simulate_transport(job):
     return {'id':'sim-'+job['id'],'state':'simulated','real_delivery':False}
+
+def manual_order(job, jid):
+    return job.get('manualOrderAt') or job['createdAt'], job['createdAt'], jid
 
 
 def forecast_slot(earliest, expires, rules, timezone, usage):
@@ -140,7 +145,8 @@ class Distribution:
                 q=q.where(filter=firestore.FieldFilter('destinationId','==',data.destination_id))
             if data.workflow:q=q.where(filter=firestore.FieldFilter('workflow','==',data.workflow))
             eligible = [j for j in q.stream(transaction=tx) if not j.to_dict().get('automationId') or (data.workflow=='manual' and j.to_dict().get('workflow')=='manual')]
-            jobs = sorted(eligible, key=lambda j: (-j.to_dict().get('priority', 0), j.to_dict()['dueAt'], j.id))[:500 if managed else (data.count or 500)]
+            jobs = sorted(eligible, key=lambda j: manual_order(j.to_dict(),j.id) if data.workflow=='manual' else
+                          (-j.to_dict().get('priority', 0), j.to_dict()['dueAt'], j.id))[:500 if managed else (data.count or 500)]
             value={**(old or {}),'ids':[j.id for j in jobs],'count':data.count,'destinationId':data.destination_id,'workflow':data.workflow,'state':'selected'}
             if old:tx.set(ref,value)
             else:tx.create(ref,value)
@@ -314,8 +320,19 @@ class Distribution:
         data=self.db.collection('distributionJobs').document(identifier(jid)).get(transaction=tx).to_dict()
         if not data or data['tenantId']!=tid:raise AccessDenied
         return data
-    def page(self,uid,tid,before='',destination_id='',state='',workflow=''):
+    def page(self,uid,tid,before='',destination_id='',state='',workflow='',upcoming=False):
         self.tenant(uid,tid)
+        if upcoming and destination_id and workflow=='manual':
+            pending=self.group_queue(tid,identifier(destination_id),'manual').where(
+                filter=firestore.FieldFilter('state','in',['pending','review','running']))
+            rows=pending.order_by('createdAt').limit(500).get()
+            rows.sort(key=lambda row:manual_order(row.to_dict(),row.id))
+            if before:
+                index=next((i for i,row in enumerate(rows) if row.id==before),None)
+                if index is None:raise ValueError('A fila mudou. Atualize a lista para continuar.')
+                rows=rows[index+1:]
+            return {'items':[{'id':row.id,**row.to_dict()} for row in rows[:20]],
+                    'next_cursor':rows[19].id if len(rows)>20 else None}
         query=self.db.collection('distributionJobs').where(filter=firestore.FieldFilter('tenantId','==',tid))
         if destination_id:query=query.where(filter=firestore.FieldFilter('destinationId','==',identifier(destination_id)))
         legacy_review = workflow=='unclassified'
@@ -335,6 +352,81 @@ class Distribution:
         rows=list(query.limit(21).stream())
         # No credentials, recipient numbers or provider response bodies are persisted here.
         return {'items':[{'id':r.id,**r.to_dict()} for r in rows[:20] if not legacy_review or not r.to_dict().get('workflow')],'next_cursor':rows[19].id if len(rows)>20 else None}
+    def group_queue(self,tid,did,workflow):
+        query=self.db.collection('distributionJobs')
+        for field,value in [('tenantId',tid),('destinationId',did),('workflow',workflow)]:
+            query=query.where(filter=firestore.FieldFilter(field,'==',value))
+        return query
+
+    def reorder_manual(self,uid,tid,did,*,first=None):
+        tenant=self.tenant(uid,tid,True)
+        @firestore.transactional
+        def reorder(tx):
+            self.tenant(uid,tid,True,tx=tx)
+            dest=self.dest.get(uid,tid,did,tx)
+            if dest['status']!='active':raise ValueError('Escolha um grupo ativo.')
+            run=dest.get('operationRun')
+            if run:
+                command=tenant.collection('queueCommands').document(run).get(transaction=tx).to_dict() or {}
+                if command.get('deferred') and command.get('state') in {'queued','selected'}:
+                    raise ValueError('Aguarde a preparação do lote antes de reordenar.')
+            settings=tenant.collection('destinations').document(did).collection('settings')
+            lane=settings.document('dispatch').get(transaction=tx).to_dict() or {}
+            tail_ref=settings.document('manualOrder')
+            tail=tail_ref.get(transaction=tx).to_dict() or {}
+            queue=self.group_queue(tid,did,'manual').where(filter=firestore.FieldFilter('state','in',['pending','review']))
+            candidates=[]
+            rows=queue.order_by('createdAt').limit(501).get(transaction=tx)
+            if len(rows)>500:raise ValueError('Há mais de 500 ofertas na fila. Conclua parte dela antes de alterar a ordem.')
+            for row in rows:
+                job=row.to_dict()
+                if (job.get('expiresAt',now())<=now() or job.get('dispatchAttemptedAt') or job['request'].get('scheduled_at')
+                        or (job.get('artJobId') and not job.get('mediaId')) or row.id==lane.get('expeditedJobId')):
+                    continue
+                candidates.append((row,manual_order(job,row.id)))
+            ordered=sorted(candidates,key=lambda entry:entry[1])
+            rows=[row for row,_ in ordered]
+            if not first and len(rows)<2:return {'reordered':len(rows)}
+            if first:
+                selected=next((row for row in rows if row.id==first),None)
+                if selected is None:raise ValueError('Esta oferta não pode ser reordenada.')
+                rows.remove(selected)
+                rows.insert(0,selected)
+            elif len(rows)>1:
+                original=rows.copy()
+                SystemRandom().shuffle(rows)
+                if rows==original:rows=rows[1:]+rows[:1]
+            # Position timestamps are independent of scheduled times or transport state.
+            previous=None
+            for row,(_,position) in zip(rows,ordered):
+                at=max(position[0],previous+timedelta(microseconds=1)) if previous else position[0]
+                tx.update(row.reference,{'manualOrderAt':at})
+                previous=at
+            if previous and previous>tail.get('lastAt',previous-timedelta(microseconds=1)):
+                tx.set(tail_ref,{'lastAt':previous})
+            return {'reordered':len(rows)}
+        return reorder(self.db.transaction())
+
+    def next_manual_due(self,tid,did,destination,instant,*,tx=None,actor=None):
+        query=self.group_queue(tid,did,'manual').where(filter=firestore.FieldFilter('state','==','pending')).order_by('createdAt').limit(500)
+        candidates=[]
+        for row in query.stream(transaction=tx):
+            job=row.to_dict()
+            planned=job.get('calendarAt',job['createdAt']) if job.get('request',{}).get('scheduled_at') else job['createdAt']
+            if (not actor or job.get('actor')==actor) and job.get('expiresAt',instant)>instant and planned<=instant and permits(destination,job):
+                candidates.append(row)
+        return min(candidates,key=lambda row:manual_order(row.to_dict(),row.id),default=None)
+
+    def active_reservation(self,lane,tid,did,destination,instant,tx=None,*,actor=None):
+        jid=lane.get('expeditedJobId')
+        if not jid:return None
+        row=self.db.collection('distributionJobs').document(jid).get(transaction=tx)
+        job=row.to_dict() or {}
+        if (job.get('tenantId')==tid and job.get('destinationId')==did and
+                (not actor or job.get('actor')==actor) and job.get('state')=='pending' and job.get('workflow')=='manual' and
+                job.get('expiresAt',instant)>instant and permits(destination,job)):
+            return row
+        return None
     @staticmethod
     def paused(control,destination,job):
         manual=not job.get('automationId')
@@ -352,7 +444,7 @@ class Distribution:
         interval=timedelta(minutes=rules['interval_minutes'])
         timezone=ZoneInfo(rules['timezone'])
         output={'server_time':current,'interval_minutes':rules['interval_minutes'],'timezone':rules['timezone'],
-                'status':'empty','slots':{},'next_id':None,'advance_ids':[]}
+                'status':'empty','slots':{},'next_id':None,'advance_ids':[],'advance_blockers':{}}
         if visible_mode(self.db,tid,did,destination)!=workflow:return {**output,'status':'paused'}
         if not allowed(self.op,uid,tid,destination):return {**output,'status':'disconnected'}
         if self.preparing(tenant,destination):return {**output,'status':'preparing'}
@@ -362,10 +454,25 @@ class Distribution:
             running=self.db.collection('distributionJobs').document(lane['jobId']).get().to_dict() or {}
             return {**output,'status':'sending' if running.get('state')=='running' else 'waiting_transport'}
         control=tenant.collection('settings').document('distribution').get().to_dict() or {}
-        root=self.db.collection('distributionJobs')
-        for field,value in [('tenantId',tid),('destinationId',did),('workflow',workflow)]:
-            root=root.where(filter=firestore.FieldFilter(field,'==',value))
+        root=self.group_queue(tid,did,workflow)
         pending=root.where(filter=firestore.FieldFilter('state','==','pending')).order_by('dueAt').order_by('priority',direction='DESCENDING').limit(500).get()
+        reservation=self.active_reservation(lane,tid,did,destination,current) if workflow=='manual' else None
+        reserved=reservation.id if reservation else None
+        if workflow=='manual':
+            output['expedited_id']=reserved
+            def planned_order(row):
+                job=row.to_dict()
+                explicit=job.get('request',{}).get('scheduled_at')
+                date=job.get('calendarAt',current) if explicit else current
+                return row.id!=reserved,max(date,current),manual_order(job,row.id)
+            pending.sort(key=planned_order)
+        refs={row.get('offerId'):tenant.collection('offers').document(row.get('offerId')) for row in pending} if workflow=='manual' else {}
+        offers={row.id:row.to_dict() for row in self.db.get_all(list(refs.values())) if row.exists} if refs else {}
+        publications=group.collection('productPublications')
+        ledger_refs=[publications.document(oid) for oid in {publication_key(offer) for offer in offers.values()}]
+        ledger={row.id:row.to_dict() for row in self.db.get_all(ledger_refs) if row.exists} if ledger_refs else {}
+        niche_refs=[tenant.collection('niches').document(nid) for nid in rules.get('niche_ids',[])] if workflow=='manual' else []
+        niches=[row.to_dict() for row in self.db.get_all(niche_refs) if row.exists] if niche_refs else []
         review=root.where(filter=firestore.FieldFilter('state','==','review')).limit(1).get() if workflow=='manual' else []
         days={}
         def daily(day):
@@ -376,13 +483,15 @@ class Distribution:
         today=current.astimezone(timezone).date().isoformat()
         last=lane.get('confirmedAt') or daily(today).get('lastAt')
         earliest=max(current,last+interval) if last else current
-        may_advance=(earliest<=current and open_window(rules.get('windows',[]),current.astimezone(timezone))
+        may_advance=((workflow=='manual' or earliest<=current) and open_window(rules.get('windows',[]),current.astimezone(timezone))
                      and publication_capacity(rules,lambda:usage(today)))
         output['status']='approval' if review else 'empty'
         authorized={}
         for row in pending:
             job=row.to_dict()
-            if not permits(destination,job) or not self.destination_matches(job,destination):continue
+            if not permits(destination,job) or not self.destination_matches(job,destination):
+                output['advance_blockers'][row.id]='A oferta ainda precisa ser liberada ou revisada neste grupo.'
+                continue
             if self.paused(control,destination,job):
                 if not output['slots']:output['status']='paused'
                 continue
@@ -393,8 +502,24 @@ class Distribution:
             if not authorized[aid]:continue
             expiry=job.get('expiresAt',current)
             if expiry<=current:continue
-            if may_advance and not job.get('dispatchAttemptedAt'):
+            offer=offers.get(job['offerId'])
+            if workflow=='manual':
+                if not offer or offer.get('updatedAt')!=job['offerRevision'] or offer.get('status')!='draft':
+                    output['advance_blockers'][row.id]='Revise os dados atuais da oferta.'
+                    continue
+                check=evaluate(rules,offer,niches,at=current)
+                if not check['rules_accepted']:
+                    output['advance_blockers'][row.id]=check['rejected_reasons'][0]
+                    continue
+                if not repeat_allowed(ledger.get(publication_key(offer)),offer,destination):
+                    output['advance_blockers'][row.id]='Produto já publicado ou com resultado incerto.'
+                    continue
+            if workflow=='manual' and reserved and reserved!=row.id:
+                output['advance_blockers'][row.id]='Há outra oferta antecipada neste grupo.'
+            elif may_advance and not job.get('dispatchAttemptedAt'):
                 output['advance_ids'].append(row.id)
+            elif workflow=='manual':
+                output['advance_blockers'][row.id]='A oferta já tem uma tentativa registrada.' if job.get('dispatchAttemptedAt') else 'Aguarde o horário permitido e a disponibilidade do grupo.'
             slot=forecast_slot(max(earliest,job['dueAt']),expiry,rules,timezone,usage)
             if slot is None:
                 if not output['slots']:output['status']='window'
@@ -432,7 +557,8 @@ class Distribution:
             self.automation_guard(uid,tid,job.get('automationId'),tx)
             if not allowed(self.op,uid,tid,dest,tx):raise ValueError('Conecte o WhatsApp e autorize este grupo.')
             group=tenant.collection('destinations').document(did)
-            lane=group.collection('settings').document('dispatch').get(transaction=tx).to_dict() or {}
+            lane_ref=group.collection('settings').document('dispatch')
+            lane=lane_ref.get(transaction=tx).to_dict() or {}
             if lane.get('leaseUntil',instant)>instant:raise ValueError('Aguarde a publicação em andamento.')
             offer=tenant.collection('offers').document(job['offerId']).get(transaction=tx).to_dict()
             check=self.dest.check(uid,tid,did,job['offerId'],at=instant,tx=tx,workflow=job.get('workflow'))
@@ -441,9 +567,22 @@ class Distribution:
             if (offer.get('source')=='shopee' and 'operationMode' not in dest and job.get('workflow')!='automated' and
                     offer.get('verifiedAt',instant-timedelta(days=1))<instant-timedelta(minutes=15)):
                 raise ValueError('Consulta comercial vencida. Revalide a oferta antes de enviar.')
-            if check['timing_reasons']:raise ValueError(check['timing_reasons'][0])
+            manual=job['workflow']=='manual'
+            reasons=[reason for reason in check['timing_reasons'] if not manual or not reason.startswith('Intervalo entre publicações')]
+            if reasons:raise ValueError(reasons[0])
             previous=group.collection('productPublications').document(publication_key(offer)).get(transaction=tx).to_dict()
             if not repeat_allowed(previous,offer,dest):raise ValueError('Produto já publicado ou com resultado incerto.')
+            if manual:
+                reservation=self.active_reservation(lane,tid,did,dest,instant,tx)
+                if reservation:
+                    if reservation.id==jid:return
+                    raise ValueError('Há outra oferta antecipada neste grupo.')
+                rules=workflow_settings(dest,'manual')
+                confirmed=lane.get('confirmedAt')
+                earliest=max(instant,confirmed+timedelta(minutes=rules['interval_minutes'])) if confirmed else instant
+                tx.set(lane_ref,{'expeditedJobId':jid},merge=True)
+                tx.update(ref,{'dueAt':earliest,'expeditedAt':instant})
+                return
             waiting=self.db.collection('distributionJobs')
             for field,value in [('tenantId',tid),('destinationId',did),('workflow',job.get('workflow')),('state','pending')]:
                 waiting=waiting.where(filter=firestore.FieldFilter(field,'==',value))
@@ -553,6 +692,14 @@ class Distribution:
             if workflow=='automated' and current.get('operationMode')=='automated':
                 value['managedNiche']=(current.get('groupConfig') or {}).get('niche','')
             value['calendarAt']=value['dueAt']
+            if workflow=='manual':
+                tail_ref=tenant.collection('destinations').document(did).collection('settings').document('manualOrder')
+                tail=tail_ref.get(transaction=tx).to_dict() or {}
+                position=value['createdAt']
+                if tail.get('lastAt') and tail['lastAt']>=position:
+                    position=tail['lastAt']+timedelta(microseconds=1)
+                value['manualOrderAt']=position
+                tx.set(tail_ref,{'lastAt':position})
             tx.set(day,{'requests':usage.get('requests',0)+1})
             tx.create(ref,value)
             for mid in {snapshot.get('photo_asset'),snapshot.get('logo_asset')}-{None}:
@@ -605,7 +752,7 @@ class Distribution:
             tx.create(self.db.collection('tenants').document(tid).collection('audit').document(),{'actor':uid,'action':'distribution.'+action,'resource':jid,'at':now()})
             return 'cancelled' if action=='cancel' else 'pending'
         return update(self.db.transaction())
-    def tick(self,*,tenant_id=None,actor=None):
+    def tick(self,*,tenant_id=None,actor=None,recent_manual=False):
         root=self.db.collection('distributionJobs')
         if tenant_id is not None or actor is not None:
             if not tenant_id or not actor:raise AccessDenied
@@ -619,8 +766,18 @@ class Distribution:
                 if value.get('state') in {'pending','review'} and value.get('expiresAt',now()+timedelta(days=1))<=now():tx.update(row.reference,{'state':'expired','fence':secrets.token_hex(16),'error':'Validade da tarefa encerrada. Revise a oferta antes de criar outra.'})
             expire_request(self.db.transaction())
         # Query bounded due-work only. Tenant/actor authorization never comes from the browser.
-        jobs=root.where(filter=firestore.FieldFilter('state','==','pending')).where(
-            filter=firestore.FieldFilter('dueAt','<=',now())).order_by('dueAt').order_by('priority',direction='DESCENDING').limit(10).get()
+        instant=now()
+        due=root.where(filter=firestore.FieldFilter('state','==','pending')).where(
+            filter=firestore.FieldFilter('dueAt','<=',instant))
+        jobs=[]
+        if recent_manual:
+            manual=due.where(filter=firestore.FieldFilter('workflow','==','manual'))
+            # Alternate with FIFO discovery across groups; each group's order and guards still apply.
+            for field in ('expeditedAt','createdAt'):
+                jobs=manual.where(filter=firestore.FieldFilter(field,'>=',instant-timedelta(minutes=15))).order_by('dueAt').limit(10).get()
+                if jobs:break
+        if not jobs:
+            jobs=due.order_by('dueAt').order_by('priority',direction='DESCENDING').limit(10).get()
         if not jobs:
             # Expired execution is ambiguous, never automatically sent twice.
             expired=root.where(filter=firestore.FieldFilter('state','==','running')).where(
@@ -634,7 +791,32 @@ class Distribution:
                         tx.create(self.db.collection('tenants').document(value['tenantId']).collection('audit').document(),{'actor':value['actor'],'action':'distribution.unknown','resource':row.id,'at':firestore.SERVER_TIMESTAMP})
                 expire(self.db.transaction())
             return False
-        for row in jobs:
+        considered=set()
+        group_heads={}
+        for probe in jobs:
+            row=probe
+            value=probe.to_dict()
+            if value.get('workflow')=='manual':
+                tid,did=value['tenantId'],value['destinationId']
+                if (tid,did) not in group_heads:
+                    group=self.db.collection('tenants').document(tid).collection('destinations').document(did)
+                    destination=group.get().to_dict() or {}
+                    lane=group.collection('settings').document('dispatch').get().to_dict() or {}
+                    instant=now()
+                    group_heads[tid,did]=(self.active_reservation(lane,tid,did,destination,instant,actor=actor)
+                        or self.next_manual_due(tid,did,destination,instant,actor=actor)) if destination else None
+                row=group_heads[tid,did] or probe
+                if row.get('dueAt')>now():
+                    # A blocked head should not occupy every global due-work slot.
+                    if row.id!=probe.id:
+                        try:
+                            probe.reference.update({'dueAt':min(row.get('dueAt'),now()+timedelta(seconds=15))},
+                                                   option=self.db.write_option(last_update_time=probe.update_time))
+                        except FailedPrecondition:
+                            pass  # A newer reservation or queue transition has priority.
+                    continue
+            if row.id in considered:continue
+            considered.add(row.id)
             token=secrets.token_hex(16);ref=row.reference
             @firestore.transactional
             def claim(tx):
@@ -678,10 +860,15 @@ class Distribution:
                 group=tenant.collection('destinations').document(job['destinationId'])
                 lane_ref=group.collection('settings').document('dispatch')
                 lane=lane_ref.get(transaction=tx).to_dict() or {}
+                if job.get('workflow')=='manual':
+                    did=job['destinationId']
+                    instant=now()
+                    head=self.active_reservation(lane,tid,did,dest,instant,tx,actor=actor) or self.next_manual_due(tid,did,dest,instant,tx=tx,actor=actor)
+                    if head is not None and head.id!=row.id:return None
                 if not check['rules_accepted'] or not self.destination_matches(job,dest) or offer['updatedAt']!=job['offerRevision']:
                     tx.update(ref,{'state':'review','error':'Oferta, regras ou capacidade mudaram. Revisão necessária.'});return None
-                if job.get('workflow')=='automated' and dest.get('operationMode')=='automated':
-                    niche=(dest.get('groupConfig') or {}).get('niche','')
+                niche=(dest.get('groupConfig') or {}).get('niche','')
+                if job.get('workflow')=='automated' and (dest.get('operationMode')=='automated' or known_niche(niche)):
                     if classify(niche,offer)!='compatible':
                         tx.update(ref,{'state':'review','error':'Tipo de produto incompatível ou não confirmado para o nicho.'})
                         return None
@@ -828,8 +1015,14 @@ def install(app,current_session):
     @app.post('/api/v1/workspaces/{tid}/distribution')
     def enqueue(tid:str,data:models.DistributionRequest,session=Depends(current_session)):return service().enqueue(session['uid'],tid,data)
     @app.get('/api/v1/workspaces/{tid}/distribution')
-    def page(tid:str,before:str='',destination_id:str='',state:str=Query('',pattern='^(|pending|review|running|simulated|sent|cancelled|failed|unknown|expired)$'),workflow:str=Query('',pattern='^(|manual|automated|unclassified)$'),session=Depends(current_session)):
-        return service().page(session['uid'],tid,before,destination_id,state,workflow)
+    def page(tid:str,before:str='',destination_id:str='',state:str=Query('',pattern='^(|pending|review|running|simulated|sent|cancelled|failed|unknown|expired)$'),workflow:str=Query('',pattern='^(|manual|automated|unclassified)$'),upcoming:bool=False,session=Depends(current_session)):
+        return service().page(session['uid'],tid,before,destination_id,state,workflow,upcoming)
+    @app.post('/api/v1/workspaces/{tid}/distribution/manual/{did}/shuffle')
+    def shuffle(tid:str,did:str,session=Depends(current_session)):
+        return service().reorder_manual(session['uid'],tid,identifier(did))
+    @app.post('/api/v1/workspaces/{tid}/distribution/manual/{did}/prioritize/{jid}')
+    def manual_priority(tid:str,did:str,jid:str,session=Depends(current_session)):
+        return service().reorder_manual(session['uid'],tid,identifier(did),first=identifier(jid))
     @app.get('/api/v1/workspaces/{tid}/distribution/schedule')
     def schedule(tid:str,destination_id:str,workflow:str=Query(pattern='^(manual|automated)$'),session=Depends(current_session)):
         return service().schedule(session['uid'],tid,destination_id,workflow)

@@ -45,6 +45,27 @@ class ScoutTest(unittest.TestCase):
         self.assertIsNone(candidate(node(offerLink='https://attacker.invalid/test')))
         self.assertIsNone(candidate(node(priceMin='Infinity')))
 
+    def test_niche_requires_purpose_and_respects_product_evidence(self):
+        from server.scout_niches import classify
+        for niche,label,expected in (
+            ('Cozinha','Aquecedor Panela De Cera Quente Panela Elétrica Depilação Termocera 110v ou 220v','incompatible'),
+            ('Cozinha','Panela antiaderente para cozinhar','compatible'),
+            ('Cozinha','Frigideira de brinquedo','incompatible'),
+            ('Cozinha','Kit alimentação infantil com talheres','incompatible'),
+            ('Cozinha','Acessório premium multifuncional','uncertain'),
+            ('Tecnologia','Tênis com tecnologia de amortecimento','incompatible'),
+            ('Tecnologia','Shampoo com tecnologia hidratante','incompatible'),
+            ('Tecnologia','Colchão com tecnologia de conforto','incompatible'),
+            ('Tecnologia','Teclado mecânico para computador','compatible'),
+        ):
+            with self.subTest(label=label):
+                self.assertEqual(classify(niche,{'name':label}),expected)
+        article=candidate(node(productName='Panela elétrica',categoryName='Beleza',subCategoryName='Depilação'))
+        self.assertEqual(classify('Cozinha',article),'incompatible')
+        article=candidate(node(productName='Equipamento portátil',categoryName='Casa e cozinha',
+                               productType='Liquidificador'))
+        self.assertEqual(classify('Cozinha',article),'compatible')
+
     def test_cache_budget_dedup_paging_and_tenant_boundaries(self):
         pid=self.make_profile(daily_requests=1,minimum_rating=4)
         result,calls=self.run_search(pid,self.feed([node(),node(3,ratingStar='3')],True))
@@ -160,14 +181,14 @@ class ScoutTest(unittest.TestCase):
         path='/workspaces/'+self.ta+'/scout/discover'
         criteria={'niche':'Cozinha','minimum_cents':500,'maximum_cents':15000,'order':'relevance'}
         def catalogue(keyword,page,_credentials):
-            if keyword=='panela':
+            if keyword=='panela cozinha':
                 return self.feed([node(12,productName='Panela de pressão'),node(13,productName='Mouse sem fio')],True)
             return self.feed([node(14,productName='Fone de ouvido')])
         with patch('server.shopee.search',side_effect=catalogue) as search:
             first=self.call(path,criteria).json()
             again=self.call(path,criteria).json()
             second=self.call(path,{**criteria,'niche':'Tecnologia'}).json()
-            self.assertEqual([c.args[:2] for c in search.call_args_list],[('panela',1),('teclado',1)])
+            self.assertEqual([c.args[:2] for c in search.call_args_list],[('panela cozinha',1),('teclado',1)])
         self.assertEqual([row['name'] for row in first['items']],['Panela de pressão'])
         self.assertEqual(first['rejected'],1)
         self.assertTrue(again['cached']);self.assertEqual(again['queried_at'],first['queried_at'])

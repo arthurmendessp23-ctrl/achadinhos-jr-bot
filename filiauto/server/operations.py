@@ -192,6 +192,8 @@ class Operations:
                 value["verification_id"] = verification
                 value['verifiedAt'] = snapshot.get('verifiedAt',now())
                 value['maximum_price_cents']=snapshot.get('maximum_price_cents')
+                if snapshot.get('nicheEvidence'):
+                    value['nicheEvidence']=snapshot['nicheEvidence']
         supplied_message=value['message']
         value["updatedAt"] = now()
         value["status"] = "draft"
@@ -253,6 +255,8 @@ class Operations:
             else:
                 value.update(message=supplied_message,messageGenerated=not existing and supplied_message in {generated,promotional_message(value)})
             stored={**value}
+            if value['source']!='shopee' or not value.get('nicheEvidence'):
+                stored['nicheEvidence']=firestore.DELETE_FIELD
             if value['source']!='shopee':
                 stored.update({'verification_id':firestore.DELETE_FIELD,'verifiedAt':firestore.DELETE_FIELD,'maximum_price_cents':firestore.DELETE_FIELD})
                 value.pop('verification_id',None);value.pop('verifiedAt',None)

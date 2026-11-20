@@ -30,6 +30,32 @@ class AITest(unittest.TestCase):
         self.assertEqual(result.json()['mode'],'deterministic')
         self.assertIn('R$ 19,90',result.json()['message'])
 
+    def test_optional_niche_hints_batch_and_cache(self):
+        from server.ai import AI
+        self.configure()
+        service=AI(self.repo)
+        uid=self.a['localId']
+        items=[{'product_key':'1:2','name':'Artigo compacto'},{'product_key':'1:3','name':'Acessório portátil'}]
+        with patch('server.ai.httpx.Client') as client:
+            self.assertEqual(service.niche_hints(uid,self.ta,items),{})
+            client.assert_not_called()
+        service.save(uid,self.ta,service.settings(self.ta).model_copy(update={'scout_classification':True}))
+        requests=[]
+        def response(request):
+            body=json.loads(request.content)
+            self.assertIn('Artigo compacto',body['input'])
+            self.assertIn('Acessório portátil',body['input'])
+            requests.append(body)
+            return httpx.Response(200,json={'output':[{'content':[{'type':'output_text',
+                'text':json.dumps({'labels':['beleza','incerto']})}]}]})
+        real_client=httpx.Client
+        with patch('server.ai.httpx.Client',side_effect=lambda **kw:real_client(transport=httpx.MockTransport(response),**kw)):
+            expected={'1:2':'beleza','1:3':'incerto'}
+            self.assertEqual(service.niche_hints(uid,self.ta,items),expected)
+            self.assertEqual(service.niche_hints(uid,self.ta,[items[1],items[0]]),expected)
+        self.assertEqual(len(requests),1)
+        self.assertEqual(AI(self.repo).niche_hints(self.b['localId'],self.tb,items),{})
+
     def test_openai_success_cached_and_tenant_isolation(self):
         self.configure()
         calls=[]

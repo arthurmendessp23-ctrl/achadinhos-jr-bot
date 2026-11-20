@@ -14,6 +14,15 @@
 .queue-forecast progress::-webkit-progress-bar { background: #342749; border-radius: 999px; }
 .queue-forecast progress::-webkit-progress-value { background: linear-gradient(90deg,#7c3aed,#b49bff); border-radius: 999px; }
 .operation-queue .queue-expedite { margin-block: 7px 2px; }
+.queue-header { align-items:center; }
+.queue-header h2 { margin-bottom:3px; }
+.queue-header small,.queue-send-control small { color:var(--muted); }
+.queue-header button,.queue-send-control button { display:inline-flex; align-items:center; gap:7px; white-space:nowrap; }
+.queue-send-control { display:grid; justify-items:end; gap:3px; max-width:200px; }
+.queue-send-control small { text-align:right; }
+.operation-queue .queue-entry:has(.queue-send-control) + .queue-entry { margin-top:9px; border-top:0; }
+.operation-queue .queue-entry .operating-product:has(.queue-send-control) { background:var(--surface); border-radius:12px; padding:10px; }
+@media(max-width:560px) { .queue-send-control { grid-column:2; justify-items:start; max-width:100%; } .queue-send-control small { text-align:left; } }
 .offers-reference.offers-operating .operating-product > .product-image { width: 66px; height: 66px; object-fit: contain; }
 .operation-queue .operating-product-body { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
 .operation-queue .operating-product-body > small { margin: 0; }
