@@ -14,6 +14,17 @@ import httpx
 
 API = "https://open-api.affiliate.shopee.com.br/graphql"
 
+class CatalogueError(ValueError):
+    def __init__(self, kind, code=None):
+        self.kind, self.code = kind, code
+        details = {
+            'graphql': 'A Shopee devolveu um erro na consulta de catálogo.',
+            'http': 'A consulta de catálogo recebeu uma resposta HTTP de erro.',
+            'network': 'A conexão com o catálogo da Shopee falhou.',
+            'contract': 'O catálogo retornou uma resposta fora do formato esperado.',
+        }
+        super().__init__(details[kind] + (f' Código {code}.' if code is not None else ''))
+
 
 class RequestWait(ValueError):
     def __init__(self, code, retry_at, evidence=None):
@@ -78,12 +89,22 @@ def search(keyword, page, credentials):
             response=client.post(API,content=body,headers={'Content-Type':'application/json',
                 'Authorization':f"SHA256 Credential={credentials['app_id']}, Timestamp={stamp}, Signature={signature}"})
         result=check_response(response)
-        if result.get('errors'):raise ValueError('A conta Shopee não autorizou ou não concluiu a busca de catálogo. Nenhum resultado foi inventado.')
+        if result.get('errors'):
+            errors=result['errors']
+            codes=set()
+            if isinstance(errors,list):
+                for error in errors:
+                    extensions=error.get('extensions') if isinstance(error,dict) else None
+                    code=str(extensions.get('code','')) if isinstance(extensions,dict) else ''
+                    if code.isascii() and code.isdigit() and len(code)<=6:codes.add(int(code))
+            raise CatalogueError('graphql',next(iter(codes)) if len(codes)==1 else None)
         feed=result['data']['productOfferV2']
-        if not isinstance(feed['nodes'],list) or len(feed['nodes'])>20:raise ValueError('Resposta de catálogo fora do contrato esperado.')
+        if not isinstance(feed['nodes'],list) or len(feed['nodes'])>20:raise CatalogueError('contract')
         return {'nodes':feed['nodes'],'has_next':feed.get('pageInfo',{}).get('hasNextPage') is True}
-    except (httpx.HTTPError,KeyError,TypeError,json.JSONDecodeError) as error:
-        raise ValueError('Não foi possível consultar o catálogo autorizado. Confira a integração e tente mais tarde.') from error
+    except (RequestWait,CatalogueError):raise
+    except httpx.HTTPStatusError as error:raise CatalogueError('http',error.response.status_code) from None
+    except httpx.HTTPError:raise CatalogueError('network') from None
+    except (KeyError,TypeError,ValueError,AttributeError):raise CatalogueError('contract') from None
 
 
 class ProductNotReturned(ValueError):

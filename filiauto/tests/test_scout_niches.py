@@ -22,5 +22,8 @@ class ScoutNicheTest(unittest.TestCase):
     def test_search_terms_are_specific_and_synonyms_share_rules(self):
         self.assertEqual(terms('Tecnologia',['Tecnologia']),terms('Eletrônicos',[]))
         self.assertIn('teclado',terms('Tecnologia',[]))
-        self.assertIn('panela',terms('Casa e cozinha',[]))
+        self.assertIn('panela cozinha',terms('Casa e cozinha',[]))
+        self.assertEqual(terms('Moda',[]),terms('Roupas e calçados',[]))
+        self.assertEqual(terms('Beleza',[]),terms('Beleza e cosméticos',[]))
+        self.assertEqual(terms('Tecnologia',[]),terms('Eletrônicos e informática',[]))
         self.assertNotIn('Tecnologia',terms('Tecnologia',['Tecnologia']))

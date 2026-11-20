@@ -274,6 +274,7 @@ class ScoutDiscovery(Command):
     niche: str = Field(default='',max_length=60)
     keyword: str = Field(default='',max_length=120)
     page: int = Field(default=1,ge=1,le=1000)
+    keyword_index: int = Field(default=0,ge=0,le=9)
     minimum_cents: int = Field(default=0,ge=0,le=100000000)
     maximum_cents: int = Field(default=100000000,ge=1,le=100000000)
     minimum_commission_cents: int = Field(default=0,ge=0,le=100000000)

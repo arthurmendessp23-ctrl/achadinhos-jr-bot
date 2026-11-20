@@ -1,3 +1,10 @@
+## Auditoria operacional do Garimpo
+
+- Regressão dirigida e reexecuções cobriram 36 casos distintos. Seis automações com respostas controladas completaram três ciclos e 16 publicações simuladas. Também foram verificados reabastecimento, deduplicação, limites do fornecedor, remoção em lote, envio concorrente isolado e continuação após GraphQL 10000.
+- No catálogo real, os retornos de primeira página bem-sucedidos trouxeram 20 itens por nicho. Foram classificados 12 em Casa e cozinha, 20 em Tecnologia, 8 em Beleza, 20 em Moda, 18 em Pets e 20 em Variedades, usando termos específicos. Esses números são por amostra e não representam a fila. Uma oferta manual real e três ofertas automáticas reais foram preparadas para um destino demonstrativo.
+- O Chrome verificou três rotinas de teste, recarga e reinicialização do backend, navegação, fila e remoção. Uma execução adicional abriu o Garimpo, selecionou o nicho, exibiu uma resposta de catálogo controlada e adicionou a oferta pela rota local de Ofertas manuais. O teste separado de texto no GRUPO TESTE foi autorizado, executado uma vez, registrado no histórico e confirmado no grupo pelo usuário.
+- Os hashes do código de automação no workspace, no backend e no worker coincidiram. Os quatro serviços Docker voltaram saudáveis após reiniciar os processos afetados.
+
 ## Execução simultânea e remoção em lote
 
 - 26 casos distintos de regressão passaram entre a execução inicial e as reexecuções dirigidas. Cinco automações, em nichos e intervalos diferentes, participaram de três ciclos com relógio controlado. Dois agendamentos executaram em paralelo. O cenário confirmou 13 publicações simuladas, pausa independente, recuperação de agenda ausente, abastecimento, remoções de uma, várias e todas as pendências e ausência de reinserção imediata ou duplicidade. O cenário roda sem navegador.

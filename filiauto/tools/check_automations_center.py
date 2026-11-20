@@ -94,6 +94,24 @@ def main():
                 card = cards.filter(has_text=name)
                 card.get_by_role('button', name='Pausar automação').click()
                 expect(card.get_by_role('button', name='Iniciar automação')).to_be_visible()
+            draft=page.request.post(root+'/offers',headers=headers,data={
+                'name':'Frigideira do catálogo simulado','price_cents':4990,'url':'https://shopee.com.br/product/1/42',
+            })
+            assert draft.ok
+            def catalogue(route):
+                assert route.request.post_data_json['niche']=='Casa e cozinha'
+                route.fulfill(json={'items':[{'id':'catalogue-fixture','name':'Frigideira do catálogo simulado','price_cents':4990,
+                    'product_url':'https://shopee.com.br/product/1/42'}],'next':None,'cached':False})
+            page.route('**/scout/discover',catalogue)
+            page.route('**/scout/approve',lambda route:route.fulfill(json={'results':[{'offer_id':draft.json()['id']}]}))
+            page.goto(BASE+'/app?area=scout')
+            page.get_by_label('Nicho dos produtos').fill('Casa e cozinha')
+            page.get_by_role('button',name='Encontrar ofertas').click()
+            expect(page.get_by_role('heading',name='Frigideira do catálogo simulado')).to_be_visible()
+            page.get_by_role('button',name='Adicionar oferta',exact=True).click()
+            page.get_by_role('link',name='Abrir Ofertas manuais').click()
+            expect(page.get_by_text('Frigideira do catálogo simulado',exact=True)).to_be_visible()
+            page.goto(center)
             cards.filter(has_text=names[0]).get_by_label('Ações de '+names[0]).click()
             page.get_by_role('link', name='Visualizar fila').click()
             expect(page.get_by_role('link', name='Todas as automações')).to_be_visible()
@@ -132,7 +150,7 @@ def main():
             expect(page.get_by_role('dialog').get_by_role('checkbox')).to_have_count(2)
             assert not errors
             browser.close()
-        print('Central Pro: bloqueio Gratuito, três rotinas, fila, remoção de duas ofertas, histórico, desktop e mobile, persistência após '+
+        print('Central Pro: garimpo com catálogo simulado, ofertas manuais, três rotinas, fila, remoção, histórico, desktop e mobile, persistência após '+
               ('reiniciar o backend.' if '--restart-backend' in sys.argv else 'recarregar.'))
     finally:
         if uid:

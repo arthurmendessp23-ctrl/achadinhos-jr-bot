@@ -1,5 +1,7 @@
 ## Central de automações Pro
 
+- Catálogo Shopee: HTTP 200 pode carregar erro GraphQL. Registre só categoria e código numérico. O código 10000 observado em termos individuais avança a varredura e preserva o cursor; HTTP 429 e GraphQL 10030 continuam parando a busca conforme a espera do fornecedor. Separe correspondência de nicho, elegibilidade após deduplicação e inserção.
+
 - O worker mantém até duas pesquisas agendadas e dois despachos independentes no mesmo serviço. Distribua horários vencidos por agenda, preserve lease/fence e mantenha separados o controle compartilhado da Shopee e a fila do aparelho. No bootstrap, repare agenda ausente apenas de rotina canônica habilitada com consentimento, modo automático e acesso válido. Não reative grupos pausados.
 - A remoção da fila cancela apenas tarefas elegíveis em transação com o worker, conserva o histórico e registra auditoria. Em automação, `queueDismissals` tem escopo de cliente, grupo e produto e evita recolocação por 30 minutos. Confira o marcador na seleção do Garimpo e na transação de enfileiramento.
 

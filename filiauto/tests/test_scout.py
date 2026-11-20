@@ -35,6 +35,21 @@ class ScoutTest(unittest.TestCase):
             result=self.scout().search(self.a['localId'],self.ta,pid,**args)
         return result,provider.call_count
 
+    def test_manual_niche_advances_past_failed_term_and_preserves_page_cursor(self):
+        self.operations.save_integration(self.a['localId'],self.ta,models.Integration(provider='shopee',app_id='fixture',secret='simulated-only'))
+        def catalogue(term,page,_):
+            if term=='panela cozinha':raise shopee.CatalogueError('graphql',10000)
+            return self.feed([node(page,productName='Frigideira de inox')],has_next=True)
+        path='/workspaces/'+self.ta+'/scout/discover'
+        with patch('server.shopee.search',side_effect=catalogue) as provider:
+            first=self.call(path,{'niche':'Casa e cozinha'})
+            self.assertEqual(first.status_code,200,first.text)
+            next_page=first.json()['next']
+            self.assertEqual(next_page,{'page':2,'keyword_index':1})
+            self.assertEqual(self.call(path,{'niche':'Casa e cozinha',**next_page}).status_code,200)
+        self.assertEqual([(call.args[0],call.args[1]) for call in provider.call_args_list],
+                         [('panela cozinha',1),('frigideira',1),('frigideira',2)])
+
     def test_filters_preserve_unknowns_and_decimal_estimates(self):
         item=candidate(node(priceMin='19.99',commissionRate='0.105'))
         self.assertEqual(item['commission_cents'],209)

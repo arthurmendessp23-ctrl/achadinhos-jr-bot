@@ -472,7 +472,7 @@ def install(app,current_session):
         last_sent=next(iter(confirmed.order_by('completedAt',direction='DESCENDING').limit(1).stream()),None)
         return {
             'found':recent.get('found',recent.get('matched',0)),
-            'eligible':recent.get('matched',0),
+            'eligible':recent.get('eligible',max(0,recent.get('matched',0)-recent.get('duplicates',0))),
             'queued':jobs.where(filter=firestore.FieldFilter('state','in',['pending','running'])).count().get()[0][0].value,
             'sent':confirmed.count().get()[0][0].value,
             'simulated':jobs.where(filter=firestore.FieldFilter('state','==','simulated')).count().get()[0][0].value,
@@ -486,4 +486,5 @@ def install(app,current_session):
             'search_status':search_schedule.get('lastStatus'),
             'reasons':recent.get('reasons',{}),
             'rate_evidence':recent.get('rate_evidence') if phase=='shopee_rate' else None,
+            'catalogue_error':recent.get('catalogue_error'),
         }

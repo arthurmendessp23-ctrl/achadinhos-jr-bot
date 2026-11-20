@@ -123,6 +123,8 @@ Compose define `FILIAUTO_CONTAINER`, `FILIAUTO_DATA`, `FIRESTORE_EMULATOR_HOST` 
 
 ## Automação
 
+O Garimpo pode avançar para outro termo do nicho quando o catálogo devolve o erro GraphQL 10000 em uma consulta individual. Pausas por limite da Shopee continuam visíveis e respeitadas. Na atividade, compare produtos encontrados, elegíveis após deduplicação e ofertas na fila.
+
 Cada grupo pode ter uma rotina cadastrada. O limite total é administrado por plano. Pausar ou remover uma rotina preserva fila e histórico. O envio contínuo manual e a automação são exclusivos dentro de um grupo. A troca pede confirmação e preserva as ofertas das duas filas. Ao vencer o Pro, as rotinas são bloqueadas e pausadas. Após recuperar o acesso, inicie novamente as rotinas desejadas.
 
 A busca visita termos e páginas, aplica filtros de preço, comissão e finalidade e prepara produtos elegíveis antes que a fila esvazie. O cache guarda o horário original. Produtos sem evidência suficiente ficam fora da seleção automática. IA opcional pode sugerir uma categoria sob opt-in, sem liberar um produto por conta própria.

@@ -10,6 +10,7 @@ import math
 import secrets
 from google.cloud import firestore
 from . import models, shopee
+from .lookup_errors import LookupError
 from .operations import identifier
 from .repository import AccessDenied, key, now
 from .scout_niches import classify,evidence,known as known_niche,policy as niche_policy,terms as niche_terms
@@ -397,7 +398,11 @@ class Scout:
                 results.append({'id':ref.id,'offer_id':offer['id'],'status':'approved'})
             except shopee.RequestWait as error:
                 results.append({'id':ref.id,'status':'error','code':error.code,'retry_at':error.retry_at,'detail':str(error),'evidence':error.evidence})
-            except ValueError as error:results.append({'id':ref.id,'status':'error','detail':str(error)})
+            except shopee.ProductNotReturned as error:
+                results.append({'id':ref.id,'status':'error','code':'product_not_returned','detail':str(error)})
+            except LookupError as error:
+                results.append({'id':ref.id,'status':'error','code':'lookup_'+error.code,'detail':str(error)})
+            except ValueError as error:results.append({'id':ref.id,'status':'error','code':'candidate_invalid','detail':str(error)})
         return {'results':results}
 
     def tick(self,tenant_id=None,actor=None):
@@ -460,10 +465,19 @@ def install(app,current_session):
     def discover(tid:str,data:models.ScoutDiscovery,session=Depends(current_session)):
         s=scout();uid=session['uid'];s.p.require(uid,tid,'scout',owner=True,write=True)
         pid=key('manual-discovery:'+uid)[:32]
-        keyword=data.keyword.strip() or (niche_terms(data.niche,[])[0] if known_niche(data.niche) else data.niche.strip())
-        s.save_profile(uid,tid,models.ScoutProfile(name='Pesquisa manual',niche=data.niche,keywords=[keyword] if keyword else [],
+        keyword=data.keyword.strip()
+        keywords=[keyword] if keyword else [term for term in niche_terms(data.niche,[]) if term]
+        s.save_profile(uid,tid,models.ScoutProfile(name='Pesquisa manual',niche=data.niche,keywords=keywords,
             minimum_cents=data.minimum_cents,maximum_cents=data.maximum_cents,minimum_commission_cents=data.minimum_commission_cents,minimum_rate_percent=data.minimum_rate_percent,minimum_discount_percent=data.minimum_discount_percent,order=data.order),pid)
-        return s.search(uid,tid,pid,data.page)
+        index=data.keyword_index
+        if keyword or index>=len(keywords):return s.search(uid,tid,pid,data.page,index)
+        last_error=None
+        for term_index in range(index,min(index+3,len(keywords))):
+            try:return s.search(uid,tid,pid,data.page if term_index==index else 1,term_index)
+            except shopee.CatalogueError as error:
+                if error.kind!='graphql' or error.code!=10000:raise
+                last_error=error
+        raise last_error
     @app.get('/api/v1/workspaces/{tid}/scout/candidates/{cid}/image')
     def image(tid:str,cid:str,session=Depends(current_session)):return Response(scout().image(session['uid'],tid,cid),media_type='image/png')
     @app.get('/api/v1/workspaces/{tid}/scout/profiles')

@@ -23,6 +23,13 @@ LEGACY_GROUP_QUOTA='Limite diário da rotina atingido'
 CATALOGUE_QUOTA='Orçamento diário de consultas atingido'
 WAIT_REASONS={'plan_quota':'Limite diário de consultas do plano ou da operação',
               'shopee_rate':'Limitação informada pela Shopee','shopee_busy':'Controle temporário de frequência do Filiauto'}
+PREPARATION_REASONS={
+    'product_not_returned':'Consulta de detalhe não retornou o produto',
+    'lookup_credentials':'Integração Shopee ausente durante a confirmação do produto',
+    'lookup_redirect':'Endereço do produto não pôde ser confirmado',
+    'lookup_provider':'Consulta de detalhe não confirmou os dados comerciais',
+    'candidate_invalid':'Produto deixou de atender aos critérios de preparação',
+}
 
 
 def wait_for(result,code,retry_at,evidence=None):
@@ -133,7 +140,7 @@ class Automations:
             state=schedule.get(transaction=tx).to_dict() or {}
             control=tenant.collection('settings').document('distribution').get(transaction=tx).to_dict() or {'paused':True}
             if not current['enabled'] or current['revision']!=config['revision'] or state.get('fence')!=fence or control.get('paused',True):raise ValueError('Automação pausada ou alterada durante a execução.')
-        result={'at':now(),'automationId':aid,'actor':uid,'matched':0,'queued':0,'duplicates':0,'rejected':0,'errors':0,'attempted':0,'simulated':True,'real_delivery':False,'reasons':{}}
+        result={'at':now(),'automationId':aid,'actor':uid,'matched':0,'eligible':0,'queued':0,'duplicates':0,'rejected':0,'errors':0,'attempted':0,'simulated':True,'real_delivery':False,'reasons':{}}
         def note(reason):
             result['reasons'][reason]=result['reasons'].get(reason,0)+1
         attempt_limit=config['max_per_run']
@@ -241,6 +248,7 @@ class Automations:
                     def validate(tx):guard(tx)
                     validate(self.db.transaction())
                     if managed and result.get('verified',0)>=min(DETAIL_CHECKS_PER_ROUND,attempt_limit+2):break
+                    result['eligible']+=1
                     if managed:result['verified']=result.get('verified',0)+1
                     if managed and result['verified']==1:
                         @firestore.transactional
@@ -255,7 +263,7 @@ class Automations:
                         if approval.get('code') in WAIT_REASONS:
                             wait_for(result,approval['code'],approval['retry_at'],approval.get('evidence'))
                             break
-                        note('Produto não confirmado na preparação')
+                        note(PREPARATION_REASONS.get(approval.get('code'),'Produto não confirmado na preparação'))
                         continue
                     oid=approval['offer_id']
                 else:oid=row.id
@@ -294,10 +302,15 @@ class Automations:
         except (ValueError,AccessDenied):
             result['errors']+=1
             note('Busca ou operação temporariamente indisponível')
-        if managed and 'status' not in result:
-            result['status']='refilling' if result['queued'] else 'quota' if result.get('quota') else 'provider' if result.get('search_failed') else 'empty'
+        if managed:
+            if 'status' not in result:
+                if result['queued']:result['status']='refilling'
+                elif result.get('quota'):result['status']='quota'
+                elif result.get('catalogue_error') and not result.get('last_search'):result['status']='catalogue_error'
+                else:result['status']='empty'
             if not result['queued']:
-                next_delay=timedelta(minutes=PROVIDER_RETRY_MINUTES if result['status']=='provider' else EMPTY_RETRY_MINUTES)
+                unavailable=(result.get('catalogue_error') or {}).get('kind') in {'http','network'}
+                next_delay=timedelta(minutes=PROVIDER_RETRY_MINUTES if unavailable else EMPTY_RETRY_MINUTES)
         @firestore.transactional
         def finish(tx):
             state=schedule.get(transaction=tx).to_dict() or {}
@@ -344,10 +357,22 @@ class Automations:
             except shopee.RequestWait as error:
                 wait_for(result,error.code,error.retry_at,error.evidence)
                 break
+            except shopee.CatalogueError as error:
+                result['errors']+=1
+                result['catalogue_error']={'kind':error.kind,'code':error.code}
+                note(str(error))
+                if error.kind=='graphql' and error.code==10000:
+                    # One failed term must not pin this group's cursor. Provider waits
+                    # are handled above and always stop the sweep.
+                    position={'page':1,'keyword_index':(position['keyword_index']+1)%len(terms)}
+                    progress(self.db.transaction(),'searching',position)
+                    if len(terms)>1:continue
+                result['status']='catalogue_error'
+                break
             except ValueError:
                 result['errors']+=1
-                result['search_failed']=True
-                note('Catálogo ou orçamento de consultas indisponível')
+                result['status']='error'
+                note('A consulta não terminou devido à configuração ou ao estado da operação')
                 break
             position=found['next'] or default
             result['last_search']=found['queried_at']

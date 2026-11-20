@@ -4,17 +4,18 @@ import {api,errorMessage,money,type Workspace,type Offer} from './api'
 import {ProductPhoto} from './ui'
 import './scout_list.css'
 type Candidate={id:string;name:string;price_cents:number;image_url?:string|null;commission_cents?:number|null;discount_percent:number|null;rate_percent:number|null;rating:number|null;product_url:string}
+type SearchCursor={page:number;keyword_index:number}
 const decimal = new Intl.NumberFormat('pt-BR',{maximumFractionDigits:2})
 
 export function ScoutPanel({workspace,onArt,suggestedNiche=''}:{workspace:Workspace;onArt:(offer:Offer)=>void;suggestedNiche?:string}){
- const root='/workspaces/'+workspace.tenant_id,[criteria,setCriteria]=useState(emptyScoutCriteria),[keyword,setKeyword]=useState(''),[items,setItems]=useState<Candidate[]>([]),[next,setNext]=useState<number|null>(null),[busy,setBusy]=useState(false),[notice,setNotice]=useState('')
+ const root='/workspaces/'+workspace.tenant_id,[criteria,setCriteria]=useState(emptyScoutCriteria),[keyword,setKeyword]=useState(''),[items,setItems]=useState<Candidate[]>([]),[next,setNext]=useState<SearchCursor|null>(null),[busy,setBusy]=useState(false),[notice,setNotice]=useState('')
  const [cachedAt,setCachedAt]=useState<string|null>(null)
  useEffect(()=>{if(suggestedNiche)setCriteria(previous=>previous===emptyScoutCriteria?{...previous,niche:suggestedNiche}:previous)},[suggestedNiche])
- async function search(page=1){
+ async function search(cursor:SearchCursor={page:1,keyword_index:0}){
   setBusy(true);setNotice('')
   try{
-   const p=await api<{items:Candidate[];next:{page:number}|null;cached:boolean;queried_at:string}>(root+'/scout/discover','POST',{...scoutPayload(criteria),keyword,page})
-   setItems(p.items);setNext(p.next?.page||null);setCachedAt(p.cached?p.queried_at:null)
+   const p=await api<{items:Candidate[];next:SearchCursor|null;cached:boolean;queried_at:string}>(root+'/scout/discover','POST',{...scoutPayload(criteria),keyword,...cursor})
+   setItems(p.items);setNext(p.next);setCachedAt(p.cached?p.queried_at:null)
    if(!p.items.length)setNotice('Nenhum produto retornado para estes critérios. Ajuste o nicho ou palavra-chave.')
   }catch(e){setItems([]);setNext(null);setCachedAt(null);setNotice(errorMessage(e))}
   finally{setBusy(false)}

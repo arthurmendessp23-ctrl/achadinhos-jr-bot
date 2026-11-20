@@ -7,7 +7,7 @@ from unittest.mock import patch
 from uuid import uuid4
 from google.cloud import firestore
 
-from server import models
+from server import models, shopee
 from server.automations import Automations
 from server.billing import Billing
 from server.distribution import Distribution
@@ -41,15 +41,16 @@ class AutomationCenterTest(TestCase):
         finally:
             Harness.tearDown(self)
 
-    def test_five_schedules_three_cycles_and_scoped_queue_removal(self):
+    def test_six_schedules_three_cycles_and_scoped_queue_removal(self):
         self.pro()
         uid,tid=self.a['localId'],self.ta
         tenant=self.repo.db.collection('tenants').document(tid)
-        tenant.update({'limits.channel_connections':5})
+        tenant.update({'limits.channel_connections':6})
         root='/workspaces/'+tid
         self.operations.save_integration(uid,tid,models.Integration(provider='shopee',app_id='fixture',secret='simulated-only'))
         specs=[('Cozinha',3,'Panela de inox'),('Tecnologia',5,'Teclado mecânico'),
-               ('Moda',7,'Blusa de algodão'),('Beleza',9,'Paleta de sombras'),('Pets',11,'Comedouro de cachorro')]
+               ('Moda',7,'Blusa de algodão'),('Beleza',9,'Paleta de sombras'),('Pets',11,'Comedouro de cachorro'),
+               ('Variedades',13,None)]
         groups=Groups(self.operations)
         scheduler=Automations(self.operations)
         queue=Distribution(self.operations)
@@ -68,6 +69,7 @@ class AutomationCenterTest(TestCase):
         self.assertTrue(agenda(destinations[4]).get().get('enabled'))
         feeds={}
         for index,(niche,_,title) in enumerate(specs):
+            if title is None:continue
             for term in terms(niche,[niche]):
                 feeds[term]=[node(100*index+j,productName=f'{title} modelo {j}') for j in range(1,10)]
         by_url={item['offerLink']:item for feed in feeds.values() for item in feed}
@@ -87,11 +89,11 @@ class AutomationCenterTest(TestCase):
             did=destinations[index]['id']
             return self.call(root+'/distribution/removal/'+did+'?workflow='+workflow,{'job_ids':ids})
         def flush(expected):
-            before=sum(len(items(index,'simulated')) for index in range(5))
+            before=sum(len(items(index,'simulated')) for index in range(len(specs)))
             for _ in range(30):
                 if not queue.tick(tenant_id=tid,actor=uid):break
             else:self.fail('A fila não descansou após os envios e as revalidações de preço.')
-            after=sum(len(items(index,'simulated')) for index in range(5))
+            after=sum(len(items(index,'simulated')) for index in range(len(specs)))
             self.assertEqual(after-before,expected)
         with ExitStack() as stack:
             for module in ('automations','scout','distribution','destinations'):
@@ -104,15 +106,15 @@ class AutomationCenterTest(TestCase):
             with ThreadPoolExecutor(2) as pool:
                 futures=[pool.submit(scheduler.tick,row=row) for row in (first,second)]
                 self.assertTrue(all(future.result() for future in futures))
-            for _ in range(3):self.assertTrue(scheduler.tick(tenant_id=tid))
+            for _ in range(4):self.assertTrue(scheduler.tick(tenant_id=tid))
             self.assertGreaterEqual(provider.call_count,5)
             for index,(niche,interval,title) in enumerate(specs):
                 pending=items(index,'pending')
                 self.assertEqual(len(pending),3)
-                self.assertTrue(all(j['snapshot']['niche']==niche and title in j['snapshot']['name'] for j in pending))
+                self.assertTrue(all(j['snapshot']['niche']==niche and (not title or title in j['snapshot']['name']) for j in pending))
                 slots=sorted(queue.schedule(uid,tid,destinations[index]['id'],'automated')['slots'].values())
                 self.assertEqual((slots[1]-slots[0]).total_seconds(),interval*60)
-            flush(5)
+            flush(6)
             removed_urls=set()
             for index,expected in ((0,1),(1,2),(2,2)):
                 pending=items(index,'pending')
@@ -139,14 +141,14 @@ class AutomationCenterTest(TestCase):
             for phase in (1,2):
                 clock+=timedelta(minutes=16)
                 calls=provider.call_count
-                for _ in range(4):self.assertTrue(scheduler.tick(tenant_id=tid))
+                for _ in range(5):self.assertTrue(scheduler.tick(tenant_id=tid))
                 self.assertGreater(provider.call_count,calls)
                 self.assertTrue(all(items(index,'pending') for index in range(4)))
                 if phase==1:
                     self.assertFalse(removed_urls & {j['snapshot']['url'] for j in items(0,'pending')})
-                flush(4)
-            published=[[j['snapshot']['url'] for j in items(index,'simulated')] for index in range(5)]
-            self.assertEqual([len(urls) for urls in published],[3,3,3,3,1])
+                flush(5)
+            published=[[j['snapshot']['url'] for j in items(index,'simulated')] for index in range(len(specs))]
+            self.assertEqual([len(urls) for urls in published],[3,3,3,3,1,3])
             self.assertTrue(all(len(urls)==len(set(urls)) for urls in published))
 
     def test_manual_batch_removes_only_selected_pending_and_reports_running(self):
@@ -180,7 +182,7 @@ class AutomationCenterTest(TestCase):
         tenant=self.repo.db.collection('tenants').document(tid)
         root='/workspaces/'+tid
         self.operations.save_integration(uid,tid,models.Integration(provider='shopee',app_id='fixture',secret='simulated-only'))
-        specs=[('Cozinha',5,'sales','panela cozinha','Panela de pressão'),
+        specs=[('Cozinha',5,'sales','frigideira','Panela de pressão'),
                ('Tecnologia',15,'commission','teclado','Teclado mecânico'),
                ('Moda',10,'relevance','blusa feminina','Blusa feminina de algodão')]
         groups=[]
@@ -218,13 +220,20 @@ class AutomationCenterTest(TestCase):
             return {**item,'verification_id':sid}
         automations=Automations(self.operations)
         distribution=Distribution(self.operations)
+        def catalogue(term,*_):
+            if term=='panela cozinha':raise shopee.CatalogueError('graphql',10000)
+            return {'nodes':feeds.get(term,[]),'has_next':False}
         with (
-            patch('server.shopee.search',side_effect=lambda term,*_:{'nodes':feeds.get(term,[]),'has_next':False}) as provider,
+            patch('server.shopee.search',side_effect=catalogue) as provider,
             patch.object(self.operations,'lookup',side_effect=lookup),
         ):
             for _ in groups:self.assertTrue(automations.tick(tenant_id=tid))
             self.assertTrue(3<=provider.call_count<=9)
         kitchen=groups[0]['id']
+        kitchen_schedule=self.repo.db.collection('automationSchedules').document(key(tid+':'+key('group-automation:'+kitchen)[:32]))
+        kitchen_run=kitchen_schedule.get().get('lastResult')
+        self.assertEqual(kitchen_run['catalogue_error'],{'kind':'graphql','code':10000})
+        self.assertEqual((kitchen_run['eligible'],kitchen_run['queued']),(2,2))
         before=distribution.page(uid,tid,destination_id=kitchen,workflow='automated',upcoming=True)['items']
         changed=self.call(path+'/'+kitchen,{**prefs[kitchen],'expected_revision':groups[0]['revision'],'minimum_cents':1},'PUT')
         self.assertEqual(changed.status_code,200,changed.text)

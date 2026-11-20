@@ -1,3 +1,11 @@
+## Auditoria operacional do Garimpo e do WhatsApp
+
+Na rodada relatada, quatro produtos passaram pelos filtros, três já estavam na fila na hora da seleção e um tinha repetição bloqueada. Outro termo retornava HTTP 200 com erro GraphQL 10000. A varredura deixava o cursor parado nesse termo e o painel tratava o erro genérico como indisponibilidade. As buscas manual por nicho e automática agora tentam os próximos termos nesse caso, preservando as esperas do fornecedor. O painel distingue falha de catálogo de descartes e conta elegibilidade após deduplicação.
+
+Com a integração real, a auditoria encontrou dados de catálogo nos seis nichos. No Garimpo manual, Casa e cozinha retornou 20 produtos e 12 compatíveis; Moda retornou 20 e 20. Uma oferta manual preservou preço, comissão, foto e link na fila de teste. O Garimpo automático encontrou 20, confirmou três após os filtros e inseriu as três na fila simulada, cada uma com foto, link e horário previsto.
+
+O único texto real autorizado foi aceito pelo aparelho, gerou um registro no histórico e teve recebimento confirmado pelo usuário no GRUPO TESTE. Envio real com foto e ciclos automáticos completos no WhatsApp continuam sem validação externa.
+
 ## Execução das automações e remoção em lote
 
 O worker usava uma thread de pesquisa que executava apenas uma agenda por passagem, no máximo a cada dez segundos. A publicação ou revalidação também bloqueava o ciclo principal. A inspeção do ambiente encontrou o worker saudável, três grupos vinculados sem automações ativas e nenhuma agenda ativa de WhatsApp nesse momento. O histórico do cliente registrava quatro aceitações pelo aparelho e três tentativas incertas.

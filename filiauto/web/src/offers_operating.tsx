@@ -13,14 +13,21 @@ type Mode='manual'|'queue'|'scout'|'separate'
 type GroupConfig={offer_mode?:Mode|null; enabled?:boolean; prepared?:boolean; collect?:boolean; consent?:boolean; local_sending?:boolean; approval?:boolean; niche:string; interval_minutes:number; manual_interval_minutes?:number|null; manual_start?:string|null; manual_end?:string|null; manual_count?:number|null; manual_continuous?:boolean; automation_configured?:boolean; image?:boolean; message_template?:string; start:string; end:string; minimum_cents:number; maximum_cents:number; minimum_rate_percent?:number; minimum_discount_percent?:number; order?:string}
 type Group={id:string;name:string;channel:string;revision:string;manualPaused?:boolean;groupConfig?:GroupConfig}
 type Operation={mode:string;revision:string;blocker?:string|null;batch?:{state:string;releasedCount?:number|null}|null}
-type Activity={found:number;eligible:number;queued:number;sent:number;simulated:number;phase?:string;last_at?:string;last_search?:string;last_sent?:string;next_search?:string;search_status?:string;reasons?:Record<string,number>;rate_evidence?:'http_429'|'graphql_10030'|null;last:{queued:number;duplicates:number;rejected:number;errors:number;attempted:number}}
+type Activity={found:number;eligible:number;queued:number;sent:number;simulated:number;phase?:string;last_at?:string;last_search?:string;last_sent?:string;next_search?:string;search_status?:string;reasons?:Record<string,number>;rate_evidence?:'http_429'|'graphql_10030'|null;catalogue_error?:{kind:string;code?:number|null};last:{queued:number;duplicates:number;rejected:number;errors:number;attempted:number}}
 function activityStatus(activity:Activity,niche?:string){
  if(activity.phase==='searching')return niche?'Buscando produtos para '+niche+'…':'Encontrando novas oportunidades…'
  if(activity.phase==='analyzing')return 'Analisando produtos…'
  if(activity.phase==='preparing')return 'Preparando ofertas…'
  if(activity.phase==='refilling')return 'Fila atualizada. Aguardando a próxima verificação.'
  if(activity.phase==='disconnected')return 'Aguardando conexão do grupo.'
- if(activity.phase==='provider')return 'Aguardando disponibilidade da Shopee.'
+ if(activity.phase==='catalogue_error'){
+  const evidence=activity.catalogue_error
+  if(evidence?.kind==='graphql')return 'A Shopee recusou a consulta de catálogo'+(evidence.code?' (código '+evidence.code+')':'')+'.'
+  if(evidence?.kind==='http')return 'A consulta Shopee recebeu erro HTTP'+(evidence.code?' '+evidence.code:'')+'.'
+  if(evidence?.kind==='contract')return 'O catálogo Shopee retornou dados em formato inesperado.'
+  if(evidence?.kind==='network')return 'Falha de conexão com o catálogo Shopee.'
+ }
+ if(activity.phase==='provider')return 'A consulta anterior falhou. Aguardando nova verificação.'
  if(activity.phase==='shopee_rate'){
   const evidence=activity.rate_evidence==='http_429'?' (HTTP 429)':activity.rate_evidence==='graphql_10030'?' (GraphQL 10030)':''
   return 'A Shopee pediu uma pausa nas consultas'+evidence+'. A fila continua seguindo o horário do grupo.'

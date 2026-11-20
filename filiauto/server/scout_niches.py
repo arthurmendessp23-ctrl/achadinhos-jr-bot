@@ -34,7 +34,7 @@ CATEGORY_RULES = {
 }
 
 NICHES=(
-    Niche(('tecnologia','eletronicos','informatica','tech','games'),
+    Niche(('tecnologia','eletronicos','informatica','eletronicos e informatica','tech','games'),
           ('teclado','mouse','fone de ouvido','smartphone','monitor computador','carregador usb','notebook','smartwatch','console jogos','ssd'),
           r'smartphone|celular|notebook|computador|teclado|mouse|monitor gamer|monitor led|monitor para pc|fone de ouvido|headphone|headset|smartwatch|carregador|cabo usb|cabo hdmi|ssd|placa mae|placa de video|console|webcam|roteador|power bank|perifericos',
           r'(?:tenis|sapato|camiseta|vestido|shampoo|condicionador|colchao)(?: \w+){0,7} (?:com |de )?tecnologia|brinquedo infantil|miniatura (?:de |para )'),
@@ -42,7 +42,7 @@ NICHES=(
           ('panela cozinha','frigideira','kit talheres','potes hermeticos','air fryer','liquidificador','chaleira eletrica','organizador de cozinha','utensilios cozinha'),
           r'panelas?|frigideiras?|talheres|utensilios (?:de cozinha|culinarios)|potes? hermeticos?|potes? (?:de vidro|para (?:alimentos|mantimentos))|organizador(?:es)? (?:de cozinha|para talheres)|chaleiras?|liquidificador|air fryer|batedeira|forno eletrico|cafeteira|escorredor|tabua de corte|formas? de silicone|espremedor',
           r'(?:panela|aquecedor) (?:de|para) (?:cola|parafina|sabonete)|organizador (?:de|para) (?:maquiagem|sapatos)|papel de parede'),
-    Niche(('beleza','moda e beleza','cosmeticos','cuidados pessoais'),
+    Niche(('beleza','moda e beleza','cosmeticos','beleza e cosmeticos','cuidados pessoais'),
           ('maquiagem','creme facial','shampoo cabelo','secador cabelo','escova cabelo','cuidados pessoais'),
           r'maquiagem|batom|mascara de cilios|base facial|paleta de sombras|creme facial|protetor solar|creme hidratante|shampoo|condicionador|secador de cabelo|escova de cabelo|escova secadora|serum|perfume',
           r'pet|cao|cachorro|gato|comedouro|detergente|creme culinario'),
@@ -50,7 +50,7 @@ NICHES=(
           ('comedouro cachorro','bebedouro gato','coleira pet','cama cachorro','brinquedo pet','higiene pet'),
           r'comedouros?|bebedouro (?:pet|gato|cachorro)|coleiras?|cama (?:pet|para gato|para cachorro)|brinquedo (?:pet|para gato|para cachorro)|tapete higienico|areia sanitaria|shampoo (?:pet|para caes|para cachorro)|arranhador|racao',
           r'piscina infantil|chaveiro|enfeite|pelucia decorativa'),
-    Niche(('moda','vestuario','roupas','calcados'),
+    Niche(('moda','vestuario','roupas','calcados','roupas e calcados'),
           ('blusa feminina','camiseta masculina','vestido','calca jeans','tenis casual','sandalia'),
           r'blusas?|camisetas?|vestidos?|calcas?|bermudas?|saias?|tenis|sandalias?|sapatos?|jaquetas?',
           r'smartwatch|capa celular|pelucia|miniatura|roupa para cachorro|roupa pet'),
