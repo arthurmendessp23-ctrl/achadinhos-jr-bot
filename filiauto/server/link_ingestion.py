@@ -97,20 +97,20 @@ class Links:
             ref, _ = self.get(uid, tid, before)
             query = query.start_after(ref.get())
         rows = list(query.limit(31).stream())
+        visible = [(row.id, value) for row in rows[:30] if (value:=row.to_dict()).get('state') != 'discarded']
+        ids = {identifier(value['offerId']) for _, value in visible if value.get('offerId')}
+        offers = tenant.collection('offers')
+        products = {offer.id: {**offer.to_dict(), 'id': offer.id}
+                    for offer in self.db.get_all([offers.document(oid) for oid in ids]) if offer.exists} if ids else {}
         items = []
-        for row in rows[:30]:
-            value = row.to_dict()
-            if value.get('state') == 'discarded':
-                continue
-            product = None
-            if value.get('offerId'):
-                offer_ref = tenant.collection('offers').document(identifier(value['offerId']))
-                offer = offer_ref.get().to_dict()
-                if offer:
-                    product = {**offer, 'id': offer_ref.id}
-                else:
-                    value.update(state='missing_offer', error='Esta oferta foi removida. Processe o link novamente para recriá-la.')
-            items.append({'id': row.id, **{k: value.get(k) for k in ('url','state','createdAt','attempts','fence','error','offerId','niche','origin')}, 'product': product})
+        for iid, value in visible:
+            oid = value.get('offerId')
+            product = products.get(oid)
+            if oid and product is None:
+                value.update(state='missing_offer', error='Esta oferta foi removida. Processe o link novamente para recriá-la.')
+            retry_at = value.get('dueAt') if value['state'] == 'pending' and value.get('error') else None
+            items.append({'id': iid, **{k: value.get(k) for k in ('url','state','createdAt','attempts','fence','error','offerId','niche','origin')},
+                          'product': product,'retry_at': retry_at})
         return {'items': items, 'next_cursor': rows[29].id if len(rows)>30 else None}
 
     def discard(self, uid, tid, iid):
@@ -152,7 +152,8 @@ class Links:
         if value.get('offerId') and data.expected_revision is None:raise ValueError('Atualize a oferta antes de editar.')
         def guard(tx):
             _, current = self.get(uid, tid, iid, tx)
-            if current['fence'] != data.expected_fence or current['state'] not in {'ready','needs_input'}:
+            waiting = current['state']=='pending' and current.get('error') and current.get('dueAt',now())>now()
+            if current['fence'] != data.expected_fence or (current['state'] not in {'ready','needs_input'} and not waiting):
                 raise ValueError('Esta oferta mudou. Atualize a lista antes de salvar.')
         self.p.actor_active(uid)
         product = data.product.model_copy(update={'original_url': value['url'], 'import_key': 'links:'+iid,'pending_id':value.get('legacyPendingId')})
@@ -182,7 +183,7 @@ class Links:
             value=ref.get(transaction=tx).to_dict() or {}
             self.tenant(uid, tid, tx, True)
             if value.get('state') not in {'pending','running'} or value['dueAt']>now():return None
-            tx.update(ref,{'state':'running','fence':token,'dueAt':now()+timedelta(minutes=3),'attempts':value['attempts']+1})
+            tx.update(ref,{'state':'running','fence':token,'dueAt':now()+timedelta(minutes=3),'attempts':value['attempts']+1,'error':None})
             return value
         try:
             value=claim(self.db.transaction())

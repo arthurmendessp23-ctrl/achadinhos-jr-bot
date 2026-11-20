@@ -62,6 +62,26 @@ class LinkTest(unittest.TestCase):
         self.repo.db.collection('tenants').document(self.ta).update({'limits':{'drafts':1}})
         self.assertFalse(self.submit(['https://shopee.com.br/product/1/3'],'b'*32)['results'][0]['accepted'])
 
+    def test_waiting_link_can_be_completed_without_retrying_shopee(self):
+        from server.shopee import RequestWait
+        url='https://s.shopee.com.br/fixture-afiliado'
+        uid=self.a['localId']
+        self.submit([url])
+        retry_at=now()+timedelta(minutes=5)
+        with patch.object(self.operations,'lookup',side_effect=RequestWait('shopee_rate',retry_at,'http_429')) as lookup:
+            self.assertTrue(self.tick())
+            self.assertFalse(self.tick())
+            lookup.assert_called_once()
+        pending=self.item()
+        self.assertEqual((pending['state'],pending['retry_at']),('pending',retry_at))
+        product=models.Draft(name='Produto preenchido durante a espera',price_cents=2590,url=url)
+        self.service().correct(uid,self.ta,pending['id'],Correct(expected_fence=pending['fence'],product=product))
+        ready=self.item()
+        self.assertEqual(ready['state'],'ready')
+        self.assertIsNone(ready['retry_at'])
+        self.assertIn(url,ready['product']['message'])
+        self.assertFalse(self.tick())
+
     def test_worker_persists_product_message_original_and_continues_after_failure(self):
         from server.message_preferences import MessagePreferences,DraftTemplate
         MessagePreferences(self.repo).save(self.a['localId'],self.ta,'',DraftTemplate(body='Modelo da leitura: {nome}\n{link}'))

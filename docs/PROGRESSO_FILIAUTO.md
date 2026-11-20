@@ -1,3 +1,8 @@
+## Estabilidade de Ofertas manuais
+
+- A inspeção agregada do ambiente local encontrou backend e worker saudáveis e nenhum lote deferido vencido. A revisão identificou sobreposição de requisições lentas na lista e processamento de links externos no ciclo da fila.
+- A listagem agrupa a leitura de detalhes. As consultas do painel respeitam o contexto ativo e um timeout. O worker abre somente uma leitura de link por vez, em paralelo com a distribuição. Durante espera do provedor, é possível informar nome e preço mantendo o link original e o fence transacional.
+
 ## Correção dos limites do Garimpo
 
 - O bloqueio manual vinha de `Scout.reserve_catalogue`: um perfil manual chegou a 20 de 20 no Firestore, mesmo com a integração configurada. Catálogo e confirmações da automação usavam um teto por perfil de até 20 e um total por operação. O fallback por operação era 100 e os planos sandbox iniciais declaravam 10 no Gratuito e 100 no Pro. Esses valores e o teto técnico de 10 testes diários de conexão não eram limites publicados pela Shopee. O contador virava à meia-noite UTC. Não há variável de ambiente do Garimpo para esses tetos.

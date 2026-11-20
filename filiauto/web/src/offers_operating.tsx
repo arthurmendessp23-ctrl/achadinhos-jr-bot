@@ -7,7 +7,7 @@ import {ScoutFilters,scoutOrderLabel,type ScoutCriteria,emptyScoutCriteria,scout
 import {NavigationCards} from './navigation_cards'
 import {GroupAvatar,useGroupIdentity} from './groups_simple'
 
-type Row={origin?:string;niche?:string;id:string;url:string;state:string;fence:string;error?:string;product:Offer|null}
+type Row={origin?:string;niche?:string;id:string;url:string;state:string;fence:string;error?:string;retry_at?:string|null;product:Offer|null}
 type Mode='manual'|'queue'|'scout'|'separate'
 type GroupConfig={offer_mode?:Mode|null; enabled?:boolean; prepared?:boolean; collect?:boolean; consent?:boolean; local_sending?:boolean; approval?:boolean; niche:string; interval_minutes:number; manual_interval_minutes?:number|null; manual_start?:string|null; manual_end?:string|null; manual_count?:number|null; manual_continuous?:boolean; automation_configured?:boolean; image?:boolean; message_template?:string; start:string; end:string; minimum_cents:number; maximum_cents:number; minimum_rate_percent?:number; minimum_discount_percent?:number; order?:string}
 type Group={id:string;name:string;channel:string;revision:string;manualPaused?:boolean;groupConfig?:GroupConfig}
@@ -37,15 +37,36 @@ const waiting=(job:Job)=>['pending','review','running'].includes(job.state)
 type Job={origin?:string;id:string;state:string;destinationId:string;fence:string;message:string;priority:number;blocked?:string;error?:string;automationId?:string|null;snapshot:Offer}
 const labels:Record<string,string>={pending:'Aguardando',running:'Identificando produto',missing_offer:'Oferta removida',needs_input:'Precisa de dados',sent:'Enviada pelo aparelho · recebimento não confirmado',ready:'Pronta',review:'Aguardando aprovação',simulated:'Publicação simulada',unknown:'Resultado incerto',failed:'Falhou',cancelled:'Cancelada',expired:'Expirada'}
 
+function offerApi<T>(path:string,method='GET',body?:object){
+ return api<T>(path,method,body,AbortSignal.timeout(method==='GET'?12000:25000))
+}
+
+function usePolling(scope:string,delay:number,refresh:()=>Promise<unknown>){
+ const current=useRef(refresh)
+ current.current=refresh
+ useEffect(()=>{
+  if(!scope)return
+  let active=true,timer:number
+  async function poll(){
+   try{await current.current()}finally{if(active)timer=window.setTimeout(()=>void poll(),delay)}
+  }
+  void poll()
+  return()=>{active=false;window.clearTimeout(timer)}
+ },[scope,delay])
+}
+
 function ProductRow({row,workspace,reload,onArt}:{row:Row;workspace:Workspace;reload:()=>Promise<unknown>;onArt?:(offer:Offer)=>void}){
  const root='/workspaces/'+workspace.tenant_id,[editing,setEditing]=useState(false),[preview,setPreview]=useState(false),[busy,setBusy]=useState(false),[notice,setNotice]=useState('')
  const [data,setData]=useState<Offer>(row.product||{id:'',url:row.url,name:'',price_cents:0,message:'',photo_asset:null,source:'manual',niche:row.niche||'',brand:workspace.display_name,color:'#7c3aed'})
+ const waitingForShopee=row.state==='pending'&&Boolean(row.retry_at)
  useEffect(()=>{if(!editing&&row.product)setData(row.product)},[row.product?.updatedAt,row.product?.id,row.product?.photo_asset,editing])
  const run=async(fn:()=>Promise<unknown>)=>{setBusy(true);setNotice('');try{await fn()}catch(e){setNotice(errorMessage(e))}finally{setBusy(false)}}
- return <article className="operating-product"><ProductPhoto src={data.photo_asset?'/api/v1'+root+'/media/'+data.photo_asset:null} name={data.name||'Produto pendente'}/><div className="operating-product-body"><div className="section-heading"><strong>{row.product?.name||(row.state==='pending'||row.state==='running'?'Buscando produto':'Produto pendente')}</strong><span className={row.state==='ready'?'tag offers-ready':'tag'}>{labels[row.state]||row.state}</span></div>{row.product&&<><strong className="scout-price">{money(row.product.price_cents)}</strong>{row.product.conditions?.confirmed&&row.product.conditions.previous_price_cents&&<del>{money(row.product.conditions.previous_price_cents)}</del>}{row.product.discount_percent!=null&&row.product.discount_percent>0&&<small> {row.product.discount_percent}% informado pela fonte</small>}</>}
+ return <article className="operating-product"><ProductPhoto src={data.photo_asset?'/api/v1'+root+'/media/'+data.photo_asset:null} name={data.name||'Produto pendente'}/><div className="operating-product-body"><div className="section-heading"><strong>{row.product?.name||(row.state==='pending'||row.state==='running'?'Buscando produto':'Produto pendente')}</strong><span className={row.state==='ready'?'tag offers-ready':'tag'}>{waitingForShopee?'Aguardando nova tentativa':labels[row.state]||row.state}</span></div>{row.product&&<><strong className="scout-price">{money(row.product.price_cents)}</strong>{row.product.conditions?.confirmed&&row.product.conditions.previous_price_cents&&<del>{money(row.product.conditions.previous_price_cents)}</del>}{row.product.discount_percent!=null&&row.product.discount_percent>0&&<small> {row.product.discount_percent}% informado pela fonte</small>}</>}
  <a href={row.url} target="_blank" rel="noreferrer" className="operating-original">{row.url}</a>{row.error&&<p role="status">{row.error}</p>}
- {workspace.role!=='reader'&&<details className="operation-menu"><summary aria-label="Ações do produto">⋯</summary><div className="row-actions">{row.state==='needs_input'&&<button className="secondary" disabled={busy} onClick={()=>run(async()=>{await api(root+'/links/'+row.id+'/retry','POST',{});await reload()})}>Tentar novamente</button>}<button className="secondary" disabled={busy} onClick={()=>run(async()=>{await api(root+'/links/'+row.id,'DELETE');await reload()})}>Excluir da leitura</button>{['ready','needs_input'].includes(row.state)&&<button className="secondary" onClick={()=>setEditing(!editing)}>{editing?'Fechar':row.product?'Editar oferta':'Informar dados'}</button>}{row.product&&<><button className="secondary" onClick={()=>setPreview(!preview)}>Ver mensagem</button>{onArt&&<button className="secondary" onClick={()=>onArt(row.product!)}>Criar arte</button>}<button className="secondary" onClick={()=>run(async()=>{await navigator.clipboard.writeText(row.product!.message);setNotice('Mensagem copiada.')})}>Copiar mensagem</button></>}</div></details>}
- {editing&&<form onSubmit={e=>{e.preventDefault();run(async()=>{await api(root+'/links/'+row.id,'PUT',{expected_fence:row.fence,expected_revision:row.product?.updatedAt||null,product:draftPayload({...data,url:row.url,manual_reviewed:!row.product||['name','price_cents','photo_asset'].some(k=>data[k as keyof Offer]!==row.product![k as keyof Offer])})});setEditing(false);await reload();setNotice('Oferta salva.')})}}><label>Nome<input required minLength={2} maxLength={180} value={data.name} onChange={e=>setData({...data,name:e.target.value})}/></label><label>Preço (R$)<input type="number" required min=".01" step=".01" value={data.price_cents?data.price_cents/100:''} onChange={e=>setData({...data,price_cents:Math.round(Number(e.target.value)*100)})}/></label><label>Fotografia<input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>{const file=e.target.files?.[0];if(file)run(async()=>{const res=await fetch('/api/v1'+root+'/media',{method:'POST',body:file});const result=await res.json();if(!res.ok)throw new Error('Não foi possível carregar a foto.');setData(p=>({...p,photo_asset:result.id,source:'manual',verification_id:undefined}))})}}/></label><label>Nicho<input maxLength={60} value={data.niche||''} onChange={e=>setData({...data,niche:e.target.value})}/></label><label>Descrição disponível<textarea rows={3} maxLength={2000} value={data.description||''} onChange={e=>setData({...data,description:e.target.value})}/></label><label>Mensagem<textarea rows={6} maxLength={3000} value={data.message} onChange={e=>setData({...data,message:e.target.value})}/></label><button type="button" className="secondary" disabled={busy||!data.name||!data.price_cents} onClick={()=>run(async()=>{const result=await api<{message:string;headline:string}>(root+'/ai/generate','POST',{product:draftPayload(data),tone:'direto'});setData(current=>({...current,message:result.message,headline:result.headline?.slice(0,90)||current.headline}));setNotice('Sugestão preparada. Revise antes de salvar.');})}>Melhorar chamada com IA opcional</button><small>Deixe a mensagem vazia para gerar o texto automaticamente com os dados informados.</small><button className="primary" disabled={busy}>Salvar oferta</button></form>}
+ {waitingForShopee&&row.retry_at&&<small>Nova tentativa {predictedTime(row.retry_at,Intl.DateTimeFormat().resolvedOptions().timeZone,new Date().toISOString())}.</small>}
+ {waitingForShopee&&workspace.role!=='reader'&&<button type="button" className="secondary" onClick={()=>setEditing(!editing)}>{editing?'Fechar':'Informar dados agora'}</button>}
+ {workspace.role!=='reader'&&<details className="operation-menu"><summary aria-label="Ações do produto">⋯</summary><div className="row-actions">{row.state==='needs_input'&&<button className="secondary" disabled={busy} onClick={()=>run(async()=>{await offerApi(root+'/links/'+row.id+'/retry','POST',{});await reload()})}>Tentar novamente</button>}<button className="secondary" disabled={busy} onClick={()=>run(async()=>{await offerApi(root+'/links/'+row.id,'DELETE');await reload()})}>Excluir da leitura</button>{['ready','needs_input'].includes(row.state)&&<button className="secondary" onClick={()=>setEditing(!editing)}>{editing?'Fechar':row.product?'Editar oferta':'Informar dados'}</button>}{row.product&&<><button className="secondary" onClick={()=>setPreview(!preview)}>Ver mensagem</button>{onArt&&<button className="secondary" onClick={()=>onArt(row.product!)}>Criar arte</button>}<button className="secondary" onClick={()=>run(async()=>{await navigator.clipboard.writeText(row.product!.message);setNotice('Mensagem copiada.')})}>Copiar mensagem</button></>}</div></details>}
+ {editing&&<form onSubmit={e=>{e.preventDefault();run(async()=>{await offerApi(root+'/links/'+row.id,'PUT',{expected_fence:row.fence,expected_revision:row.product?.updatedAt||null,product:draftPayload({...data,url:row.url,manual_reviewed:!row.product||['name','price_cents','photo_asset'].some(k=>data[k as keyof Offer]!==row.product![k as keyof Offer])})});setEditing(false);await reload();setNotice('Oferta salva.')})}}><label>Nome<input required minLength={2} maxLength={180} value={data.name} onChange={e=>setData({...data,name:e.target.value})}/></label><label>Preço (R$)<input type="number" required min=".01" step=".01" value={data.price_cents?data.price_cents/100:''} onChange={e=>setData({...data,price_cents:Math.round(Number(e.target.value)*100)})}/></label><label>Fotografia<input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>{const file=e.target.files?.[0];if(file)run(async()=>{const res=await fetch('/api/v1'+root+'/media',{method:'POST',body:file,signal:AbortSignal.timeout(25000)});const result=await res.json();if(!res.ok)throw new Error('Não foi possível carregar a foto.');setData(p=>({...p,photo_asset:result.id,source:'manual',verification_id:undefined}))})}}/></label><label>Nicho<input maxLength={60} value={data.niche||''} onChange={e=>setData({...data,niche:e.target.value})}/></label><label>Descrição disponível<textarea rows={3} maxLength={2000} value={data.description||''} onChange={e=>setData({...data,description:e.target.value})}/></label><label>Mensagem<textarea rows={6} maxLength={3000} value={data.message} onChange={e=>setData({...data,message:e.target.value})}/></label><button type="button" className="secondary" disabled={busy||!data.name||!data.price_cents} onClick={()=>run(async()=>{const result=await offerApi<{message:string;headline:string}>(root+'/ai/generate','POST',{product:draftPayload(data),tone:'direto'});setData(current=>({...current,message:result.message,headline:result.headline?.slice(0,90)||current.headline}));setNotice('Sugestão preparada. Revise antes de salvar.');})}>Melhorar chamada com IA opcional</button><small>Deixe a mensagem vazia para gerar o texto automaticamente com os dados informados.</small><button className="primary" disabled={busy}>Salvar oferta</button></form>}
  {row.origin==='manual_scout'&&<small className="offers-mode-status">Garimpo manual</small>}{row.product?.description&&<details><summary>Descrição</summary><p>{row.product.description}</p></details>}{row.product&&preview&&!editing&&<p className="preserve">{row.product.message}</p>}{notice&&<p role="status">{notice}</p>}</div></article>
 }
 
@@ -59,6 +80,7 @@ export function OffersOperating({workspace,initialLink='',initialTab='products',
  const [legacyCursor,setLegacyCursor]=useState<string|null>(null)
  const [activity,setActivity]=useState<Activity|null>(null)
  const [policy,setPolicy]=useState<Record<string,boolean>>({}),[history,setHistory]=useState(false),[handoff,setHandoff]=useState(false)
+ const [refreshError,setRefreshError]=useState('')
  const selected=groups.find(g=>g.id===group),config=selected?.groupConfig
  const identity=useGroupIdentity(root,selected?.id,selected?.revision)
  const active=operation?.mode===(automation?'automated':'manual')
@@ -75,15 +97,21 @@ export function OffersOperating({workspace,initialLink='',initialTab='products',
  const [rejections,setRejections]=useState<{index:number;url:string;reason:string}[]>([])
  const batchKey=useRef(crypto.randomUUID().replaceAll('-','')),releaseKey=useRef(crypto.randomUUID().replaceAll('-',''))
  const latest=useRef(0),currentGroup=useRef(group),queueGeneration=useRef(0),forecastGeneration=useRef(0),mutating=useRef(false);currentGroup.current=group
+ const linkPages=useRef(1),jobPages=useRef(1)
  const run=async(fn:()=>Promise<unknown>)=>{
   if(mutating.current)return
   mutating.current=true;setBusy(true);setNotice('')
   try{await fn()}catch(e){setNotice(errorMessage(e))}finally{mutating.current=false;setBusy(false)}
  }
- async function load(before=''){const generation=++latest.current;let next=before;let collected:Row[]=[];const pages=before?1:Math.max(1,Math.ceil(rows.length/30));for(let pageIndex=0;pageIndex<pages;pageIndex++){const page=await api<{items:Row[];next_cursor:string|null}>(root+'/links?before='+next);collected=[...collected,...page.items];next=page.next_cursor||'';if(!next)break}if(generation!==latest.current)return;setRows(p=>before?[...p,...collected]:collected);setCursor(next||null)}
- async function queue(before=''){if(!group){setJobs([]);return}const selectedGroup=group,generation=++queueGeneration.current;let next=before;let collected:Job[]=[];const pages=before?1:Math.max(1,Math.ceil(jobs.length/20));for(let index=0;index<pages;index++){const page=await api<{items:Job[];next_cursor:string|null}>(root+'/distribution?'+new URLSearchParams({destination_id:selectedGroup,before:next,workflow}));collected=[...collected,...page.items];next=page.next_cursor||'';if(!next)break}if(generation!==queueGeneration.current||selectedGroup!==currentGroup.current)return;setJobs(p=>before?[...p,...collected]:collected);setJobCursor(next||null)}
- useEffect(()=>{let active=true;(async()=>{let before='';const all:Group[]=[];do{const p=await api<{items:Group[];next_cursor:string|null}>(root+'/destinations?status=active&before='+before);all.push(...p.items);before=p.next_cursor||''}while(before);if(active){setGroups(all);setGroup(g=>all.some(x=>x.id===g)?g:'')}})().catch(e=>setNotice(errorMessage(e)));return()=>{active=false;latest.current++}},[root])
- useEffect(()=>{load().catch(e=>setNotice(errorMessage(e)));const timer=setInterval(()=>{if(!busy)load().catch(()=>{})},3000);return()=>clearInterval(timer)},[root,busy,cursor,rows.length])
+ async function load(before=''){const generation=++latest.current;let next=before;let collected:Row[]=[];const pages=before?1:linkPages.current;for(let pageIndex=0;pageIndex<pages;pageIndex++){const page=await offerApi<{items:Row[];next_cursor:string|null}>(root+'/links?before='+next);collected=[...collected,...page.items];next=page.next_cursor||'';if(!next)break}if(generation!==latest.current)return;if(before)linkPages.current++;setRows(p=>before?[...p,...collected]:collected);setCursor(next||null)}
+ async function queue(before=''){if(!group){setJobs([]);return}const selectedGroup=group,generation=++queueGeneration.current;let next=before;let collected:Job[]=[];const pages=before?1:jobPages.current;for(let index=0;index<pages;index++){const page=await offerApi<{items:Job[];next_cursor:string|null}>(root+'/distribution?'+new URLSearchParams({destination_id:selectedGroup,before:next,workflow}));collected=[...collected,...page.items];next=page.next_cursor||'';if(!next)break}if(generation!==queueGeneration.current||selectedGroup!==currentGroup.current)return;if(before)jobPages.current++;setJobs(p=>before?[...p,...collected]:collected);setJobCursor(next||null)}
+ useEffect(()=>{let active=true;(async()=>{let before='';const all:Group[]=[];do{const p=await offerApi<{items:Group[];next_cursor:string|null}>(root+'/destinations?status=active&before='+before);all.push(...p.items);before=p.next_cursor||''}while(before);if(active){setGroups(all);setGroup(g=>all.some(x=>x.id===g)?g:'')}})().catch(e=>setNotice(errorMessage(e)));return()=>{active=false;latest.current++}},[root])
+ const reading=!automation&&tab==='products'
+ async function refreshList(refresh:()=>Promise<void>){
+  if(mutating.current)return
+  try{await refresh();setRefreshError('')}catch{setRefreshError('A lista não atualizou. O Filiauto vai tentar novamente.')}
+ }
+ usePolling(reading?root:'',3000,()=>refreshList(load))
  useEffect(()=>{api<{features:Record<string,boolean>}>(root+'/policy').then(r=>setPolicy(r.features)).catch(()=>{})},[root])
  useEffect(()=>{
   setIntervalMinutes((automation?config?.interval_minutes:config?.manual_interval_minutes||config?.interval_minutes)||30)
@@ -93,22 +121,18 @@ export function OffersOperating({workspace,initialLink='',initialTab='products',
   setEnd((automation?config?.end:config?.manual_end||config?.end)||'22:00')
   setCriteria(config?{niche:config.niche,minimum:config.minimum_cents?String(config.minimum_cents/100):'',maximum:config.maximum_cents<100000000?String(config.maximum_cents/100):'',rate:config.minimum_rate_percent?String(config.minimum_rate_percent):'',order:config.order||'relevance',discounted:!!config.minimum_discount_percent}:emptyScoutCriteria)
  },[selected?.id,selected?.revision])
- useEffect(()=>{setJobs([]);setEditing(null);sessionStorage.setItem('filiauto-group-'+workspace.tenant_id,group);releaseKey.current=crypto.randomUUID().replaceAll('-','');setJobCursor(null);queue().catch(e=>setNotice(errorMessage(e)));const timer=setInterval(()=>{if(group&&!mutating.current)queue().catch(()=>{})},4000);return()=>clearInterval(timer)},[group,root])
+ useEffect(()=>{jobPages.current=1;queueGeneration.current++;setJobs([]);setEditing(null);sessionStorage.setItem('filiauto-group-'+workspace.tenant_id,group);releaseKey.current=crypto.randomUUID().replaceAll('-','');setJobCursor(null)},[group,root])
+ usePolling(!reading&&group?root+'/'+group:'',4000,()=>refreshList(queue))
  async function updateForecast(){
   if(!group)return
   const before=Date.now(), generation=++forecastGeneration.current
-  const data=await api<Schedule>(root+'/distribution/schedule?'+new URLSearchParams({destination_id:group,workflow}))
+  const data=await offerApi<Schedule>(root+'/distribution/schedule?'+new URLSearchParams({destination_id:group,workflow}))
   if(currentGroup.current===group&&forecastGeneration.current===generation)setForecast({group,schedule:data,offset:Date.parse(data.server_time)-(before+Date.now())/2})
  }
- useEffect(()=>{
-  if(!group||history||handoff||(!automation&&tab!=='queue'))return
-  const update=()=>{if(!mutating.current)updateForecast().catch(()=>{})}
-  update()
-  const timer=window.setInterval(update,4000)
-  return()=>window.clearInterval(timer)
- },[group,root,workflow,tab,history,handoff])
+ usePolling(group&&!reading&&!history&&!handoff?root+'/'+group+'/'+workflow:'',4000,
+  async()=>{if(!mutating.current)await updateForecast().catch(()=>{})})
  async function expedite(id:string){
-  await api(root+'/distribution/'+id+'/expedite','POST',{})
+  await offerApi(root+'/distribution/'+id+'/expedite','POST',{})
   setNotice('Oferta priorizada para execução pelo Filiauto.')
   await Promise.all([queue(),updateForecast()])
  }
@@ -121,19 +145,18 @@ export function OffersOperating({workspace,initialLink='',initialTab='products',
   const timer=setInterval(update,5000)
   return()=>{current=false;clearInterval(timer)}
  },[automation,group,root])
- useEffect(()=>{
-  setOperation(null);setPreferencesOpen(false)
-  if(!group)return
-  let current=true
-  const update=()=>{if(!mutating.current)api<Operation>(root+'/groups/'+group+'/operation').then(r=>{if(current&&!mutating.current)setOperation(r)}).catch(()=>{})}
-  update()
-  const timer=setInterval(update,3000)
-  return()=>{current=false;clearInterval(timer)}
- },[group,root])
+ useEffect(()=>{setOperation(null);setPreferencesOpen(false)},[group,root])
+ usePolling(group&&!reading?root+'/'+group:'',3000,async()=>{
+  if(mutating.current)return
+  const chosen=group
+  await offerApi<Operation>(root+'/groups/'+chosen+'/operation').then(r=>{
+   if(currentGroup.current===chosen&&!mutating.current)setOperation(r)
+  }).catch(()=>{})
+ })
  async function loadLegacy(before=''){
   if(!group)return
   const chosen=group
-  const page=await api<{items:Job[];next_cursor:string|null}>(root+'/distribution?'+new URLSearchParams({destination_id:chosen,workflow:'unclassified',before}))
+  const page=await offerApi<{items:Job[];next_cursor:string|null}>(root+'/distribution?'+new URLSearchParams({destination_id:chosen,workflow:'unclassified',before}))
   if(currentGroup.current!==chosen)return
   setLegacy(current=>before?[...current,...page.items]:page.items);setLegacyCursor(page.next_cursor)
  }
@@ -143,7 +166,7 @@ export function OffersOperating({workspace,initialLink='',initialTab='products',
   const errors:string[]=[]
   let added=0
   for(const row of prepared){
-   try{await api(root+'/distribution','POST',{offer_id:row.product!.id,destination_id:group,require_review:true,stage_only:true,send_photo:true,art:false,format:'square'});added++}
+   try{await offerApi(root+'/distribution','POST',{offer_id:row.product!.id,destination_id:group,require_review:true,stage_only:true,send_photo:true,art:false,format:'square'});added++}
    catch(e){errors.push(row.product!.name+': '+errorMessage(e))}
   }
   setHandoff(false)
@@ -156,7 +179,7 @@ export function OffersOperating({workspace,initialLink='',initialTab='products',
    ...scoutPayload(criteria),interval_minutes:interval,start,end,image:photo,
    automation_configured:true,
   }:{manual_interval_minutes:interval,manual_count:continuous?null:count||null,manual_continuous:continuous,manual_start:start,manual_end:end}
-  const saved=await api<{groupConfig:GroupConfig;revision:string}>(root+'/groups/'+group,'PUT',{
+  const saved=await offerApi<{groupConfig:GroupConfig;revision:string}>(root+'/groups/'+group,'PUT',{
    ...config,manual_interval_minutes:config.manual_interval_minutes||config.interval_minutes,
    ...settings,offer_mode:'separate',expected_revision:selected.revision,
   })
@@ -170,7 +193,7 @@ export function OffersOperating({workspace,initialLink='',initialTab='products',
   const target=automation?'automated':'manual'
   const replace=!active&&['manual','automated'].includes(operation.mode)&&operation.mode!==target
   if(replace&&!confirm(automation?'Este grupo está utilizando o envio manual. Deseja pausá-lo e iniciar a automação?':'Este grupo está utilizando a automação. Deseja pausá-la e iniciar o envio manual?'))return
-  const result=await api<{revision:string;groupConfig:GroupConfig;operationMode:string;preparing?:boolean}>(root+'/groups/'+group+'/operation','PUT',{
+  const result=await offerApi<{revision:string;groupConfig:GroupConfig;operationMode:string;preparing?:boolean}>(root+'/groups/'+group+'/operation','PUT',{
    mode:active?'stopped':target,expected_revision:operation.revision,replace,
    continuous:!automation&&!!config.manual_continuous,count:!automation?config.manual_count??null:null,
    request_key:!automation&&!active?releaseKey.current:null,
@@ -183,12 +206,12 @@ export function OffersOperating({workspace,initialLink='',initialTab='products',
  async function readLinks(){
   const urls=links.split(/\r?\n/).map(x=>x.trim()).filter(Boolean)
   if(urls.length>200){setNotice('Envie até 200 links por vez.');return}
-  const result=await api<{results:{index:number;url:string;accepted:boolean;reason:string}[]}>(root+'/links','POST',{urls,request_key:batchKey.current})
+  const result=await offerApi<{results:{index:number;url:string;accepted:boolean;reason:string}[]}>(root+'/links','POST',{urls,request_key:batchKey.current})
   setRejections(result.results.filter(x=>!x.accepted))
   setNotice(result.results.filter(x=>x.accepted).length+' links recebidos. A leitura continua em segundo plano.')
   batchKey.current=crypto.randomUUID().replaceAll('-','')
   setLinks(result.results.filter(x=>!x.accepted).map(x=>x.url).join('\n'))
-  await load()
+  await load().catch(()=>setRefreshError('Os links foram recebidos. A lista vai atualizar automaticamente.'))
  }
  const owner=workspace.role==='owner'
  const canActivate=!!config?.local_sending||selected?.channel==='simulation'
@@ -204,6 +227,7 @@ export function OffersOperating({workspace,initialLink='',initialTab='products',
     if(id==='products')setHandoff(false)
   }}/>}
   {notice&&<p role="status" className="feedback preserve">{notice}</p>}
+  {refreshError&&<p role="status" className="feedback">{refreshError}</p>}
   {!automation&&tab==='products'?<>
    <section className="panel"><h2>Adicionar links</h2>
     <label>Cole seus links de afiliado, um por linha<textarea rows={4} value={links} onChange={e=>{setLinks(e.target.value);batchKey.current=crypto.randomUUID().replaceAll('-','')}}/></label>
@@ -271,14 +295,14 @@ export function OffersOperating({workspace,initialLink='',initialTab='products',
      {!history&&workspace.role!=='reader'&&['pending','review'].includes(j.state)&&<details className="operation-menu"><summary aria-label="Ações da oferta">⋯</summary><div className="row-actions">
       <button className="text-button" onClick={()=>setEditing(j)}>Editar mensagem</button>
       {owner&&schedule?.next_id!==j.id&&schedule?.advance_ids.includes(j.id)&&<button className="text-button" disabled={busy} onClick={()=>run(()=>expedite(j.id))}>Enviar agora</button>}
-      <button className="text-button" disabled={busy||j.priority>=100} onClick={()=>run(async()=>{await api(root+'/distribution/'+j.id,'PATCH',{expected_fence:j.fence,priority:Math.min(100,Math.max(...pending.map(p=>p.priority))+1)});await queue()})}>Priorizar</button>
-      <button className="text-button" disabled={busy} onClick={()=>run(async()=>{await api(root+'/distribution/'+j.id+'/action','POST',{action:'cancel'});await queue()})}>Retirar</button>
+      <button className="text-button" disabled={busy||j.priority>=100} onClick={()=>run(async()=>{await offerApi(root+'/distribution/'+j.id,'PATCH',{expected_fence:j.fence,priority:Math.min(100,Math.max(...pending.map(p=>p.priority))+1)});await queue()})}>Priorizar</button>
+      <button className="text-button" disabled={busy} onClick={()=>run(async()=>{await offerApi(root+'/distribution/'+j.id+'/action','POST',{action:'cancel'});await queue()})}>Retirar</button>
      </div></details>}
     </div></div></article></div>)}
     {!group&&<p>Escolha um grupo para abrir sua fila.</p>}{group&&!(history?jobs.some(j=>!waiting(j)):pending.length)&&<p>{history?'Nenhum envio neste histórico.':'A fila deste grupo está vazia.'}</p>}
     {jobCursor&&<button className="secondary" onClick={()=>run(()=>queue(jobCursor))}>Carregar mais</button>}
 
-    {editing&&<form onSubmit={e=>{e.preventDefault();run(async()=>{await api(root+'/distribution/'+editing.id,'PATCH',{expected_fence:editing.fence,message:editing.message});setEditing(null);await queue()})}}><label>Mensagem pendente<textarea rows={6} required maxLength={3000} value={editing.message} onChange={e=>setEditing({...editing,message:e.target.value})}/></label><button className="primary" disabled={busy}>Salvar mensagem</button><button type="button" className="secondary" onClick={()=>setEditing(null)}>Fechar</button></form>}
+    {editing&&<form onSubmit={e=>{e.preventDefault();run(async()=>{await offerApi(root+'/distribution/'+editing.id,'PATCH',{expected_fence:editing.fence,message:editing.message});setEditing(null);await queue()})}}><label>Mensagem pendente<textarea rows={6} required maxLength={3000} value={editing.message} onChange={e=>setEditing({...editing,message:e.target.value})}/></label><button className="primary" disabled={busy}>Salvar mensagem</button><button type="button" className="secondary" onClick={()=>setEditing(null)}>Fechar</button></form>}
    </section>
    {automation&&recent.length>0&&<details className="panel"><summary>Histórico recente</summary>{recent.slice(0,5).map(job=><article className="operating-product" key={job.id}><ProductPhoto src={job.snapshot.photo_asset?'/api/v1'+root+'/media/'+job.snapshot.photo_asset:null} name={job.snapshot.name}/><div><strong>{job.snapshot.name}</strong><p>{job.state==='review'?job.error||'Revisão preservada':labels[job.state]||job.state}</p></div></article>)}</details>}
   </>}

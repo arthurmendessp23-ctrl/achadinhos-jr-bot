@@ -1,9 +1,9 @@
 export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message) }
 }
-export async function api<T>(path: string, method = 'GET', body?: object): Promise<T> {
+export async function api<T>(path: string, method = 'GET', body?: object, signal?: AbortSignal): Promise<T> {
   const response = await fetch('/api/v1' + path, {
-    method, headers: body ? {'Content-Type': 'application/json'} : undefined,
+    method, signal, headers: body ? {'Content-Type': 'application/json'} : undefined,
     body: body ? JSON.stringify(body) : undefined,
   })
   const data = await response.json()

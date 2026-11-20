@@ -135,10 +135,22 @@ def main():
             assert connection.ok
             group=page.request.post(root+'/groups',data={'connection_id':connection.json()['id'],'external_id':'sandbox-offers','name':'Grupo DOM Casa','niche':'Casa','start':'00:00','end':'23:59'},headers=headers)
             assert group.ok
+            delayed_reads=[]
+            reading_endpoint=root+'/links?before='
+            def delay_first_read(route):
+                delayed_reads.append(True)
+                if len(delayed_reads)==1:
+                    page.wait_for_timeout(3400)
+                    assert len(delayed_reads)==1
+                route.continue_()
+            page.route(reading_endpoint,delay_first_read)
             page.goto(BASE+'/app?area=offers')
             navigation=page.get_by_role('navigation',name='Ofertas manuais')
             expect(navigation.get_by_role('button')).to_have_count(3)
             expect(navigation.get_by_role('button',name='Ler links')).to_have_attribute('aria-pressed','true')
+            page.wait_for_load_state('networkidle')
+            assert len(delayed_reads)==1
+            page.unroute(reading_endpoint,delay_first_read)
             navigation.get_by_role('button',name='Histórico').click()
             expect(page.get_by_role('heading',name='Histórico de envios')).to_be_visible()
             expect(navigation.get_by_role('button',name='Histórico')).to_have_attribute('aria-pressed','true')

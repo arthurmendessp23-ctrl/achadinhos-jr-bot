@@ -1,3 +1,8 @@
+## Estabilidade de Ofertas manuais
+
+- 17 testes de leitura e fila passaram em Docker, incluindo espera da Shopee seguida de preenchimento manual com o link original, revalidação de sessão, isolamento, pausa e deduplicação.
+- TypeScript/Vite e Chrome local passaram. A jornada atrasou a primeira atualização da lista em 3,4 s e confirmou ausência de sobreposição. Também executou lote com linha inválida, correção manual, entrada na fila do grupo demonstrativo, publicação simulada e recarga. Nenhum disparo real durante a verificação.
+
 ## Correção dos limites do Garimpo
 
 - Regressão direcionada em Docker com Garimpo, entrega local simulada, fila, leitura de links, adaptadores, planos e administração. Busca manual com histórico acima dos tetos antigos consultou Cozinha e Tecnologia. Cache preservou o timestamp e não consumiu nova chamada. Uma cota explícita continuou negando consulta nova e aceitando cache.

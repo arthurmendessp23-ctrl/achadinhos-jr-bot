@@ -1,3 +1,7 @@
+## Ofertas manuais
+
+O worker processa links em uma única thread separada do ciclo de distribuição. Preserve a lease e o fence de `linkIngestItems` e o acesso por operação. Em espera externa, o usuário pode preencher a oferta mantendo o link original, com revalidação atômica da espera e da revisão. O painel faz uma atualização por vez por lista e busca detalhes de produtos em lote. Preserve os timeouts e o estado de erro visível.
+
 ## Garimpo sem cotas demonstrativas
 
 `Scout.cached_feed` atende Garimpo manual e automático. Cache por operação, versão da credencial, termo e página por 15 minutos. Resultados reutilizados mantêm o horário da consulta original. `scoutProfiles.daily_requests` e os tetos originais do seed sandbox v1 são históricos. Preserve somente cotas comerciais declaradas em planos editados/configurados e exceções administrativas vigentes. A cota diária explícita usa UTC e o histórico de consumo existente.

@@ -1,3 +1,7 @@
+## Estabilidade de Ofertas manuais
+
+A atualização das listas aguarda a resposta antes de consultar novamente. O backend lê produtos em lote e o worker separa a leitura de links do ciclo da fila. A espera da Shopee tem horário de nova tentativa e alternativa de preenchimento manual com o link original. A mudança preserva grupo, cadência, consentimento e isolamento.
+
 ## Garimpo manual e automático sem tetos demonstrativos
 
 O Firestore de desenvolvimento confirmou um perfil manual em 20 de 20 consultas, sem resposta Shopee que comprovasse restrição externa do incidente. Removidos os tetos demonstrativos de perfil e operação. Orçamentos explicitamente configurados e proteções de frequência e concorrência permanecem. A automação retoma adiamentos legados quando elegível. Bloqueios informados pelo fornecedor ficam persistidos entre serviços e reinícios. Sem alteração ao Achadinhos JR.

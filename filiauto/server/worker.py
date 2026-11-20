@@ -42,7 +42,14 @@ def main():
     results = Results(operations)
     notifications = Notifications(operations)
     automation_thread = None
+    links_thread = None
     legacy_quota_checked = False
+    def run_links():
+        try:
+            Links(operations).tick()
+        except (GoogleAPICallError,sqlite3.Error):
+            print('Leitura de links aguardando recuperação do armazenamento.',flush=True)
+
     def run_automation():
         nonlocal legacy_quota_checked
         try:
@@ -61,7 +68,9 @@ def main():
             except sqlite3.Error:
                 print('Índice de busca aguardando recuperação; dados canônicos preservados.',flush=True)
             operations.process_one()
-            Links(operations).tick()
+            if links_thread is None or not links_thread.is_alive():
+                links_thread=threading.Thread(target=run_links,daemon=True)
+                links_thread.start()
             Demo(platform).tick()
             if not calendar_ready:calendar_ready = Calendar(operations).migrate()
             Imports(operations).tick()
@@ -87,6 +96,7 @@ def main():
             print("Worker aguardando recuperação do emulador.", flush=True)
         stopped.wait(2)
     if web_thread:web_thread.join()
+    if links_thread:links_thread.join(timeout=3)
     platform.db.close()
 
 
