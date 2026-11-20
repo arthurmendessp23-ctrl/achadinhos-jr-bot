@@ -1,0 +1,113 @@
+"""Local browser acceptance for the Pro centre, with a synthetic account."""
+from hashlib import sha256
+from pathlib import Path
+from subprocess import run
+import sys
+from uuid import uuid4
+
+from playwright.sync_api import expect, sync_playwright
+
+from check_v2 import AUTH, BASE, call
+
+
+def main():
+    uid = None
+    headers = {'Origin': BASE}
+    email = f'automations-dom-{uuid4().hex}@example.test'
+    password = 'Senha sintetica central Filiauto'
+    expect.set_options(timeout=20000)
+    try:
+        call(BASE+'/api/v1/auth/register', {
+            'email': email, 'password': password, 'password_confirmation': password,
+            'display_name': 'Pessoa sintética da central', 'terms_accepted': True,
+        }, headers)
+        account = call(AUTH+'signInWithPassword?key=emulator', {
+            'email': email, 'password': password, 'returnSecureToken': True,
+        })
+        uid = account['localId']
+        root = BASE+'/api/v1/workspaces/'+sha256(uid.encode()).hexdigest()
+        call(AUTH+'update?key=emulator', {'localId': uid, 'emailVerified': True}, {'Authorization': 'Bearer owner'})
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(channel='chrome')
+            page = browser.new_page(viewport={'width': 1440, 'height': 900})
+            errors = []
+            page.on('pageerror', lambda _: errors.append('erro de JavaScript'))
+            page.route('**/*', lambda route: route.continue_() if route.request.url.startswith(BASE+'/') else route.abort())
+            session = page.request.post(BASE+'/api/v1/auth/login', headers=headers, data={'email': email, 'password': password})
+            assert session.ok
+            center = BASE+'/app?area=automations'
+            page.goto(BASE+'/entrar')
+            page.wait_for_url(BASE+'/app')
+            page.get_by_role('button', name='Pular apresentação').click()
+            page.goto(center)
+            expect(page.get_by_role('link', name='Ver Filiauto Pro')).to_be_visible()
+            assert page.request.get(root+'/group-automations').status == 404
+            plans = page.request.get(root+'/billing/catalog').json()['plans']
+            pro = next(plan for plan in plans if plan['access_type'] != 'free' and plan['trial_days'] > 0)
+            checkout = page.request.post(root+'/billing/checkout', headers=headers, data={
+                'plan_id': pro['id'], 'plan_version': pro['version'], 'interval': 'monthly',
+                'request_key': uuid4().hex,
+            })
+            assert checkout.ok
+            names = ['Cozinha DOM', 'Tecnologia DOM', 'Moda DOM']
+            groups = []
+            for name in names:
+                channel = page.request.post(root+'/channels', headers=headers, data={'name': name})
+                assert channel.ok
+                group = page.request.post(root+'/groups', headers=headers, data={
+                    'connection_id': channel.json()['id'], 'external_id': 'sandbox-offers', 'name': name,
+                    'niche': name.split()[0],
+                })
+                assert group.ok
+                groups.append(group.json()['id'])
+            page.reload()
+            cards = page.locator('.automation-card')
+            add = page.get_by_role('button', name='Adicionar automação')
+            for group_id, name, interval in zip(groups, names, (5, 15, 10)):
+                add.click()
+                page.get_by_label('Grupo de destino').select_option(group_id)
+                page.get_by_label('Nicho dos produtos').fill(name.split()[0])
+                page.get_by_label('Intervalo entre publicações').select_option(str(interval))
+                page.get_by_role('button', name='Criar automação').click()
+                card = cards.filter(has_text=name)
+                expect(card.get_by_role('button', name='Iniciar automação')).to_be_visible()
+                card.get_by_role('button', name='Iniciar automação').click()
+                expect(card.get_by_role('button', name='Pausar automação')).to_be_visible()
+            for width in (1440, 390):
+                page.set_viewport_size({'width': width, 'height': 900})
+                expect(cards).to_have_count(3)
+                assert page.evaluate('''() => {
+                    const cards = [...document.querySelectorAll('.automation-card')].map(el => el.getBoundingClientRect());
+                    return document.documentElement.scrollWidth <= innerWidth+1 &&
+                        cards.every((card, i) => i === 0 || card.top >= cards[i-1].bottom);
+                }''')
+            if '--restart-backend' in sys.argv:
+                compose = ['docker', 'compose', '-f', 'filiauto/compose.yaml']
+                cwd = Path(__file__).resolve().parents[2]
+                run([*compose, 'restart', 'backend'], cwd=cwd, check=True)
+                run([*compose, 'up', '-d', '--no-deps', '--wait', 'backend'], cwd=cwd, check=True)
+            page.goto(center)
+            expect(page.get_by_role('button', name='Pausar automação')).to_have_count(3)
+            assert [cards.filter(has_text=name).inner_text().count(f'A cada {n} min')
+                    for name, n in zip(names, (5, 15, 10))] == [1, 1, 1]
+            for name in names:
+                card = cards.filter(has_text=name)
+                card.get_by_role('button', name='Pausar automação').click()
+                expect(card.get_by_role('button', name='Iniciar automação')).to_be_visible()
+            cards.filter(has_text=names[0]).get_by_label('Ações de '+names[0]).click()
+            page.get_by_role('link', name='Visualizar fila').click()
+            expect(page.get_by_role('link', name='Todas as automações')).to_be_visible()
+            page.get_by_role('link', name='Visualizar histórico').click()
+            expect(page.get_by_role('link', name='Visualizar fila')).to_be_visible()
+            assert 'group='+groups[0] in page.url and 'view=history' in page.url
+            assert not errors
+            browser.close()
+        print('Central Pro: bloqueio Gratuito, três rotinas, fila e histórico, desktop e mobile, persistência após '+
+              ('reiniciar o backend.' if '--restart-backend' in sys.argv else 'recarregar.'))
+    finally:
+        if uid:
+            call(AUTH+'update?key=emulator', {'localId': uid, 'disableUser': True}, {'Authorization': 'Bearer owner'})
+
+
+if __name__ == '__main__':
+    main()

@@ -13,6 +13,7 @@ import {ScoutPanel} from './scout_simple'
 import {GroupsSimple} from './groups_simple'
 import {StudioSimple} from './studio_simple'
 import {OffersOperating} from './offers_operating'
+import {AutomationsCenter} from './automations_center'
 import {PreviousPending} from './previous_pending'
 import {PrivateBotPanel} from './private_bot'
 const ResultsPanel=lazy(()=>import('./results').then(m=>({default:m.ResultsPanel})))
@@ -37,7 +38,7 @@ const sections: Record<string, string> = {
   results:'Resultados',
   home: 'Visão geral', offers: 'Ofertas manuais', composer: 'Nova oferta', integrations: 'Integrações',
   brand: 'Minha marca', team: 'Minha equipe', security: 'Segurança', admin: 'Administração',
-  storage:'Arquivos e limites',scout:'Garimpo',destinations:'Meus grupos',distribution:'Fila de publicação',private_bot:'Atendimento privado e whitelist',automations:'Automação',calendar:'Calendário',templates:'Modelos de arte e mensagem',
+  storage:'Arquivos e limites',scout:'Garimpo',destinations:'Meus grupos',distribution:'Fila de publicação',private_bot:'Atendimento privado e whitelist',automations:'Automações',calendar:'Calendário',templates:'Modelos de arte e mensagem',
 }
 export default function Application() {
   const demo = location.pathname === '/demo'
@@ -117,7 +118,9 @@ export default function Application() {
   }
   const navigate = (key: string) => {
     if(key==='admin'){location.assign('/admin');return}
-    const url=new URL(location.href);url.searchParams.set('area',key);window.history.pushState(null,'',url)
+    const url=new URL(location.href);url.searchParams.set('area',key)
+    if(key==='automations'){url.searchParams.delete('group');url.searchParams.delete('view')}
+    window.history.pushState(null,'',url)
     setFocusResource({module:'',id:''})
     setMenuOpen(false); setSection(key); setError(''); if (key === 'composer') setEditing(null)
     if (key === 'home'&&policy?.offers) refreshOffers()
@@ -186,7 +189,8 @@ export default function Application() {
         {workspace&&section==='import_products'&&workspace.role==='owner'&&policy?.offers&&policy.imports&&<Suspense fallback={<p role="status">Abrindo importação…</p>}><ResultsPanel key={workspace.tenant_id+'products'} workspace={workspace} importsEnabled initialTab="products" reportsEnabled={false}/></Suspense>}
         {workspace && section === 'composer' && editing && policy?.offers && <Composer key={workspace.tenant_id + editing.id} workspace={workspace} existing={editing} onSaved={refreshOffers} artsEnabled={policy.arts === true} templatesEnabled={policy.templates===true} initialLink={quickLink}/>}
         {workspace && (section === 'offers'||section==='distribution'||section==='composer'&&!editing) && policy?.offers && <OffersOperating key={workspace.tenant_id} workspace={workspace} initialLink={quickLink} initialTab={section==='distribution'?'queue':'products'} onArt={offer=>{setEditing(offer);setSection('studio')}}/>}
-        {workspace&&section==='automations'&&policy?.destinations&&<OffersOperating key={workspace.tenant_id+'automation'} workspace={workspace} initialTab='queue' automation/>}
+        {workspace&&section==='automations'&&policy&&<AutomationsCenter key={workspace.tenant_id+'automation'} workspace={workspace}
+          enabled={Boolean(policy.automations&&policy.scout_automatic)} customMessages={policy.custom_messages===true} suggestedNiche={suggestedNiche}/>}
         {workspace&&section==='home'&&policy?.offers&&<Dashboard2 workspace={workspace} offers={offers} canWrite={canWrite} navigate={key=>{if(key==='composer'){setQuickLink(new URLSearchParams(location.search).get('link')||'');navigate('composer')}else if(navigation.includes(key))navigate(key);else setError('Este recurso depende das permissões da operação.')}} open={offer=>{setEditing(offer);setSection('composer')}}/>}
         {workspace && section==='favorites'&&policy?.offers && <details><summary>Biblioteca anterior e favoritos</summary><PreviousPending workspace={workspace}/><Library key={workspace.tenant_id+section} initialFavorite={section==='favorites'} workspace={workspace} onChanged={refreshOffers} open={item=>{setEditing(item);setSection('composer')}}/></details>}
         {!workspace && !['security', 'admin'].includes(section) && <section className="panel"><h2>Nenhuma operação disponível</h2><p>Confirme um convite ou consulte o administrador sobre o acesso à sua operação.</p></section>}

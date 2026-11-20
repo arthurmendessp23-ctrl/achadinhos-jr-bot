@@ -70,7 +70,7 @@ function ProductRow({row,workspace,reload,onArt}:{row:Row;workspace:Workspace;re
  {row.origin==='manual_scout'&&<small className="offers-mode-status">Garimpo manual</small>}{row.product?.description&&<details><summary>Descrição</summary><p>{row.product.description}</p></details>}{row.product&&preview&&!editing&&<p className="preserve">{row.product.message}</p>}{notice&&<p role="status">{notice}</p>}</div></article>
 }
 
-export function OffersOperating({workspace,initialLink='',initialTab='products',automation=false,onArt}:{workspace:Workspace;initialLink?:string;initialTab?:string;automation?:boolean;onArt?:(offer:Offer)=>void}){
+export function OffersOperating({workspace,initialLink='',initialTab='products',automation=false,fixedGroup,initialHistory=false,onArt}:{workspace:Workspace;initialLink?:string;initialTab?:string;automation?:boolean;fixedGroup?:string;initialHistory?:boolean;onArt?:(offer:Offer)=>void}){
  const root='/workspaces/'+workspace.tenant_id,[links,setLinks]=useState(initialLink),[rows,setRows]=useState<Row[]>([]),[cursor,setCursor]=useState<string|null>(null),[groups,setGroups]=useState<Group[]>([]),[group,setGroup]=useState(new URLSearchParams(location.search).get('group')||sessionStorage.getItem('filiauto-group-'+workspace.tenant_id)||''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[jobs,setJobs]=useState<Job[]>([]),[jobCursor,setJobCursor]=useState<string|null>(null),[count,setCount]=useState(1),[tab,setTab]=useState(initialTab),[editing,setEditing]=useState<Job|null>(null)
  const [operation,setOperation]=useState<Operation|null>(null)
  const [forecast,setForecast]=useState<{group:string;schedule:Schedule;offset:number}|null>(null)
@@ -79,7 +79,7 @@ export function OffersOperating({workspace,initialLink='',initialTab='products',
  const [legacy,setLegacy]=useState<Job[]>([])
  const [legacyCursor,setLegacyCursor]=useState<string|null>(null)
  const [activity,setActivity]=useState<Activity|null>(null)
- const [policy,setPolicy]=useState<Record<string,boolean>>({}),[history,setHistory]=useState(false),[handoff,setHandoff]=useState(false)
+ const [policy,setPolicy]=useState<Record<string,boolean>>({}),[history,setHistory]=useState(initialHistory),[handoff,setHandoff]=useState(false)
  const [refreshError,setRefreshError]=useState('')
  const selected=groups.find(g=>g.id===group),config=selected?.groupConfig
  const identity=useGroupIdentity(root,selected?.id,selected?.revision)
@@ -256,16 +256,16 @@ export function OffersOperating({workspace,initialLink='',initialTab='products',
    <section className="panel">{rows.filter(row=>row.origin!=='auto_scout').map(row=><ProductRow key={row.id} row={row} workspace={workspace} reload={load} onArt={onArt}/>)}{!rows.length&&<p>Cole seus links para preparar as primeiras ofertas.</p>}{cursor&&<button className="secondary" onClick={()=>run(()=>load(cursor))}>Mais produtos</button>}</section>
    <button className="primary full" disabled={busy||!prepared.length||workspace.role==='reader'} onClick={()=>{setTab('queue');setHandoff(true)}}>Preparar para envio →</button>
   </>:<>
-   {(history||handoff)&&<section className="panel"><label>Grupo de destino<select aria-label="Grupo de destino" disabled={busy} value={group} onChange={e=>setGroup(e.target.value)}>{groupOptions}</select></label>
+   {(history||handoff)&&!fixedGroup&&<section className="panel"><label>Grupo de destino<select aria-label="Grupo de destino" disabled={busy} value={group} onChange={e=>setGroup(e.target.value)}>{groupOptions}</select></label>
     {handoff&&<button className="primary full" disabled={busy||!group||!prepared.length} onClick={()=>run(addReady)}>Adicionar à fila deste grupo</button>}
    </section>}
    {!history&&!handoff&&<section className="panel operation-summary">
-    <div className="operation-group">{selected?<GroupAvatar root={root} id={selected.id} name={identity?.name||selected.name} hasPhoto={identity?.has_photo}/>:<span className="settings-reference-icon"><Icon name="destinations"/></span>}<label><span>Grupo selecionado</span><select aria-label="Grupo de destino" disabled={busy} value={group} onChange={e=>setGroup(e.target.value)}>{groupOptions}</select></label></div>
+    <div className="operation-group">{selected?<GroupAvatar root={root} id={selected.id} name={identity?.name||selected.name} hasPhoto={identity?.has_photo}/>:<span className="settings-reference-icon"><Icon name="destinations"/></span>}{fixedGroup?<strong>{identity?.name||selected?.name||'Grupo da automação'}</strong>:<label><span>Grupo selecionado</span><select aria-label="Grupo de destino" disabled={busy} value={group} onChange={e=>setGroup(e.target.value)}>{groupOptions}</select></label>}</div>
     {!groups.length&&<a href="/app?area=destinations">Adicionar um grupo</a>}
     {selected&&<><div className="section-heading operation-state"><div><strong>{automation?'Automação':`${pending.length} ${pending.length===1?'oferta':'ofertas'}`}</strong><small>{selected.channel==='simulation'?'Grupo demonstrativo':automation?'Garimpo e envio':'Na fila de envio'}</small></div><p role="status">{statusText}</p></div>
     {automation&&config&&<dl className="operation-facts"><div><dt>Nicho</dt><dd>{config.niche}</dd></div><div><dt>Faixa de preço</dt><dd>{config.minimum_cents?money(config.minimum_cents):'Sem mínimo'} até {config.maximum_cents<100000000?money(config.maximum_cents):'sem máximo'}</dd></div><div><dt>Prioridade</dt><dd>{scoutOrderLabel(config.order)}</dd></div><div><dt>Frequência</dt><dd>A cada {config.interval_minutes} minutos</dd></div></dl>}
     {!canActivate&&<p><a href="/app?area=destinations">Autorizar envios em Meus grupos</a></p>}
-    <button className="secondary full operation-pill" type="button" disabled={busy||!owner||!config||(automation&&!policy.automations)} aria-expanded={preferencesOpen} onClick={()=>setPreferencesOpen(!preferencesOpen)}><Icon name="settings" size={16}/> {automation?'Editar preferências':'Configurar envio'}</button>
+    {!fixedGroup&&<button className="secondary full operation-pill" type="button" disabled={busy||!owner||!config||(automation&&!policy.automations)} aria-expanded={preferencesOpen} onClick={()=>setPreferencesOpen(!preferencesOpen)}><Icon name="settings" size={16}/> {automation?'Editar preferências':'Configurar envio'}</button>}
     {preferencesOpen&&config&&<form className="operation-preferences" onSubmit={e=>{e.preventDefault();run(savePreferences)}}>
       {automation?<><ScoutFilters value={criteria} change={setCriteria} requireNiche/><div className="form-grid"><label>Horário inicial<input required type="time" value={start} onChange={e=>setStart(e.target.value)}/></label><label>Horário final<input required type="time" value={end} onChange={e=>setEnd(e.target.value)}/></label></div>
        <a href="/app?area=brand&panel=messages">Editar modelo de mensagem em Configurações</a>
@@ -330,7 +330,7 @@ export function OffersOperating({workspace,initialLink='',initialTab='products',
 
     {editing&&<form onSubmit={e=>{e.preventDefault();run(async()=>{await offerApi(root+'/distribution/'+editing.id,'PATCH',{expected_fence:editing.fence,message:editing.message});setEditing(null);await queue()})}}><label>Mensagem pendente<textarea rows={6} required maxLength={3000} value={editing.message} onChange={e=>setEditing({...editing,message:e.target.value})}/></label><button className="primary" disabled={busy}>Salvar mensagem</button><button type="button" className="secondary" onClick={()=>setEditing(null)}>Fechar</button></form>}
    </section>
-   {automation&&recent.length>0&&<details className="panel"><summary>Histórico recente</summary>{recent.slice(0,5).map(job=><article className="operating-product" key={job.id}><ProductPhoto src={job.snapshot.photo_asset?'/api/v1'+root+'/media/'+job.snapshot.photo_asset:null} name={job.snapshot.name}/><div><strong>{job.snapshot.name}</strong><p>{job.state==='review'?job.error||'Revisão preservada':labels[job.state]||job.state}</p></div></article>)}</details>}
+          {automation&&!history&&recent.length>0&&<details className="panel"><summary>Histórico recente</summary>{recent.slice(0,5).map(job=><article className="operating-product" key={job.id}><ProductPhoto src={job.snapshot.photo_asset?'/api/v1'+root+'/media/'+job.snapshot.photo_asset:null} name={job.snapshot.name}/><div><strong>{job.snapshot.name}</strong><p>{job.state==='review'?job.error||'Revisão preservada':labels[job.state]||job.state}</p></div></article>)}</details>}
   </>}
  </div>
 }

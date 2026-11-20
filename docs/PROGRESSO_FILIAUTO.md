@@ -1,3 +1,10 @@
+## Incremento da central de automações Pro
+
+- **Entregas:** formulário por grupo, cards verticais, indicadores no Início, previsão, acesso direto às filas e históricos, remoção sem apagar ofertas, bloqueio Gratuito e cota administrativa.
+- **Backend:** registro por destino em `groups.py`, agenda em `automations.py` e publicação em `distribution.py`. Nicho e critérios independentes usam o controle compartilhado do catálogo. O modelo da rotina vale na criação de mensagens automáticas novas.
+- **Interface:** `automations_center.tsx`, navegação, dashboard e detalhamento da fila. Os estados da simulação aparecem identificados.
+- **Continuidade:** veja TESTES_FILIAUTO.md para o que foi verificado. Operação comercial e provedores externos continuam sujeitos às autorizações e à homologação aplicáveis.
+
 ## Sincronização e documentação
 
 - Auditoria de Git com fetch, branch padrão, hashes, upstream, inventário de arquivos e regras de ignore. O código Filiauto estava publicado em `codex/filiauto`. Documentação de referência ainda não rastreada foi revisada e incluída.

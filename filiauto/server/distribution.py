@@ -1,7 +1,7 @@
 """Durable simulated and local distribution. Transport acceptance is not delivery."""
 from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
-from .group_operation import permits,visible_mode
+from .group_operation import automation_access,permits,visible_mode
 import secrets
 from random import SystemRandom
 from google.cloud import firestore
@@ -673,6 +673,10 @@ class Distribution:
             if usage.get('requests',0)>=self.p.features(tid,tx)['limits'].get('distribution_requests_day',1000):raise ValueError('Limite diário de tarefas atingido.')
             from .templates import Templates
             snapshot=Templates(self.op).presentation(uid,tid,canonical,current,tx,group=did)
+            automation_template=current.get('automationMessageTemplate') if workflow=='automated' else None
+            if automation_template and self.p.features(tid,tx)['features'].get('custom_messages'):
+                from .templates import render_message
+                snapshot['message']=render_message(automation_template,snapshot)
             explicit=not automation_id and canonical.get('message') and not canonical.get('messageGenerated')
             if explicit:snapshot['message']=canonical['message']
             for mid in {snapshot.get('photo_asset'),snapshot.get('logo_asset')}-{None}:
@@ -822,7 +826,13 @@ class Distribution:
             def claim(tx):
                 job=ref.get(transaction=tx).to_dict() or {}
                 if job.get('state')!='pending' or job.get('dueAt',now())>now():return None
-                uid,tid=job['actor'],job['tenantId'];tenant=self.tenant(uid,tid,True,tx=tx)
+                uid,tid=job['actor'],job['tenantId']
+                if job.get('workflow')=='automated' and job.get('automationId')==key('group-automation:'+job['destinationId'])[:32]:
+                    self.p.require(uid,tid,write=True,tx=tx)
+                    if not automation_access(self.p.features(tid,tx)['features']):
+                        tx.update(ref,{'dueAt':now()+timedelta(minutes=5),'blocked':'Aguardando acesso ao plano Pro.'})
+                        return None
+                tenant=self.tenant(uid,tid,True,tx=tx)
                 dest=self.dest.get(uid,tid,job['destinationId'],tx)
                 if not permits(dest,job):
                     tx.update(ref,{'dueAt':now()+timedelta(minutes=1),'blocked':'mode_paused'})

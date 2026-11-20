@@ -15,6 +15,15 @@ def mode(group):
     return 'manual' if manual else 'automated' if automatic else 'stopped'
 
 
+def has_automation(group):
+    config = group.get('groupConfig') or {}
+    return bool(config.get('automation_configured') or config.get('enabled') or mode(group)=='automated')
+
+
+def automation_access(features):
+    return bool(features.get('automations') and features.get('scout_automatic'))
+
+
 def visible_mode(db, tid, did, group, tx=None):
     current = mode(group)
     run = group.get('operationRun')

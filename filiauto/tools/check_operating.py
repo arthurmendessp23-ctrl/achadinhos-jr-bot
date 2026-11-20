@@ -222,13 +222,11 @@ def main():
             page.reload()
             expect(page.locator('.operating-product').first.get_by_text('Produto corrigido no próprio fluxo',exact=True)).to_be_visible()
             assert page.request.get(BASE+'/api/v1/workspaces/'+tid+'/links').json()['items'][0]['product']['url']=='https://shopee.com.br/product/1/2?affiliate=preservado'
-            page.goto(BASE+'/app?area=automations&group='+group.json()['id'])
-            expect(page.get_by_role('button',name='Editar preferências',exact=True)).to_be_visible()
-            expect(page.get_by_role('button',name='Iniciar automação',exact=True)).to_be_visible()
-            expect(page.get_by_role('heading',name='Atividade automática')).to_be_visible()
+            page.goto(BASE+'/app?area=automations')
+            expect(page.get_by_role('link',name='Ver Filiauto Pro')).to_be_visible()
             for width in (1440,390):
                 page.set_viewport_size({'width':width,'height':900})
-                verify_vertical_operation()
+                assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
             page.set_viewport_size({'width':1440,'height':900})
             expect(page.get_by_text('Produto corrigido no próprio fluxo',exact=True)).to_have_count(0)
             page.goto(BASE+'/app?area=integrations')

@@ -4,7 +4,7 @@ import secrets
 from google.cloud import firestore
 from . import models,shopee
 from .distribution import Distribution,publication_key
-from .group_operation import permits
+from .group_operation import automation_access, mode, permits
 from .local_delivery import allowed
 from .destinations import Destinations
 from .scout import Scout,explain,ranking
@@ -56,6 +56,8 @@ class Automations:
             if not previous and count>=min(100,self.p.features(tid,tx)['limits'].get('automations',20)):raise ValueError('Limite de automações atingido.')
             for did in set(data.destination_ids):
                 dest=Destinations(self.op).get(uid,tid,identifier(did),tx)
+                if dest.get('groupConfig'):
+                    raise ValueError('Use a central Automações para configurar uma rotina deste grupo.')
                 if data.enabled and (not allowed(self.op,uid,tid,dest,tx) or dest['status']!='active'):raise ValueError('Ative somente com um grupo conectado e envios locais autorizados, ou um destino demonstrativo ativo.')
             if data.scout_profile_id:Scout(self.op).profile(uid,tid,data.scout_profile_id,tx)
             value={**data.model_dump(),'actor':uid,'revision':secrets.token_hex(16),'updatedAt':now()}
@@ -399,9 +401,10 @@ class Automations:
                     tx.update(row.reference,{'dueAt':instant,'phase':'waiting'})
             restore(self.db.transaction())
 
-    def tick(self):
-        rows=self.db.collection('automationSchedules').where(filter=firestore.FieldFilter('enabled','==',True)).where(
-            filter=firestore.FieldFilter('dueAt','<=',now())).order_by('dueAt').limit(1).get()
+    def tick(self,*,tenant_id=None):
+        query=self.db.collection('automationSchedules').where(filter=firestore.FieldFilter('enabled','==',True))
+        if tenant_id:query=query.where(filter=firestore.FieldFilter('tenantId','==',tenant_id))
+        rows=query.where(filter=firestore.FieldFilter('dueAt','<=',now())).order_by('dueAt').limit(1).get()
         if not rows:return False
         ref=rows[0].reference;value=rows[0].to_dict()
         try:self.run(value['actor'],value['tenantId'],value['automationId'])
@@ -409,7 +412,23 @@ class Automations:
             @firestore.transactional
             def defer(tx):
                 current=ref.get(transaction=tx).to_dict() or {}
-                if current.get('revision')==value['revision']:tx.update(ref,{'dueAt':now()+timedelta(minutes=15),'lastStatus':'paused_or_access_or_budget_pending'})
+                if current.get('revision')!=value['revision']:return
+                tid,aid=value['tenantId'],value['automationId']
+                tenant=self.db.collection('tenants').document(tid)
+                rule=tenant.collection('automations').document(aid)
+                config=rule.get(transaction=tx).to_dict() or {}
+                targets=config.get('destination_ids',[])
+                if len(targets)==1 and aid==key('group-automation:'+targets[0])[:32] and not automation_access(self.p.features(tid,tx)['features']):
+                    dest=tenant.collection('destinations').document(targets[0])
+                    group=dest.get(transaction=tx).to_dict() or {}
+                    if mode(group)=='automated':
+                        revision=secrets.token_hex(16)
+                        tx.update(dest,{'operationMode':'stopped','revision':revision,'groupConfig.enabled':False,
+                            'groupConfig.collect':False,'groupConfig.automation_configured':True})
+                        tx.update(rule,{'enabled':False,'revision':revision})
+                        tx.update(ref,{'enabled':False,'revision':revision,'phase':'plan_paused','fence':revision})
+                        return
+                tx.update(ref,{'dueAt':now()+timedelta(minutes=15),'lastStatus':'paused_or_access_or_budget_pending'})
             defer(self.db.transaction())
         return True
 

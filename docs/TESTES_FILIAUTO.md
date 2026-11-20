@@ -1,3 +1,9 @@
+## Central de automações Pro
+
+- Cenário de integração no emulador com Cozinha, Tecnologia e Moda em 5, 15 e 10 minutos. As três rotinas abasteceram suas próprias filas com catálogo controlado, mensagens específicas e entrega simulada. O cenário também exerce pausa e edição isoladas, cadência de uma rodada adicional, expiração de trial, duplicidade por grupo, isolamento, limite administrativo e remoção sem excluir o destino.
+- A regressão direcionada em Docker terminou com 42 execuções de testes aprovadas, incluindo os controles de consentimento, duplicação, cadência, troca de modo e retomada da fila.
+- Build TypeScript/Vite e verificação em Chrome (1.440 e 390 px) concluídos. O script `python filiauto/tools/check_automations_center.py --restart-backend` verificou o bloqueio Gratuito, criação e início de três rotinas, persistência de estado e intervalo após reiniciar só o backend, navegação para fila e histórico e ausência de overflow horizontal. Usou conta sintética desativada ao final. Sem credenciais ou envios externos.
+
 ## Instalação documentada
 
 - Verificação em Docker Engine 29.9.3 e Compose v5.7.0. `config --quiet` passou. Projeto isolado `filiauto-docs-check`, com volumes próprios, subiu os quatro serviços usando as imagens locais e portas alternativas. A API respondeu no host e todos os serviços informaram healthcheck saudável.

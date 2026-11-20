@@ -11,7 +11,7 @@ const groups:Area[]=[
  {id:'destinations',label:'Meus grupos',items:[{id:'destinations',label:'Grupos e regras'}]},
  {id:'offers',label:'Ofertas manuais',items:[{id:'offers',label:'Ofertas manuais'}]},
  {id:'scout',label:'Garimpo',items:[{id:'scout',label:'Encontrar produtos'}]},
- {id:'automations',label:'Automação',items:[{id:'automations',label:'Automação'}]},
+ {id:'automations',label:'Automações',items:[{id:'automations',label:'Automações'}]},
  {id:'studio',label:'Criar arte',items:[{id:'studio',label:'Criar arte'}]},
  {id:'results',label:'Resultados',items:[{id:'results',label:'Vendas e comissões'}]},
  {id:'settings',label:'Configurações',items:[{id:'integrations',label:'Integrações'},{id:'private_bot',label:'Bot e operadores autorizados'},{id:'brand',label:'Minha marca'},{id:'security',label:'Conta e segurança'}]},

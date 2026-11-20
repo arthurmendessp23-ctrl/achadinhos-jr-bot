@@ -9,7 +9,7 @@ from . import models
 from .repository import AccessDenied,key,now
 from .operations import identifier
 from .presentation import normalized
-from .group_operation import mode, visible_mode
+from .group_operation import automation_access, has_automation, mode, visible_mode
 
 
 class GroupInput(models.Command):
@@ -57,6 +57,26 @@ class OperationInput(models.Command):
     count: int | None = Field(default=None,ge=1,le=500)
 
 
+class AutomationPreferences(models.Command):
+    expected_revision:str
+    niche:models.Text
+    interval_minutes:int=Field(ge=1,le=10080)
+    start:str
+    end:str
+    minimum_cents:int=Field(default=0,ge=0,le=100000000)
+    maximum_cents:int=Field(default=100000000,ge=1,le=100000000)
+    minimum_rate_percent:float=Field(default=0,ge=0,le=100,allow_inf_nan=False)
+    minimum_commission_cents:int=Field(default=0,ge=0,le=100000000)
+    minimum_discount_percent:float=Field(default=0,ge=0,le=100,allow_inf_nan=False)
+    order:models.ScoutOrder='relevance'
+    image:bool=False
+    template:str | None=Field(default=None,max_length=2000)
+
+
+class GroupRevision(models.Command):
+    expected_revision:str
+
+
 class Groups:
     def __init__(self,op):self.op=op;self.p=op.platform;self.db=op.db
     def eligible(self,uid,tid,cid,tx=None):
@@ -69,7 +89,7 @@ class Groups:
             return [{'id':g['id'],'name':g['name'],'simulated':False,'real_group':True} for g in state.get('groups',[])]
         if connection['provider']!='simulation' or connection['status']!='connected_simulation':return []
         return [{'id':'sandbox-offers','name':'Grupo demonstrativo local','simulated':True,'real_group':False}]
-    def save(self,uid,tid,data,did=None,*,operation=None,preferences=None,deferred=False):
+    def save(self,uid,tid,data,did=None,*,operation=None,preferences=None,deferred=False,automation_action=None,template=None):
         self.p.require(uid,tid,'destinations',owner=True,write=True)
         if data.offer_mode is not None and data.offer_mode!='separate':
             data = data.model_copy(update={
@@ -93,6 +113,17 @@ class Groups:
             self.p.require(uid,tid,'destinations',owner=True,write=True,tx=tx)
             old=ref.get(transaction=tx).to_dict()
             if old and old.get('status')=='archived':raise ValueError('Este grupo foi removido.')
+            registered=has_automation(old or {})
+            if automation_action:
+                if not old or not old.get('groupConfig'):raise AccessDenied
+                if (automation_action=='create')==registered:
+                    raise ValueError('Este grupo já tem automação.' if registered else 'Crie a automação deste grupo primeiro.')
+            prospective=data.automation_configured or data.enabled
+            registry=tenant.collection('settings').document('automationRegistry')
+            registry_version=None
+            if (prospective and not registered) or automation_action=='remove':
+                snapshot=registry.get(transaction=tx).to_dict() or {}
+                registry_version=snapshot.get('version',0)+1
             operating = {}
             if operation is not None:
                 before = visible_mode(self.db,tid,did,old or {},tx)
@@ -135,13 +166,20 @@ class Groups:
             if not old and data.expected_revision:raise AccessDenied
             if bound and bound['destinationId']!=did:raise ValueError('Este grupo já está cadastrado nesta operação.')
             features=self.p.features(tid,tx)
+            if automation_action or (prospective and not registered):
+                if not automation_access(features['features']):raise AccessDenied
+            if prospective and not registered:
+                destinations=tenant.collection('destinations').where(filter=firestore.FieldFilter('status','==','active'))
+                limit=features['limits'].get('automations')
+                if limit is not None and sum(has_automation(row.to_dict()) for row in destinations.stream(transaction=tx))>=limit:
+                    raise ValueError('Limite de automações configurado para o plano atingido.')
             control_ref=tenant.collection('settings').document('distribution')
             control=control_ref.get(transaction=tx).to_dict()
             if data.enabled or data.prepared:self.p.require(uid,tid,'automations',owner=True,write=True,tx=tx)
             if data.enabled or collect:self.p.require(uid,tid,'scout_automatic',owner=True,write=True,tx=tx)
             standard=models.Destination(name='Padrão').message_template
             if not features['features'].get('custom_messages',True) and data.message_template!=standard and data.message_template!=(old or {}).get('message_template'):raise ValueError('Personalização de mensagens exige Pro.')
-            for collection,quota,maximum,rid in [('destinations','destinations',100,did),('scoutProfiles','scout_profiles',20,pid),('niches',None,100,nid),('automations','automations',20,aid)]:
+            for collection,quota,maximum,rid in [('destinations','destinations',100,did),('scoutProfiles','scout_profiles',100,pid),('niches',None,100,nid)]:
                 exists=tenant.collection(collection).document(rid).get(transaction=tx).exists
                 count=tenant.collection(collection).count().get(transaction=tx)[0][0].value
                 if not exists and count>=features['limits'].get(quota,maximum):raise ValueError('Limite de configurações deste plano atingido.')
@@ -180,7 +218,15 @@ class Groups:
             manual_fields = ('prepared','consent','local_sending','manual_interval_minutes','manual_start','manual_end')
             refresh_scout = not same_split or any(previous.get(field)!=config.get(field) for field in scout_fields)
             refresh_manual = not same_split or any(previous.get(field)!=config.get(field) for field in manual_fields)
+            auto_schedule=self.db.collection('automationSchedules').document(key(tid+':'+aid))
+            old_schedule=(auto_schedule.get(transaction=tx).to_dict() or {}) if refresh_scout else {}
+            if template is not None:
+                from .message_preferences import validate_body
+                self.p.require(uid,tid,'custom_messages',owner=True,tx=tx)
+                if template:validate_body(template)
+                operating['automationMessageTemplate']=template or None
             tx.set(ref,{**(old or {}),**destination.model_dump(),**common,**operating,'groupConfig':config,'scout_profile_id':pid})
+            if registry_version is not None:tx.set(registry,{'version':registry_version})
             if deferred and operating.get('operationRun'):
                 tx.create(tenant.collection('queueCommands').document(operating['operationRun']),{
                     'state':'queued','deferred':True,'actor':uid,'tenantId':tid,'destinationId':did,
@@ -194,8 +240,14 @@ class Groups:
             tx.set(binding,{'destinationId':did,'connectionId':data.connection_id,'externalId':data.external_id})
             for collection,resource in [('scoutSchedules',{'profileId':pid,'page':1,'keyword_index':0}),('automationSchedules',{'automationId':aid,'cursor':None})]:
                 if not refresh_scout:continue
-                tx.set(self.db.collection(collection).document(key(tid+':'+(pid if collection=='scoutSchedules' else aid))),
-                    {'tenantId':tid,'actor':uid,'enabled':collect and not split if collection=='scoutSchedules' else data.enabled,'dueAt':now(), 'revision':revision,'fence':secrets.token_hex(16),**resource})
+                schedule_data={'tenantId':tid,'actor':uid,'enabled':collect and not split if collection=='scoutSchedules' else data.enabled,
+                    'dueAt':now(),'revision':revision,'fence':secrets.token_hex(16),**resource}
+                if collection=='automationSchedules' and old_schedule:
+                    if 'lastResult' in old_schedule:schedule_data['lastResult']=old_schedule['lastResult']
+                    if all(previous.get(field)==config.get(field) for field in ('niche','minimum_cents','maximum_cents','minimum_rate_percent',
+                        'minimum_commission_cents','minimum_discount_percent','order')):
+                        if old_schedule.get('scan'):schedule_data['scan']=old_schedule['scan']
+                tx.set(self.db.collection(collection).document(key(tid+':'+(pid if collection=='scoutSchedules' else aid))),schedule_data)
             if refresh_manual and (data.prepared or library_exists):
                 tx.set(library_ref,{**library.model_dump(),**common,'queueOnly':data.offer_mode in {'queue','separate'}})
                 tx.set(self.db.collection('automationSchedules').document(key(tid+':'+library_id)),{'tenantId':tid,'actor':uid,'automationId':library_id,'enabled':data.prepared,'dueAt':now(),'revision':revision,'fence':secrets.token_hex(16),'cursor':None})
@@ -203,6 +255,25 @@ class Groups:
             tx.create(tenant.collection('audit').document(),{'actor':uid,'action':'group.saved.sandbox','resource':did,'at':firestore.SERVER_TIMESTAMP})
             return {'id':did,'revision':revision,**operating,'groupConfig':config,'simulated':not real,'real_delivery':False}
         return save(self.db.transaction())
+
+    def configure_automation(self,uid,tid,did,data,action):
+        from .destinations import Destinations
+        group=Destinations(self.op).get(uid,tid,did)
+        config=group.get('groupConfig')
+        if not config:raise AccessDenied
+        current=mode(group)
+        changes=data.model_dump(exclude={'template'})
+        changes.update(automation_configured=action!='remove')
+        operation=None
+        if action=='remove' and current=='automated':
+            operation=OperationInput(mode='stopped',expected_revision=data.expected_revision)
+        if action=='remove':
+            changes.update(enabled=False,collect=False)
+        if action=='create':changes.update(enabled=False,collect=False,approval=False)
+        if action!='remove' and current not in {'manual','conflict'}:
+            changes.update(offer_mode='separate',approval=False)
+        values=GroupInput(**{**config,**changes})
+        return self.save(uid,tid,values,did,operation=operation,automation_action=action,template=getattr(data,'template',None))
 
     def operate(self,uid,tid,did,operation,*,deferred=False):
         from .distribution import Distribution
@@ -221,7 +292,7 @@ class Groups:
             data=GroupInput(**{**config,'offer_mode':'separate','enabled':operation.mode=='automated',
                 'approval':False if operation.mode=='automated' else config.get('approval',False),
                 'collect':operation.mode=='automated','prepared':operation.mode=='manual' and operation.continuous,
-                'automation_configured':config.get('automation_configured') or operation.mode=='automated',
+                'automation_configured':has_automation(group) or operation.mode=='automated',
                 'consent':config.get('consent') or group['channel']=='simulation','expected_revision':operation.expected_revision})
             result=self.save(uid,tid,data,did,operation=operation,deferred=deferred)
         if finite:
@@ -266,6 +337,43 @@ class Groups:
 def install(app,current_session):
     from fastapi import HTTPException,Response
     def service():return Groups(app.state.operations)
+    @app.get('/api/v1/workspaces/{tid}/group-automations')
+    def group_automations(tid:str,session=Depends(current_session)):
+        from .distribution import Distribution
+        s=service()
+        uid=session['uid']
+        s.p.require(uid,tid,'destinations')
+        features=s.p.features(tid)['features']
+        if not automation_access(features):raise AccessDenied
+        tenant=s.db.collection('tenants').document(tid)
+        q=tenant.collection('destinations').where(filter=firestore.FieldFilter('status','==','active'))
+        rows=[]
+        distribution=Distribution(s.op)
+        for item in q.stream():
+            group=item.to_dict()
+            config=group.get('groupConfig')
+            if not config:continue
+            registered=has_automation(group)
+            row={'id':item.id,'name':group['name'],'revision':group['revision'],'channel':group['channel'],
+                 'mode':visible_mode(s.db,tid,item.id,group),'registered':registered}
+            if registered:
+                jobs=distribution.group_queue(tid,item.id,'automated')
+                row.update(template=group.get('automationMessageTemplate'),
+                    pending=jobs.where(filter=firestore.FieldFilter('state','in',['pending','running'])).count().get()[0][0].value,
+                    sent=jobs.where(filter=firestore.FieldFilter('state','==','sent')).count().get()[0][0].value,
+                    simulated=jobs.where(filter=firestore.FieldFilter('state','==','simulated')).count().get()[0][0].value)
+            row['settings']={field:config[field] for field in AutomationPreferences.model_fields if field in config}
+            rows.append(row)
+        return {'items':sorted(rows,key=lambda row:(row['name'].casefold(),row['id']))}
+    @app.post('/api/v1/workspaces/{tid}/group-automations/{did}')
+    def create_automation(tid:str,did:str,data:AutomationPreferences,session=Depends(current_session)):
+        return service().configure_automation(session['uid'],tid,identifier(did),data,'create')
+    @app.put('/api/v1/workspaces/{tid}/group-automations/{did}')
+    def edit_automation(tid:str,did:str,data:AutomationPreferences,session=Depends(current_session)):
+        return service().configure_automation(session['uid'],tid,identifier(did),data,'edit')
+    @app.post('/api/v1/workspaces/{tid}/group-automations/{did}/remove')
+    def remove_automation(tid:str,did:str,data:GroupRevision,session=Depends(current_session)):
+        return service().configure_automation(session['uid'],tid,identifier(did),data,'remove')
     def group_connection(uid,tid,group):
         from .web_whatsapp import WebWhatsApp
         config=group.get('groupConfig') or {}

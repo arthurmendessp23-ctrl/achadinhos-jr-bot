@@ -1,3 +1,9 @@
+## Automações independentes do Pro
+
+A central reúne rotinas por grupo, com indicadores, preferências, previsão e links para fila e histórico. Cadastre o grupo em Meus grupos e use **Automações → Adicionar automação**. A rotina nasce pausada. A cota é administrativa e uma rotina por grupo é validada no backend. Pausar ou remover conserva as ofertas e o histórico. A perda do Pro bloqueia despachos e pausa as rotinas preservadas quando o agendador as processa.
+
+A entrega usa a mesma infraestrutura de desenvolvimento. Validação de catálogo e publicação usa fixtures e transporte simulado. Os limites e autorizações de operação continuam registrados nas pendências do produto.
+
 ## Sincronização e documentação
 
 O repositório remoto usa `main` como branch padrão. O Filiauto reside em `codex/filiauto`; antes da revisão, o commit de código local já coincidia com a branch remota. A documentação e referências locais foram reconciliadas e versionadas com o [README atual](../filiauto/README.md), o [guia de instalação](../filiauto/INSTALL.md) e um .env de exemplo sem credenciais. `main` e os arquivos de trabalho do Achadinhos JR ficam fora desta entrega.
