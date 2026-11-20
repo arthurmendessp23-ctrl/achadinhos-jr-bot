@@ -1,5 +1,7 @@
 ## Central de automações Pro
 
+- `automaticOrderAt` define a posição após embaralhar ou priorizar, sem alterar `dueAt` ou `calendarAt`. A fila usa posição compartilhada entre painel e worker, respeitando disponibilidade e antecipações. Atualize a revisão de destino na reserva apenas para tarefa automática pendente, canônica, com mesmo vínculo, oferta inalterada, regras aceitas e nenhuma tentativa anterior.
+
 - No transporte local, libere a reserva imediatamente só com recusa anterior à chamada de envio confirmada pelo gateway, validando sessão, revisão e fence. Falha ambígua continua sem repetição automática. Nunca exponha erros brutos do SDK, QR, mensagens ou destinatários nos diagnósticos.
 
 - A central usa o destino ativo como vínculo exclusivo e reaproveita a rotina canônica `group-automation`, o worker, o avanço de busca e as filas separadas por operação. Criação pausada e limite administrativo são validados na transação de grupos. Não criar um processo por grupo nem criar uma segunda rotina para um destino gerenciado.

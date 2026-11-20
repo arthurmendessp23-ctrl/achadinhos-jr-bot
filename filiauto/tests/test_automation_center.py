@@ -76,6 +76,25 @@ class AutomationCenterTest(TestCase):
         ):
             for _ in groups:self.assertTrue(automations.tick(tenant_id=tid))
             self.assertTrue(3<=provider.call_count<=9)
+        kitchen=groups[0]['id']
+        before=distribution.page(uid,tid,destination_id=kitchen,workflow='automated',upcoming=True)['items']
+        changed=self.call(path+'/'+kitchen,{**prefs[kitchen],'expected_revision':groups[0]['revision'],'minimum_cents':1},'PUT')
+        self.assertEqual(changed.status_code,200,changed.text)
+        groups[0].update(changed.json())
+        latest=tenant.collection('destinations').document(kitchen).get().to_dict()
+        self.assertTrue(all(not distribution.destination_matches(job,latest) for job in before))
+        self.assertTrue(all(distribution.may_rebind_automatic(job,latest) for job in before))
+        shuffle=root+'/distribution/automated/'+kitchen+'/shuffle'
+        response=self.call(shuffle,{})
+        self.assertEqual((response.status_code,response.json().get('reordered')),(200,2))
+        after=distribution.page(uid,tid,destination_id=kitchen,workflow='automated',upcoming=True)['items']
+        self.assertEqual([job['id'] for job in after],list(reversed([job['id'] for job in before])))
+        self.assertEqual({job['id']:(job['dueAt'],job['calendarAt'],job['fence']) for job in before},
+                         {job['id']:(job['dueAt'],job['calendarAt'],job['fence']) for job in after})
+        self.assertEqual(distribution.schedule(uid,tid,kitchen,'automated')['next_id'],after[0]['id'])
+        self.login(self.b)
+        self.assertEqual(self.call(shuffle,{}).status_code,404)
+        self.login(self.a)
         for group,(niche,interval,*_) in zip(groups,specs):
             jobs=distribution.page(uid,tid,destination_id=group['id'],workflow='automated')['items']
             self.assertEqual(len(jobs),2)
@@ -85,6 +104,8 @@ class AutomationCenterTest(TestCase):
             self.assertEqual((slots[1]-slots[0]).total_seconds(),interval*60)
         for _ in groups:self.assertTrue(distribution.tick(tenant_id=tid,actor=uid))
         self.assertFalse(distribution.tick(tenant_id=tid,actor=uid))
+        self.assertEqual(distribution.job(uid,tid,after[0]['id'])['state'],'simulated')
+        self.assertEqual(distribution.job(uid,tid,after[1]['id'])['state'],'pending')
         stopped=self.call(root+'/groups/'+groups[0]['id']+'/operation',{'mode':'stopped','expected_revision':groups[0]['revision']},'PUT').json()
         edit=self.call(path+'/'+groups[0]['id'],{**prefs[groups[0]['id']],'expected_revision':stopped['revision'],'interval_minutes':30},'PUT')
         self.assertEqual(edit.status_code,200,edit.text)

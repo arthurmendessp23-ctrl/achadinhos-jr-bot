@@ -1,3 +1,9 @@
+## Revisão e ordem da fila automática
+
+A inspeção local encontrou 17 tarefas pendentes, ainda ligadas ao grupo original, com revisão de regras anterior. A automação estava pausada durante a inspeção. Ao retomar, o worker reconfirma regras, oferta, nicho, preço quando necessário e vínculo. Ele só atualiza a revisão de destino de uma tarefa pendente canônica que ainda não teve tentativa. Histórico e reservas incertas são preservados.
+
+**Embaralhar** e **Priorizar** na fila automática gravam posição independente do horário. A lista, a previsão e o worker usam a mesma ordem entre ofertas disponíveis. Agendamentos explícitos, tentativas iniciadas, antecipações, intervalos e esperas da Shopee continuam protegidos. A previsão distingue ofertas fora das regras e nova consulta de preço.
+
 ## Reserva de envio após recusa do WhatsApp
 
 O diagnóstico local encontrou três tentativas com foto sem confirmação, com cerca de um segundo entre a reserva e a falha. A versão anterior descartava o motivo retornado pelo adaptador e mantinha a reserva mesmo para recusas anteriores ao envio. O histórico antigo não informa em que etapa essas três falhas ocorreram.

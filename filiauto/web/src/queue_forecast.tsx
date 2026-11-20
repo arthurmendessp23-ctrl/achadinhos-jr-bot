@@ -13,6 +13,7 @@ export type Schedule = {
   expedited_id?: string|null
   reservation_until?: string
   previous_uncertain?: boolean
+  retry_at?: string
 }
 
 const states: Record<string,string> = {
@@ -23,6 +24,11 @@ const states: Record<string,string> = {
   waiting_transport: 'Aguardando liberação da tentativa anterior',
   empty: 'Aguardando produtos',
   approval: 'Aguardando aprovação',
+  review: 'Nenhuma oferta elegível agora. Confira os motivos na fila.',
+  price_verification: 'Confirmando preço e disponibilidade na Shopee…',
+  shopee_rate: 'A Shopee limitou as consultas. A fila aguarda a próxima tentativa.',
+  shopee_busy: 'Aguardando disponibilidade para consultar a Shopee.',
+  plan_quota: 'Limite de consultas da operação atingido.',
   window: 'Aguardando o próximo horário permitido',
 }
 
@@ -48,6 +54,7 @@ export function QueueForecast({schedule, offset}:{schedule:Schedule;offset:numbe
     return <div className="queue-forecast"><p role="status">
       {schedule.previous_uncertain?'A tentativa anterior ficou sem confirmação. Confira o histórico e o grupo.':states[schedule.status]||states.empty}</p>
       {schedule.reservation_until&&<small>Reserva do envio até {predictedTime(schedule.reservation_until,schedule.timezone,schedule.server_time)}</small>}
+      {schedule.retry_at&&<small>Nova consulta prevista {predictedTime(schedule.retry_at,schedule.timezone,schedule.server_time)}</small>}
     </div>
   }
   const display=[Math.floor(remaining/3600),Math.floor(remaining/60)%60,remaining%60]

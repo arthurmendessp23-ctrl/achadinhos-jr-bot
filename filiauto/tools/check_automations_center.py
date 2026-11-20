@@ -97,6 +97,7 @@ def main():
             cards.filter(has_text=names[0]).get_by_label('Ações de '+names[0]).click()
             page.get_by_role('link', name='Visualizar fila').click()
             expect(page.get_by_role('link', name='Todas as automações')).to_be_visible()
+            expect(page.get_by_role('button', name='Embaralhar')).to_be_disabled()
             page.get_by_role('link', name='Visualizar histórico').click()
             expect(page.get_by_role('link', name='Visualizar fila')).to_be_visible()
             assert 'group='+groups[0] in page.url and 'view=history' in page.url

@@ -1,3 +1,8 @@
+## Revalidação e embaralhamento automático
+
+- 23 testes dirigidos passaram em Docker com transporte simulado. O cenário altera as regras após preencher a fila, embaralha duas ofertas e confirma que a mais bem posicionada é selecionada pelo worker. A revisão, o horário, o intervalo, a autorização e a separação entre clientes foram verificados.
+- Build TypeScript/Vite passou. A jornada do Chrome confirmou o botão na fila automática, com estado desabilitado quando vazia. Nenhum envio foi realizado no grupo real.
+
 ## Central de automações Pro
 
 - Cenário de integração no emulador com Cozinha, Tecnologia e Moda em 5, 15 e 10 minutos. As três rotinas abasteceram suas próprias filas com catálogo controlado, mensagens específicas e entrega simulada. O cenário também exerce pausa e edição isoladas, cadência de uma rodada adicional, expiração de trial, duplicidade por grupo, isolamento, limite administrativo e remoção sem excluir o destino.
