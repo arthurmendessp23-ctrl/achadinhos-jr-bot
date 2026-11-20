@@ -4,6 +4,8 @@ A sondagem da sessão vinculada encontrou `announce=true`, `iAmAdmin()=true` e `
 
 Sondagem da fila e despacho compartilham a verificação no gateway. O resultado antigo da sondagem é descartado por versão. Uma recusa real ou permissão ainda não verificada mantém o trabalho pendente. A checagem corrigida passou nos dois grupos usando somente leitura, sem publicar para validar. Filas, consentimentos, cadência e histórico foram preservados.
 
+Após autorização para reiniciar o worker local, a sessão reconectou e a sondagem v2 do grupo reportado registrou `group_ready`. O grupo permaneceu parado com a fila de 23 ofertas.
+
 ## Diagnóstico de publicação e logs operacionais
 
 O histórico de JR Fashion mostrou uma oferta antecipada e reservada pelo worker, seguida de recusa antes de chamar o envio. A sondagem somente leitura do mesmo gateway confirmou `read_only` em JR Fashion e JR Casa & Cozinha, enquanto o GRUPO TESTE estava disponível. A interface agora mostra a restrição e preserva as próximas ofertas pendentes, sem repetir tentativas incertas.

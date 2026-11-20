@@ -2,7 +2,7 @@
 
 - A sondagem somente leitura, executando a verificação do gateway contra a sessão local, retornou `ready` para JR Fashion e JR Casa & Cozinha. Ambos restringem o envio aos administradores, e ambos reconheceram a conta vinculada como administradora. O modelo nativo informou que as duas conversas estavam graváveis.
 - Oito testes Node passaram, incluindo administrador, participante sem permissão, conversa realmente bloqueada e permissão desconhecida. Três testes Python passaram em um projeto Docker isolado, sem worker, após a execução no ambiente compartilhado apresentar duas falhas. Os casos cobriram a fila pendente, o descarte da sondagem antiga e a prevenção de repetição em resultados incertos. Build do frontend aprovado.
-- A validação atual não chamou o envio. Carregar a correção no worker local pode retomar os envios já programados. A aplicação no worker aguarda autorização para reiniciar e retomar a operação.
+- Após autorização, somente o worker local foi reiniciado. O WhatsApp reconectou e a sondagem v2 do grupo reportado retornou `ready` às 17:52 (America/Sao_Paulo). O grupo permaneceu parado com 23 ofertas pendentes. A verificação não solicitou envio.
 
 ## Publicação e logs operacionais
 
