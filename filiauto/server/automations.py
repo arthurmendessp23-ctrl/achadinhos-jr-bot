@@ -89,7 +89,7 @@ class Automations:
             state=schedule.get(transaction=tx).to_dict() or {}
             control=tenant.collection('settings').document('distribution').get(transaction=tx).to_dict() or {'paused':True}
             if not current['enabled'] or current['revision']!=config['revision'] or state.get('fence')!=fence or control.get('paused',True):raise ValueError('Automação pausada ou alterada durante a execução.')
-        result={'at':now(),'automationId':aid,'actor':uid,'queued':0,'duplicates':0,'rejected':0,'errors':0,'attempted':0,'simulated':True,'real_delivery':False,'reasons':{}}
+        result={'at':now(),'automationId':aid,'actor':uid,'matched':0,'queued':0,'duplicates':0,'rejected':0,'errors':0,'attempted':0,'simulated':True,'real_delivery':False,'reasons':{}}
         def note(reason):
             result['reasons'][reason]=result['reasons'].get(reason,0)+1
         consumed=None
@@ -147,6 +147,7 @@ class Automations:
                         result['rejected']+=1
                         note('Produto fora dos filtros atuais')
                         continue
+                    result['matched']+=1
                     if ranked and len(config['destination_ids'])==1:
                         did=config['destination_ids'][0]
                         oid=key('scout-auto:'+item['profileId']+':'+item['product_key'])[:32]

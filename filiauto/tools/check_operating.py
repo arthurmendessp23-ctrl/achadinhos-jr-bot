@@ -54,10 +54,20 @@ def main():
             expect(public_nav.get_by_role('link',name='Minha operação')).to_be_visible()
             expect(page.get_by_role('heading',name='Filiauto, a melhor plataforma para afiliados')).to_be_visible()
             expect(page.get_by_role('link',name='Experimentar o Filiauto')).to_have_attribute('href','/demo')
+            def verify_landing():
+                assert page.evaluate("""() => {
+                    const blocks = [...document.querySelectorAll('.landing-header,.landing-showcase,.landing-features,.landing-plans')];
+                    const rects = blocks.map(block => block.getBoundingClientRect());
+                    return rects.length === 4 && rects.every(rect =>
+                        Math.abs(rect.left + rect.right - document.documentElement.clientWidth) < 3 &&
+                        Math.abs(rect.width - rects[0].width) < 3);
+                }""")
+            verify_landing()
             page.emulate_media(reduced_motion='reduce')
             page.get_by_role('button',name='WhatsApp',exact=True).click()
             expect(page.get_by_role('button',name='WhatsApp',exact=True)).to_have_attribute('aria-pressed','true')
             page.set_viewport_size({'width':390,'height':844})
+            verify_landing()
             assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
             page.set_viewport_size({'width':1440,'height':900})
             page.reload()
@@ -100,6 +110,15 @@ def main():
             page.get_by_role('button',name='Preparar para envio').click()
             page.get_by_role('combobox',name='Grupo de destino',exact=True).select_option(group.json()['id'])
             page.get_by_role('button',name='Adicionar à fila deste grupo',exact=True).click()
+            def verify_vertical_operation():
+                assert page.evaluate("""() => {
+                    const main = document.querySelector('.operation-summary').getBoundingClientRect();
+                    const list = document.querySelector('.operation-queue').getBoundingClientRect();
+                    return main.bottom <= list.top && Math.abs(main.left - list.left) < 2 &&
+                        Math.abs(main.width - list.width) < 2;
+                }""")
+            page.locator('.operation-summary').wait_for()
+            verify_vertical_operation()
             page.get_by_role('button',name='Iniciar envio',exact=True).click()
             page.wait_for_function("async(root)=>{const r=await fetch(root+'/distribution');return (await r.json()).items.some(j=>j.state==='simulated')}",arg='/api/v1/workspaces/'+tid,timeout=45000)
             page.reload()
@@ -109,6 +128,10 @@ def main():
             expect(page.get_by_role('button',name='Editar preferências',exact=True)).to_be_visible()
             expect(page.get_by_role('button',name='Iniciar automação',exact=True)).to_be_visible()
             expect(page.get_by_role('heading',name='Atividade automática')).to_be_visible()
+            for width in (1440,390):
+                page.set_viewport_size({'width':width,'height':900})
+                verify_vertical_operation()
+            page.set_viewport_size({'width':1440,'height':900})
             expect(page.get_by_text('Produto corrigido no próprio fluxo',exact=True)).to_have_count(0)
             page.goto(BASE+'/app?area=integrations')
             expect(page.get_by_role('button',name='Conectar WhatsApp',exact=True)).to_be_visible()

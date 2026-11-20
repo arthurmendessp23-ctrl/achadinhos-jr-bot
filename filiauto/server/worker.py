@@ -43,7 +43,9 @@ def main():
     notifications = Notifications(operations)
     automation_thread = None
     def run_automation():
-        try:Automations(operations).tick()
+        try:
+            Automations(operations).tick()
+            Scout(operations).tick()
         except (GoogleAPICallError,ValueError,AccessDenied,sqlite3.Error):
             print('Automação aguardando recuperação ou revisão; nenhum transporte real disponível.',flush=True)
     while not stopped.is_set():
@@ -59,12 +61,13 @@ def main():
             Imports(operations).tick()
             Migration(operations).tick()
             results.work()
-            Distribution(operations,transport=web_runner.dispatch if web_runner else None).tick()
+            distribution=Distribution(operations,transport=web_runner.dispatch if web_runner else None)
+            distribution.tick_group_release()
+            distribution.tick()
             PrivateBot(operations).tick()
             if time.monotonic() >= next_background:
                 Billing(platform).tick()
                 notifications.tick()
-                Scout(operations).tick()
                 if automation_thread is None or not automation_thread.is_alive():
                     automation_thread=threading.Thread(target=run_automation,daemon=True)
                     automation_thread.start()

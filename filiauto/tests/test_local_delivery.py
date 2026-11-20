@@ -43,6 +43,46 @@ class LocalDeliveryTest(unittest.TestCase):
         self.service().ref(uid,self.ta,conn['id']).update({'observedAt':now()-timedelta(minutes=2)})
         with self.assertRaises(ValueError):authorize(self.operations,uid,self.ta,destination)
 
+    def test_manual_batch_preparation_is_durable_and_pause_does_not_publish(self):
+        from server.groups import OperationInput
+        uid,_,group,_=self.fixture()
+        did=group['id']
+        groups=Groups(self.operations)
+        transport=Mock(return_value={'id':'fixture','state':'sent','transport_accepted':True,'real_delivery':False})
+        dist=Distribution(self.operations,transport=transport)
+        for index in range(10):
+            offer=self.operations.save_draft(uid,self.ta,models.Draft(
+                name='Oferta do lote '+str(index),price_cents=1990,
+                url='https://shopee.com.br/product/1/'+str(index+10),niche='Casa'))
+            dist.enqueue(uid,self.ta,models.DistributionRequest(
+                offer_id=offer['id'],destination_id=did,require_review=True,stage_only=True))
+            if index==0:
+                self.repo.db.collection('tenants').document(self.ta).collection('offers').document(offer['id']).delete()
+        request=OperationInput(mode='manual',expected_revision=group['revision'],request_key='e'*32)
+        began=groups.operate(uid,self.ta,did,request,deferred=True)
+        self.assertTrue(began['preparing'])
+        self.assertTrue(groups.operate(uid,self.ta,did,request,deferred=True)['preparing'])
+        self.assertEqual(dist.schedule(uid,self.ta,did,'manual')['status'],'preparing')
+        self.assertTrue(dist.tick_group_release(tenant_id=self.ta))
+        dist.tick(tenant_id=self.ta,actor=uid)
+        transport.assert_not_called()
+        stopped=groups.operate(uid,self.ta,did,OperationInput(mode='stopped',expected_revision=began['revision']),deferred=True)
+        self.assertTrue(dist.tick_group_release(tenant_id=self.ta))
+        self.assertEqual(dist.schedule(uid,self.ta,did,'manual')['status'],'paused')
+        transport.assert_not_called()
+        resumed=OperationInput(mode='manual',expected_revision=stopped['revision'],request_key='f'*32)
+        groups.operate(uid,self.ta,did,resumed,deferred=True)
+        self.assertTrue(dist.tick_group_release(tenant_id=self.ta))
+        dist=Distribution(self.operations,transport=transport)
+        self.assertTrue(dist.tick_group_release(tenant_id=self.ta))
+        slots=dist.schedule(uid,self.ta,did,'manual')['slots']
+        self.assertEqual(len(slots),9)
+        first=next(iter(slots))
+        self.assertEqual(dist.expedite(uid,self.ta,first)['state'],'pending')
+        dist.tick(tenant_id=self.ta,actor=uid)
+        self.assertEqual(dist.job(uid,self.ta,first)['state'],'sent')
+        transport.assert_called_once()
+
     def test_group_queue_mode_promotes_only_explicitly_staged_jobs(self):
         from server.automations import Automations
         from server.repository import key
@@ -104,15 +144,18 @@ class LocalDeliveryTest(unittest.TestCase):
         from unittest.mock import patch
         from uuid import uuid4
         from server.automations import Automations
+        from server.groups import OperationInput
         from server.repository import key
         from server.scout import candidate
         from tests.test_scout import node
 
         uid, _, group, _ = self.fixture()
         self.operations.save_integration(uid,self.ta,models.Integration(provider='shopee',app_id='fixture',secret='simulated-only'))
-        config = GroupInput(**{**group['groupConfig'],'offer_mode':'scout','enabled':True,
+        config = GroupInput(**{**group['groupConfig'],'offer_mode':'separate','enabled':False,
                                'minimum_rate_percent':5,'order':'sales','expected_revision':group['revision']})
-        Groups(self.operations).save(uid,self.ta,config,group['id'])
+        groups=Groups(self.operations)
+        configured=groups.save(uid,self.ta,config,group['id'])
+        groups.operate(uid,self.ta,group['id'],OperationInput(mode='automated',expected_revision=configured['revision']))
         nodes = [node(12,sales=10),node(13,sales=50),node(14,sales=900,commissionRate='0.01')]
 
         def lookup(_uid,_tid,url,*,catalogue_url,include_photo=True):
@@ -128,6 +171,7 @@ class LocalDeliveryTest(unittest.TestCase):
             process = Automations(self.operations).run(uid,self.ta,aid)
         tasks = Distribution(self.operations).page(uid,self.ta,destination_id=group['id'])['items']
         self.assertEqual(process['queued'],2)
+        self.assertEqual(process['matched'],2)
         ordered = sorted(tasks,key=lambda job:-job['priority'])
         self.assertEqual([job['snapshot']['sales'] for job in ordered],[50,10])
         tenant=self.repo.db.collection('tenants').document(self.ta)

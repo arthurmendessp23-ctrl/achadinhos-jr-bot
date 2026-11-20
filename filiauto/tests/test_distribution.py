@@ -1,5 +1,6 @@
 """Durable sandbox queue: receipts are simulated and never real deliveries."""
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 from unittest.mock import patch
@@ -7,7 +8,7 @@ import unittest
 from tests import test_platform as helpers
 from server import models
 from server.destinations import Destinations
-from server.distribution import Distribution
+from server.distribution import Distribution, forecast_slot
 from server.repository import AccessDenied,now
 
 
@@ -26,6 +27,15 @@ class DistributionTest(unittest.TestCase):
         return dest['id'],oid
     def enqueue(self,did,oid,**kw):return self.service().enqueue(self.a['localId'],self.ta,models.DistributionRequest(offer_id=oid,destination_id=did,**kw))
     def enable(self):self.service().set_control(self.a['localId'],self.ta,False)
+
+    def test_forecast_respects_local_midnight_and_overnight_window(self):
+        zone=ZoneInfo('America/Sao_Paulo')
+        start=datetime(2026,11,21,2,50,tzinfo=timezone.utc)
+        rules={'windows':[{'weekdays':[4],'start':'22:00','end':'02:00'}],'daily_limit':1}
+        used=lambda day: int(day=='2026-11-20')
+        slot=forecast_slot(start,start+timedelta(hours=3),rules,zone,used)
+        self.assertEqual(slot,datetime(2026,11,21,3,0,tzinfo=timezone.utc))
+        self.assertIsNone(forecast_slot(start,start+timedelta(minutes=5),rules,zone,used))
     def test_forecast_expedite_and_receipt_recalculate_without_concurrent_send(self):
         uid=self.a['localId']
         did,oid=self.fixture()

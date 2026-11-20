@@ -1,8 +1,15 @@
-.landing-premium .landing-showcase-hero { position: relative; isolation: isolate; max-width: 1240px; padding-inline: clamp(14px, 4vw, 56px); }
+.landing-premium { --landing-width: 1120px; --landing-gutter: clamp(16px,4vw,42px); font-family: Inter,system-ui,sans-serif; }
+.landing-premium :is(.landing-header,.landing-footer,.landing-showcase-hero,.landing-features,.landing-plans) {
+  width: min(var(--landing-width),calc(100% - 2 * var(--landing-gutter)));
+  max-width: none;
+  margin-inline: auto;
+}
+.landing-premium .landing-showcase-hero { position: relative; isolation: isolate; overflow: visible; padding-inline: 0; }
+.landing-premium .landing-glow { overflow: hidden; inset-inline: 0; }
 .landing-showcase-hero .landing-glow { background: radial-gradient(ellipse at 52% 38%, #6b3c9e66, transparent 60%); }
 .landing-showcase-hero::before { content: ''; position: absolute; z-index: -1; inset: 0 0 22%; pointer-events: none; background: repeating-linear-gradient(135deg, transparent 0 75px, #d1a8ff11 76px 77px, transparent 78px 140px); mask-image: radial-gradient(ellipse, black, transparent 74%); }
 .landing-premium .landing-showcase-hero h1 { max-width: 1000px; margin-inline: auto; font-size: clamp(2.65rem, 6.25vw, 5.45rem); line-height: 1.03; letter-spacing: -.06em; text-wrap: balance; }
-.landing-showcase { position: relative; width: min(100%, 1000px); margin: clamp(35px, 6vw, 65px) auto 0; text-align: left; overflow: hidden; border: 1px solid #715694; border-radius: 19px; background: #15121c; box-shadow: 0 26px 90px #3e176a55; }
+.landing-showcase { position: relative; width: 100%; margin: clamp(35px, 6vw, 65px) auto 0; text-align: left; overflow: hidden; border: 1px solid #715694; border-radius: 18px; background: #15121c; box-shadow: 0 26px 90px #3e176a55; }
 .showcase-chrome { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 14px 18px; border-bottom: 1px solid #32263f; color: #f2eafb; }
 .showcase-chrome span { display: flex; align-items: center; gap: 9px; font-weight: 640; }
 .showcase-chrome small { color: #d1b9f3; }
@@ -28,6 +35,8 @@
 .feature-preview img { height: 63px; width: 72px; object-fit: contain; background: #f3effa; border-radius: 8px; }
 .feature-preview strong { color: #dbbaff; }
 .landing-premium .pricing-card li { font-size: .94rem; }
+.landing-premium :is(button,a,input,select):focus-visible { outline: 2px solid #dac1ff; outline-offset: 3px; }
+.landing-premium :is(button,input,select) { font-family: inherit; }
 @keyframes showcase-enter { from { opacity: .5; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 @media (max-width: 660px) {
   .showcase-layout { grid-template-columns: 1fr; }

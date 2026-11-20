@@ -1,3 +1,9 @@
+## Landing centralizada, lote persistente e diagnóstico de operação (20/11/2026)
+
+- Diagnóstico local somente de agregados. O grupo com 140 candidatos acumulados tinha zero na revisão atual, rotina automática desativada, modo manual, aprovação prévia ativa e WhatsApp conectando no momento da consulta. A fila tinha quatro tarefas manuais em revisão e 14 tarefas em revisão sem origem registrada. Essas tarefas antigas exigem revisão. A interface oferece Reler link pelo Histórico para preparar uma nova oferta manual.
+- A página de operação libera a requisição de início assim que o comando é persistido. O worker prepara até oito tarefas por etapa, retoma pelo cursor, interrompe lotes de modos substituídos e preserva tarefas em espera quando a conexão cai. A confirmação do transporte ancora o próximo intervalo. A previsão usa até 500 tarefas, janelas, fuso e limite diário. O worker revalida ofertas Shopee antigas nos modos gerenciados.
+- Garimpo em background, início da automação com preferências salvas, bloqueios explícitos e contagem da rodada atual. A landing e as telas operacionais foram alinhadas em desktop e celular. Nenhuma publicação externa foi acionada durante os testes.
+
 ## Navegação interna, Garimpo e previsão de envios (20/11/2026)
 
 - Consulta somente de agregados no emulador: 140 candidatos acumulados, zero vinculados à revisão atual do perfil, rotina desligada e aprovação ligada. O registro anterior informa uma rejeição em uma rodada sem tarefas, sem preservar o motivo individual. O processamento recupera candidatos recentes do mesmo nicho, revalida os filtros e consulta o produto pelo endereço canônico do catálogo. Preserva o link de afiliado, evita alterar produtos que já estão na fila e respeita aprovações já configuradas. O worker reconfirma preço e condições de ofertas automáticas antigas antes da publicação.

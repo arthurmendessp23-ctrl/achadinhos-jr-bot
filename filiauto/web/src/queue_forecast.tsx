@@ -13,6 +13,7 @@ export type Schedule = {
 
 const states: Record<string,string> = {
   paused: 'Envio pausado',
+  preparing: 'Preparando a fila deste grupo…',
   disconnected: 'WhatsApp desconectado ou envio sem autorização',
   sending: 'Enviando oferta…',
   waiting_transport: 'Aguardando liberação da tentativa anterior',
@@ -46,7 +47,7 @@ export function QueueForecast({schedule, offset}:{schedule:Schedule;offset:numbe
     .map(value=>String(value).padStart(2,'0')).join(':')
   return <div className="queue-forecast">
     {remaining>0 ? <>
-      <span>Próxima oferta prevista em</span>
+      <span>Enviando próxima oferta em</span>
       <strong role="timer">{display}</strong>
       <progress aria-label="Intervalo até a próxima oferta" max={schedule.interval_minutes*60}
         value={Math.max(0,schedule.interval_minutes*60-remaining)}/>

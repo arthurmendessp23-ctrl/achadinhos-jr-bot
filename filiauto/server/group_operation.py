@@ -21,6 +21,10 @@ def visible_mode(db, tid, did, group, tx=None):
     if current != 'manual' or not run:
         return current
     command = db.collection('tenants').document(tid).collection('queueCommands').document(run).get(transaction=tx).to_dict()
+    if command and command.get('deferred') and command.get('state') in {'queued','selected'}:
+        return current
+    if command and command.get('state')=='aborted':
+        return 'stopped'
     if not command or command.get('state') != 'complete':
         started=group.get('operationStartedAt')
         if not started or started > now()-timedelta(minutes=2):

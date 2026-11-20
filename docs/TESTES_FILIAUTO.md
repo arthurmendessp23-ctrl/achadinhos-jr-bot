@@ -1,3 +1,9 @@
+## Operação vertical, lote e alinhamento da landing (20/11/2026)
+
+- 28 testes de fila, transporte local simulado, automações e segurança passaram em Docker. As verificações finais cobriram lote persistente com uma oferta removida, pausa antes do despacho, retomada, Enviar agora, ativação com critérios salvos e previsão após meia-noite em uma janela noturna. Total de 29 testes distintos.
+- Chrome em 1440 e 390 px conferiu a centralização e a largura da landing, o empilhamento da operação e a jornada de leitura, edição, preparação e envio simulado. Build TypeScript/Vite aprovado e quatro serviços saudáveis.
+- Catálogo e transporte usaram dados de teste. Nenhuma publicação externa foi realizada.
+
 ## Navegação interna, previsão e identidade de grupos (20/11/2026)
 
 - Docker e emuladores: 41 testes dirigidos na primeira rodada. Revalidação passou para transporte local simulado, exclusividade entre modos, reaproveitamento dos candidatos, preço vencido, antecipação sob concorrência e recálculo do intervalo após o aceite. Os seis testes de WhatsApp Web tiveram resultado aprovado após reexecução direcionada para alinhar asserções às respostas de privacidade da aplicação (`no-store` e 404 entre operações).

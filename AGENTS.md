@@ -8,6 +8,8 @@ Ofertas manuais e Automação usam a mesma infraestrutura de fila e mantêm flux
 
 - `NavigationCards` é o componente das navegações internas operacionais. Preserve a sidebar e os estados acessíveis de seleção.
 - A previsão da fila vem de `distribution/schedule` e usa o fuso do grupo. `expedite` só antecipa a ordem de trabalho. Claim e IPC revalidam autorização, janela, intervalo, limites e modo. A reserva `settings/dispatch` é exclusiva por grupo e avança `confirmedAt` somente após aceite do transporte ou simulação concluída. Aceite no aparelho não comprova entrega.
+- O início de lotes finitos grava `queueCommands` junto com o modo do grupo. O worker libera tarefas em etapas de oito com cursor durável. O despacho aguarda a conclusão do lote e revalida seu vínculo com o grupo. A pausa invalida a preparação anterior. A fila operacional calcula até 500 previsões dentro do horizonte de validade.
+- A atividade da Automação conta os produtos que passaram pelos filtros na última rodada. Próxima busca e horário de publicação são eventos distintos. Consultas do Garimpo acontecem na thread de automação e não ocupam o loop principal do worker.
 - O Garimpo automático reaproveita candidatos recentes do mesmo nicho sob critérios atuais e usa IDs canônicos da Shopee para confirmar o produto preservando o link de afiliado. Guarde preços/condições originais até verificar a manutenção dos dados comerciais. Preserve a escolha de aprovação do cliente.
 - URLs de fotos de grupos são privativas e cifradas com o inventário. O avatar autenticado usa CDN permitida, miniatura e cache separado por operação. Use iniciais na ausência de fotografia, sem expor a URL do provedor.
 

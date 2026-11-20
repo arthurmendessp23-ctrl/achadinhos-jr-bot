@@ -1,3 +1,7 @@
+## Landing centralizada e operação em fluxo vertical (20/11/2026)
+
+Landing usa a mesma largura e alinhamento para cabeçalho, demonstração, funcionalidades e planos. Automação e Ofertas manuais empilham controles e fila. O início manual registra um lote durável e o worker prepara em etapas, com pausa, retomada e previsão para até 500 tarefas. A atividade automática indica os produtos da rodada, fila e bloqueios. O diagnóstico do grupo com 140 candidatos está em PROGRESSO. Veja TESTES para a validação em emuladores.
+
 ## Navegação interna e acompanhamento da fila (20/11/2026)
 
 Cards responsivos nas três áreas de Ofertas manuais e nas navegações equivalentes de Configurações e Integrações. Fila com previsão do servidor, contagem regressiva e antecipação via worker nos dois fluxos. Garimpo em linhas, Meus grupos com identidade privada e landing com demonstração integrada. Consulte PROGRESSO para o diagnóstico dos 140 candidatos e TESTES para as evidências. A validação local não comprova envio real nem consulta de foto em conta pareada.
