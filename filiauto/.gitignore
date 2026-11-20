@@ -1,0 +1,10 @@
+runtime-secrets/
+docker/production.local.env
+
+backups/
+test-output/
+*.sqlite*
+.env
+.env.*
+.wwebjs_auth/
+.wwebjs_cache/

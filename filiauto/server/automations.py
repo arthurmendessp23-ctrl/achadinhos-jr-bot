@@ -1,0 +1,206 @@
+"""Opt-in preparation schedules, restricted to the local simulation channel."""
+from datetime import timedelta
+import secrets
+from google.cloud import firestore
+from . import models
+from .distribution import Distribution
+from .local_delivery import allowed
+from .destinations import Destinations
+from .scout import Scout,explain
+from .presentation import normalized
+from .operations import identifier
+from .repository import now,key,AccessDenied
+
+
+class Automations:
+    def __init__(self,op):self.op=op;self.p=op.platform;self.db=self.p.db;self.queue=Distribution(op)
+    def tenant(self,uid,tid,write=False,owner=False,tx=None):
+        self.p.require(uid,tid,'automations',write=write,owner=owner,tx=tx)
+        return self.db.collection('tenants').document(tid)
+    def get(self,uid,tid,aid,tx=None):
+        value=self.tenant(uid,tid,tx=tx).collection('automations').document(identifier(aid)).get(transaction=tx).to_dict()
+        if not value:raise AccessDenied
+        return value
+    def save(self,uid,tid,data,aid=None):
+        tenant=self.tenant(uid,tid,True,True)
+        aid=identifier(aid) if aid else secrets.token_hex(16)
+        ref=tenant.collection('automations').document(aid)
+        schedule=self.db.collection('automationSchedules').document(key(tid+':'+aid))
+        if data.enabled and not data.consent:raise ValueError('Confirme a autorização para preparar ofertas automaticamente no simulador.')
+        if data.minimum_cents>data.maximum_cents:raise ValueError('Preço mínimo maior que o máximo.')
+        if data.source=='scout' and not data.scout_profile_id:raise ValueError('Escolha o perfil de garimpo.')
+        @firestore.transactional
+        def save(tx):
+            self.tenant(uid,tid,True,True,tx)
+            previous=ref.get(transaction=tx).to_dict()
+            count=tenant.collection('automations').count().get(transaction=tx)[0][0].value
+            if not previous and count>=min(100,self.p.features(tid,tx)['limits'].get('automations',20)):raise ValueError('Limite de automações atingido.')
+            for did in set(data.destination_ids):
+                dest=Destinations(self.op).get(uid,tid,identifier(did),tx)
+                if data.enabled and (not allowed(self.op,uid,tid,dest,tx) or dest['status']!='active'):raise ValueError('Ative somente com um grupo conectado e envios locais autorizados, ou um destino demonstrativo ativo.')
+            if data.scout_profile_id:Scout(self.op).profile(uid,tid,data.scout_profile_id,tx)
+            value={**data.model_dump(),'actor':uid,'revision':secrets.token_hex(16),'updatedAt':now()}
+            tx.set(ref,value)
+            tx.set(schedule,{'tenantId':tid,'actor':uid,'automationId':aid,'enabled':data.enabled,'dueAt':now(),
+                'revision':value['revision'],'fence':secrets.token_hex(16),'cursor':None})
+            tx.create(tenant.collection('audit').document(),{'actor':uid,'action':'automation.saved.sandbox','resource':aid,'at':now()})
+            return {'id':aid,**value}
+        return save(self.db.transaction())
+    def page(self,uid,tid,before=''):
+        col=self.tenant(uid,tid).collection('automations');query=col.order_by('name').order_by('__name__')
+        if before:
+            cursor=col.document(identifier(before)).get()
+            if not cursor.exists:raise AccessDenied
+            query=query.start_after(cursor)
+        rows=list(query.limit(21).stream())
+        return {'items':[{'id':r.id,**r.to_dict()} for r in rows[:20]],'next_cursor':rows[19].id if len(rows)>20 else None}
+    def run(self,uid,tid,aid):
+        self.p.actor_active(uid)
+        tenant=self.tenant(uid,tid,True,True)
+        config=self.get(uid,tid,aid)
+        if not config['enabled'] or not config['consent']:raise ValueError('Ative e autorize a automação antes de executar.')
+        if self.queue.control(uid,tid).get('paused',True):raise ValueError('A operação está com todas as automações de distribuição pausadas. Retome na Fila de teste.')
+        schedule=self.db.collection('automationSchedules').document(key(tid+':'+aid));fence=secrets.token_hex(16)
+        @firestore.transactional
+        def claim(tx):
+            self.tenant(uid,tid,True,True,tx)
+            current=self.get(uid,tid,aid,tx)
+            state=schedule.get(transaction=tx).to_dict() or {}
+            control=tenant.collection('settings').document('distribution').get(transaction=tx).to_dict() or {'paused':True}
+            if not current['enabled'] or not current['consent'] or current['revision']!=config['revision'] or control.get('paused',True):raise ValueError('Automação ou consentimento alterado. Revise a configuração.')
+            if state.get('leaseUntil',now())>now():raise ValueError('A automação já está em execução.')
+            usage=tenant.collection('usage').document('automation-'+now().strftime('%Y-%m-%d'))
+            day=usage.get(transaction=tx).to_dict() or {}
+            if day.get('runs',0)>=self.p.features(tid,tx)['limits'].get('automation_runs_day',100):raise ValueError('Orçamento diário de execuções atingido.')
+            tx.set(usage,{**day,'runs':day.get('runs',0)+1})
+            tx.set(schedule,{**state,'fence':fence,'leaseUntil':now()+timedelta(minutes=5),'dueAt':now()+timedelta(minutes=config['interval_minutes'])})
+            return state.get('cursor')
+        cursor=claim(self.db.transaction())
+        def guard(tx):
+            self.tenant(uid,tid,True,True,tx)
+            current=self.get(uid,tid,aid,tx)
+            state=schedule.get(transaction=tx).to_dict() or {}
+            control=tenant.collection('settings').document('distribution').get(transaction=tx).to_dict() or {'paused':True}
+            if not current['enabled'] or current['revision']!=config['revision'] or state.get('fence')!=fence or control.get('paused',True):raise ValueError('Automação pausada ou alterada durante a execução.')
+        result={'at':now(),'automationId':aid,'actor':uid,'queued':0,'duplicates':0,'rejected':0,'errors':0,'attempted':0,'simulated':True,'real_delivery':False}
+        consumed=None
+        try:
+            if config.get('queueOnly'):
+                if not config['require_review']:
+                    result['queued']=self.queue.promote_group_queue(uid,tid,config['destination_ids'][0],aid,guard,config['max_per_run'])
+                query=None
+            elif config['source']=='scout':
+                if config.get('collectOnRun',True):Scout(self.op).search(uid,tid,config['scout_profile_id'],automatic=True)
+                collection=tenant.collection('scoutCandidates')
+                query=collection.where(filter=firestore.FieldFilter('profileId','==',config['scout_profile_id'])).order_by('foundAt',direction='DESCENDING').order_by('__name__')
+                if config.get('rankedSelection'):
+                    profile=Scout(self.op).profile(uid,tid,config['scout_profile_id'])
+                    query=collection.where(filter=firestore.FieldFilter('profileId','==',config['scout_profile_id'])).where(
+                        filter=firestore.FieldFilter('profileRevision','==',profile['revision'])).order_by('rankScore',direction='DESCENDING').order_by('__name__')
+            else:
+                collection=tenant.collection('offers')
+                query=collection.where(filter=firestore.FieldFilter('status','==','draft')).order_by('updatedAt',direction='DESCENDING').order_by('__name__')
+            if query is not None and cursor:
+                snap=collection.document(cursor['id'] if isinstance(cursor,dict) else cursor).get()
+                if snap.exists:query=query.start_at(snap) if isinstance(cursor,dict) and (cursor.get('offset') or cursor.get('resume')) else query.start_after(snap)
+            rows=list(query.limit(50).stream()) if query is not None else []
+            model=models.Automation(**{k:config[k] for k in models.Automation.model_fields if k in config})
+            for row in rows:
+                self.p.actor_active(uid)
+                consumed={'id':row.id,'offset':0};item=row.to_dict()
+                _,failed=explain(item,model)
+                if failed or (config['niches'] and normalized(item.get('niche','')) not in {normalized(n) for n in config['niches']}):result['rejected']+=1;continue
+                if config['source']=='scout':
+                    # Preparing a draft is allowed by this explicit automation consent;
+                    # final simulation still waits for review when configured.
+                    @firestore.transactional
+                    def validate(tx):guard(tx)
+                    validate(self.db.transaction())
+                    approval=Scout(self.op).approve(uid,tid,[row.id],guard=guard,refresh=config.get('rankedSelection',False))['results'][0]
+                    if approval['status']=='error':result['errors']+=1;continue
+                    oid=approval['offer_id']
+                else:oid=row.id
+                destination_ids=list(dict.fromkeys(config['destination_ids']))
+                offset=cursor.get('offset',0) if isinstance(cursor,dict) and cursor.get('id')==row.id else 0
+                exhausted=False
+                for index,did in enumerate(destination_ids[offset:],start=offset):
+                    usage=tenant.collection('usage').document('automation-'+now().strftime('%Y-%m-%d'))
+                    @firestore.transactional
+                    def reserve(tx):
+                        guard(tx)
+                        day=usage.get(transaction=tx).to_dict() or {};counts=day.get('tasks',{})
+                        if counts.get(aid,0)>=config['daily_tasks']:return False
+                        counts[aid]=counts.get(aid,0)+1;tx.set(usage,{**day,'tasks':counts});return True
+                    if not reserve(self.db.transaction()):
+                        consumed={'id':row.id,'offset':index,'resume':True};exhausted=True;break
+                    result['attempted']+=1
+                    try:
+                        priority = 101 - result['attempted'] if config.get('rankedSelection') else config['priority']
+                        task=self.queue.enqueue(uid,tid,models.DistributionRequest(offer_id=oid,destination_id=did,require_review=config['require_review'],
+                            art=config['art'],send_photo=config.get('sendPhoto',False),format=config['format'],priority=max(0,priority)),guard=guard,automation_id=aid)
+                        if task.get('createdAt',now())<result['at']:result['duplicates']+=1
+                        else:result['queued']+=1
+                    except ValueError:result['errors']+=1
+                    if result['attempted']>=config['max_per_run']:
+                        consumed={'id':row.id,'offset':index+1 if index+1<len(destination_ids) else 0};break
+                if exhausted or result['attempted']>=config['max_per_run']:break
+            if len(rows)<50 and consumed and consumed['id']==(rows[-1].id if rows else None) and consumed['offset']==0 and not consumed.get('resume'):consumed=None
+        except (ValueError,AccessDenied):result['errors']+=1
+        @firestore.transactional
+        def finish(tx):
+            state=schedule.get(transaction=tx).to_dict() or {}
+            if state.get('fence')!=fence:return
+            tx.update(schedule,{'leaseUntil':now(),'lastAt':now(),'lastResult':result,'cursor':consumed})
+            tx.create(tenant.collection('automationRuns').document(secrets.token_hex(16)),result)
+        finish(self.db.transaction())
+        self.tenant(uid,tid)
+        return result
+    def request_run(self,uid,tid,aid):
+        self.tenant(uid,tid,True,True)
+        ref=self.db.collection('automationSchedules').document(key(tid+':'+identifier(aid)))
+        @firestore.transactional
+        def request(tx):
+            self.tenant(uid,tid,True,True,tx)
+            config=self.get(uid,tid,aid,tx)
+            state=ref.get(transaction=tx).to_dict() or {}
+            control=self.db.collection('tenants').document(tid).collection('settings').document('distribution').get(transaction=tx).to_dict() or {'paused':True}
+            if not config['enabled'] or not config['consent'] or control.get('paused',True):raise ValueError('Ative a automação, autorize a preparação e retome o simulador antes de executar.')
+            if state.get('leaseUntil',now())>now():raise ValueError('Automação em execução. Aguarde o resultado.')
+            tx.update(ref,{'dueAt':now()})
+        request(self.db.transaction());return {'status':'queued','simulated':True,'real_delivery':False}
+    def tick(self):
+        rows=self.db.collection('automationSchedules').where(filter=firestore.FieldFilter('enabled','==',True)).where(
+            filter=firestore.FieldFilter('dueAt','<=',now())).order_by('dueAt').limit(1).get()
+        if not rows:return False
+        ref=rows[0].reference;value=rows[0].to_dict()
+        try:self.run(value['actor'],value['tenantId'],value['automationId'])
+        except (ValueError,AccessDenied):
+            @firestore.transactional
+            def defer(tx):
+                current=ref.get(transaction=tx).to_dict() or {}
+                if current.get('revision')==value['revision']:tx.update(ref,{'dueAt':now()+timedelta(minutes=15),'lastStatus':'paused_or_access_or_budget_pending'})
+            defer(self.db.transaction())
+        return True
+
+
+def install(app,current_session):
+    from fastapi import Depends
+    def service():return Automations(app.state.operations)
+    @app.get('/api/v1/workspaces/{tid}/automations')
+    def page(tid:str,before:str='',session=Depends(current_session)):return service().page(session['uid'],tid,before)
+    @app.post('/api/v1/workspaces/{tid}/automations')
+    def create(tid:str,data:models.Automation,session=Depends(current_session)):return service().save(session['uid'],tid,data)
+    @app.put('/api/v1/workspaces/{tid}/automations/{aid}')
+    def save(tid:str,aid:str,data:models.Automation,session=Depends(current_session)):return service().save(session['uid'],tid,data,aid)
+    @app.post('/api/v1/workspaces/{tid}/automations/{aid}/run')
+    def run(tid:str,aid:str,session=Depends(current_session)):return service().request_run(session['uid'],tid,aid)
+    @app.get('/api/v1/workspaces/{tid}/automations/{aid}/history')
+    def history(tid:str,aid:str,before:str='',session=Depends(current_session)):
+        s=service();s.get(session['uid'],tid,aid);col=s.tenant(session['uid'],tid).collection('automationRuns')
+        query=col.where(filter=firestore.FieldFilter('automationId','==',aid)).order_by('at',direction='DESCENDING').order_by('__name__')
+        if before:
+            cursor=col.document(identifier(before)).get()
+            if not cursor.exists or cursor.to_dict()['automationId']!=aid:raise AccessDenied
+            query=query.start_after(cursor)
+        rows=list(query.limit(21).stream())
+        return {'items':[{'id':r.id,**r.to_dict()} for r in rows[:20]],'next_cursor':rows[19].id if len(rows)>20 else None}

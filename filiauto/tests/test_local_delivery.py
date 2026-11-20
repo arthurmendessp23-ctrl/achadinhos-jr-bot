@@ -1,0 +1,183 @@
+"""Canonical queue + mocked transport. No external WhatsApp messages."""
+from unittest.mock import Mock
+from datetime import timedelta
+import unittest
+from tests import test_web_whatsapp as web_harness
+from server import models
+from server.groups import Groups, GroupInput
+from server.distribution import Distribution
+from server.local_delivery import prepare, authorize
+from server.repository import AccessDenied, now
+
+
+class LocalDeliveryTest(unittest.TestCase):
+    setUpClass=classmethod(web_harness.WebWhatsAppTest.setUpClass.__func__)
+    setUp=web_harness.WebWhatsAppTest.setUp
+    account=web_harness.WebWhatsAppTest.account;login=web_harness.WebWhatsAppTest.login;call=web_harness.WebWhatsAppTest.call;image=web_harness.WebWhatsAppTest.image
+    service=web_harness.WebWhatsAppTest.service;connect=web_harness.WebWhatsAppTest.connect;event=web_harness.WebWhatsAppTest.event
+
+    def tearDown(self):
+        from google.cloud import firestore
+        for row in self.repo.db.collection('automationSchedules').where(filter=firestore.FieldFilter('tenantId','==',self.ta)).stream():row.reference.update({'enabled':False})
+        web_harness.WebWhatsAppTest.tearDown(self)
+
+    def fixture(self, enabled=True):
+        uid=self.a['localId'];connection=self.connect()
+        self.event(connection,state='connected',number='+5500000000000',groups=[{'id':'123456789@g.us','name':'Fixture'}])
+        group=Groups(self.operations).save(uid,self.ta,GroupInput(connection_id=connection['id'],external_id='123456789@g.us',name='Fixture',niche='Casa',local_sending=enabled,consent=enabled,start='00:00',end='23:59',interval_minutes=1))
+        oid=self.operations.save_draft(uid,self.ta,models.Draft(name='Produto fixture',price_cents=1990,url='https://shopee.com.br/product/1/2',niche='Casa'))['id']
+        return uid,connection,group,oid
+
+    def queue(self,group,oid,transport):
+        distribution=Distribution(self.operations,transport=transport)
+        job=distribution.enqueue(self.a['localId'],self.ta,models.DistributionRequest(offer_id=oid,destination_id=group['id'],require_review=False))
+        distribution.set_control(self.a['localId'],self.ta,False)
+        return distribution,job
+
+    def test_opt_in_and_tenant_bound_connection(self):
+        uid,conn,group,oid=self.fixture(False)
+        with self.assertRaises(ValueError):self.queue(group,oid,Mock())
+        destination=self.repo.db.collection('tenants').document(self.ta).collection('destinations').document(group['id']).get().to_dict()
+        destination['groupConfig'].update(local_sending=True,consent=True)
+        with self.assertRaises(AccessDenied):authorize(self.operations,self.b['localId'],self.tb,destination)
+        self.service().ref(uid,self.ta,conn['id']).update({'observedAt':now()-timedelta(minutes=2)})
+        with self.assertRaises(ValueError):authorize(self.operations,uid,self.ta,destination)
+
+    def test_group_queue_mode_promotes_only_explicitly_staged_jobs(self):
+        from server.automations import Automations
+        from server.repository import key
+        uid, _, group, oid = self.fixture()
+        queue = Distribution(self.operations)
+        self.operations.save_draft(uid,self.ta,models.Draft(name='Oferta sem grupo',price_cents=2990,niche='Casa'))
+        request = models.DistributionRequest(offer_id=oid,destination_id=group['id'],stage_only=True)
+        task = queue.enqueue(uid,self.ta,request)
+        config = GroupInput(**{**group['groupConfig'],'offer_mode':'queue','prepared':True,'expected_revision':group['revision']})
+        Groups(self.operations).save(uid,self.ta,config,group['id'])
+        aid = key('group-prepared:'+group['id'])[:32]
+        result = Automations(self.operations).run(uid,self.ta,aid)
+        self.assertEqual(result['queued'],1)
+        updated=queue.job(uid,self.ta,task['id'])
+        self.assertEqual(updated['state'],'pending')
+        self.assertEqual(updated['automationId'],aid)
+        self.assertEqual(len(queue.page(uid,self.ta,destination_id=group['id'])['items']),1)
+
+    def test_split_mode_preserves_manual_jobs_and_does_not_reset_scout(self):
+        from server.repository import key
+        uid, _, group, _ = self.fixture()
+        config = {**group['groupConfig'],'offer_mode':'separate','enabled':True,'collect':True,'expected_revision':group['revision']}
+        service=Groups(self.operations)
+        first=service.save(uid,self.ta,GroupInput(**config),group['id'])
+        queue=Distribution(self.operations)
+        oid=self.operations.save_draft(uid,self.ta,models.Draft(name='Manual',price_cents=1000),origin='manual_link')['id']
+        task=queue.enqueue(uid,self.ta,models.DistributionRequest(offer_id=oid,destination_id=group['id'],stage_only=True))
+        aid=key('group-automation:'+group['id'])[:32]
+        ref=self.repo.db.collection('tenants').document(self.ta).collection('automations').document(aid)
+        scout_revision=ref.get().to_dict()['revision']
+        manual={**first['groupConfig'],'prepared':True,'expected_revision':first['revision']}
+        second=service.save(uid,self.ta,GroupInput(**manual),group['id'])
+        self.assertEqual(scout_revision,ref.get().to_dict()['revision'])
+        self.assertTrue(second['groupConfig']['enabled'])
+        self.assertEqual(queue.page(uid,self.ta,destination_id=group['id'],workflow='automated')['items'],[])
+        self.assertEqual(queue.page(uid,self.ta,destination_id=group['id'],workflow='manual')['items'][0]['id'],task['id'])
+        auto_oid=self.operations.save_draft(uid,self.ta,models.Draft(name='Automática',price_cents=1000,niche='Casa'),origin='auto_scout')['id']
+        automatic=queue.enqueue(uid,self.ta,models.DistributionRequest(offer_id=auto_oid,destination_id=group['id']),automation_id=aid)
+        release=queue.release(uid,self.ta,models.QueueRelease(destination_id=group['id'],count=None,request_key='1'*32,workflow='manual'))
+        self.assertEqual([row['id'] for row in release['results']],[task['id']])
+        self.assertEqual(queue.job(uid,self.ta,automatic['id'])['state'],'review')
+
+    def test_scout_mode_filters_and_gives_preferred_product_queue_priority(self):
+        from unittest.mock import patch
+        from uuid import uuid4
+        from server.automations import Automations
+        from server.repository import key
+        from server.scout import candidate
+        from tests.test_scout import node
+
+        uid, _, group, _ = self.fixture()
+        self.operations.save_integration(uid,self.ta,models.Integration(provider='shopee',app_id='fixture',secret='simulated-only'))
+        config = GroupInput(**{**group['groupConfig'],'offer_mode':'scout','enabled':True,
+                               'minimum_rate_percent':5,'order':'sales','expected_revision':group['revision']})
+        Groups(self.operations).save(uid,self.ta,config,group['id'])
+        nodes = [node(12,sales=10),node(13,sales=50),node(14,sales=900,commissionRate='0.01')]
+
+        def lookup(_uid,_tid,url):
+            product = next(value for value in nodes if value['offerLink']==url)
+            snapshot = {**candidate(product),'source':'shopee','photo_asset':None,'verifiedAt':now()}
+            sid = uuid4().hex
+            self.repo.db.collection('tenants').document(self.ta).collection('productSnapshots').document(sid).set(snapshot)
+            return {**snapshot,'verification_id':sid}
+
+        aid = key('group-automation:'+group['id'])[:32]
+        with patch('server.shopee.search',return_value={'nodes':nodes,'has_next':False}), patch.object(self.operations,'lookup',side_effect=lookup):
+            process = Automations(self.operations).run(uid,self.ta,aid)
+        tasks = Distribution(self.operations).page(uid,self.ta,destination_id=group['id'])['items']
+        self.assertEqual(process['queued'],2)
+        ordered = sorted(tasks,key=lambda job:-job['priority'])
+        self.assertEqual([job['snapshot']['sales'] for job in ordered],[50,10])
+
+    def test_fenced_dispatch_receipt_and_no_duplicate(self):
+        uid,conn,group,oid=self.fixture();commands=[]
+        def transport(job):
+            commands.append(prepare(self.operations,job))
+            with self.assertRaises(ValueError):prepare(self.operations,job)
+            return {'state':'sent','real_delivery':False,'transport_accepted':True}
+        dist,job=self.queue(group,oid,transport)
+        dist.tick(tenant_id=self.ta,actor=uid)
+        stored=dist.job(uid,self.ta,job['id'])
+        self.assertEqual(stored['state'],'sent');self.assertFalse(stored['real_delivery'])
+        self.assertEqual(commands[0]['recipient'],'123456789@g.us')
+        self.assertIn('https://shopee.com.br/product/1/2',commands[0]['message'])
+        self.assertEqual(dist.action(uid,self.ta,job['id'],'cancel'),'sent')
+        dist.tick(tenant_id=self.ta,actor=uid);self.assertEqual(len(commands),1)
+
+    def test_revocation_between_claim_and_dispatch_and_uncertainty(self):
+        uid,conn,group,oid=self.fixture()
+        def transport(job):
+            ref=self.repo.db.collection('tenants').document(self.ta).collection('destinations').document(group['id'])
+            ref.update({'groupConfig.local_sending':False})
+            return prepare(self.operations,job)
+        dist,job=self.queue(group,oid,transport);dist.tick(tenant_id=self.ta,actor=uid)
+        self.assertEqual(dist.job(uid,self.ta,job['id'])['state'],'unknown')
+        with self.assertRaises(ValueError):dist.action(uid,self.ta,job['id'],'retry')
+
+    def test_pause_before_ipc_does_not_reserve_attempt(self):
+        uid,conn,group,oid=self.fixture()
+        def transport(job):
+            dist.set_control(uid,self.ta,True)
+            with self.assertRaises(ValueError):prepare(self.operations,job)
+            raise ValueError('Paused before transport')
+        dist,job=self.queue(group,oid,transport);dist.tick(tenant_id=self.ta,actor=uid)
+        self.assertNotIn('dispatchAttemptedAt',dist.job(uid,self.ta,job['id']))
+
+    def test_prepared_automation_creates_local_job_after_explicit_consent(self):
+        from server.automations import Automations
+        from server.repository import key
+        uid,conn,group,oid=self.fixture()
+        data=GroupInput(**{**group['groupConfig'],'prepared':True,'expected_revision':group['revision']})
+        Groups(self.operations).save(uid,self.ta,data,group['id'])
+        dist=Distribution(self.operations,transport=lambda job:({'state':'sent','real_delivery':False} if prepare(self.operations,job) else None))
+        dist.set_control(uid,self.ta,False)
+        aid=key('group-prepared:'+group['id'])[:32]
+        result=Automations(self.operations).run(uid,self.ta,aid)
+        self.assertEqual(result['queued'],1)
+        dist.tick(tenant_id=self.ta,actor=uid)
+        page=dist.page(uid,self.ta,destination_id=group['id'])
+        self.assertEqual(page['items'][0]['state'],'sent')
+        self.assertEqual(page['items'][0]['automationId'],aid)
+        # No schedule from this synthetic operation remains enabled.
+        self.repo.db.collection('automationSchedules').document(key(self.ta+':'+aid)).update({'enabled':False})
+
+    def test_pause_after_dispatch_acceptance_is_unknown_and_cannot_retry(self):
+        uid, _, group, oid = self.fixture()
+
+        def transport(job):
+            prepare(self.operations, job)
+            distribution.set_control(uid, self.ta, True)
+            return {'state': 'sent', 'real_delivery': False}
+
+        distribution, job = self.queue(group, oid, transport)
+        distribution.tick(tenant_id=self.ta, actor=uid)
+        self.assertEqual(distribution.job(uid, self.ta, job['id'])['state'], 'unknown')
+        self.assertEqual(distribution.action(uid, self.ta, job['id'], 'cancel'), 'unknown')
+        with self.assertRaises(ValueError):
+            distribution.action(uid, self.ta, job['id'], 'approve')

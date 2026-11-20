@@ -1,0 +1,56 @@
+"""Development-only dispatch authorization; consent is per group, never inferred."""
+from .repository import AccessDenied, now
+
+
+def authorize(op, uid, tid, destination, tx=None):
+    if op.platform.profile.name != 'development':
+        raise ValueError('Envio WhatsApp Web disponível somente no desenvolvimento local.')
+    config = destination.get('groupConfig', {})
+    if destination.get('channel') != 'whatsapp_group' or not config.get('local_sending') or not config.get('consent'):
+        raise ValueError('Autorize os envios locais nas configurações deste grupo.')
+    from .web_whatsapp import WebWhatsApp
+    service = WebWhatsApp(op)
+    cid = config.get('connection_id', '')
+    connection = service.ref(uid, tid, cid, tx).get(transaction=tx).to_dict() or {}
+    if connection.get('provider') != 'whatsapp_web':raise AccessDenied
+    state = service.view(tid, cid, connection, include_qr=True)
+    address = destination.get('address')
+    if state['status'] != 'connected' or not any(g['id'] == address for g in state['groups']):
+        raise ValueError('Reconecte o WhatsApp e atualize os grupos antes de enviar.')
+    if config.get('external_id') != address:raise AccessDenied
+    return {'key': tid + ':' + cid, 'revision': connection['revision'], 'recipient': address}
+
+
+def allowed(op, uid, tid, destination, tx=None):
+    if destination['channel'] == 'simulation':return True
+    try:authorize(op, uid, tid, destination, tx);return True
+    except (ValueError, AccessDenied):return False
+
+
+def prepare(op, job):
+    """Reserve exactly one IPC attempt after canonical revalidation, even across crashes."""
+    from google.cloud import firestore
+    from .distribution import Distribution
+    from .operations import identifier
+    distribution = Distribution(op)
+    uid, tid = job['actor'], job['tenantId']
+    op.platform.actor_active(uid)
+    ref = op.db.collection('distributionJobs').document(identifier(job['id']))
+    @firestore.transactional
+    def reserve(tx):
+        current = distribution.job(uid, tid, job['id'], True, tx)
+        if current.get('state') != 'running' or current.get('fence') != job['fence'] or current.get('dispatchAttemptedAt'):
+            raise ValueError('Tentativa já iniciada ou tarefa alterada; não repetir.')
+        distribution.automation_guard(uid, tid, current.get('automationId'), tx)
+        tenant = op.db.collection('tenants').document(tid)
+        dest = distribution.dest.get(uid, tid, current['destinationId'], tx)
+        connection = authorize(op, uid, tid, dest, tx)
+        control = tenant.collection('settings').document('distribution').get(transaction=tx).to_dict() or {}
+        manual = not current.get('automationId') and current.get('manualReleased') and control.get('manualOverride')
+        offer = tenant.collection('offers').document(current['offerId']).get(transaction=tx).to_dict() or {}
+        if (control.get('paused', True) and not manual) or (not current.get('automationId') and dest.get('manualPaused')) or not distribution.destination_matches(current,dest) or offer.get('updatedAt') != current['offerRevision'] or current['expiresAt'] <= now():
+            raise ValueError('Pausa, conteúdo ou autorização alterados antes do envio.')
+        if not distribution.dest.check(uid, tid, current['destinationId'], current['offerId'], tx=tx, workflow=current.get('workflow'))['rules_accepted']:raise AccessDenied
+        tx.update(ref, {'dispatchAttemptedAt': now()})
+        return {**connection, 'action': 'send', 'request_id': job['id'] + ':' + job['fence'], 'message': current['message']}
+    return reserve(op.db.transaction())

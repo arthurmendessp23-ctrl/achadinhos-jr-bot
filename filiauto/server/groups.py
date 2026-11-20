@@ -1,0 +1,223 @@
+"""Single, atomic customer configuration over existing internal group entities."""
+import secrets
+from typing import Literal
+from datetime import timedelta
+from fastapi import Depends
+from google.cloud import firestore
+from pydantic import Field
+from . import models
+from .repository import AccessDenied,key,now
+from .operations import identifier
+from .presentation import normalized
+
+
+class GroupInput(models.Command):
+    local_sending: bool = False
+    manual_interval_minutes: int | None = Field(default=None,ge=1,le=10080)
+    manual_start: str | None = Field(default=None,pattern=r'^([01][0-9]|2[0-3]):[0-5][0-9]$')
+    manual_end: str | None = Field(default=None,pattern=r'^([01][0-9]|2[0-3]):[0-5][0-9]$')
+    manual_daily_limit: int | None = Field(default=None,ge=1,le=10000)
+    offer_mode: Literal['manual','queue','scout','separate'] | None = None
+    minimum_rate_percent: float = Field(default=0,ge=0,le=100,allow_inf_nan=False)
+    minimum_discount_percent: float = Field(default=0,ge=0,le=100,allow_inf_nan=False)
+    order: models.ScoutOrder = 'relevance'
+    repeat_min_delta_cents: int | None = Field(default=None,ge=1,le=100000000)
+    repeat_min_delta_percent: float | None = Field(default=None,gt=0,le=100,allow_inf_nan=False)
+    connection_id:str
+    external_id:str
+    name:models.Text
+    niche:models.Text
+    interval_minutes:int=Field(default=30,ge=1,le=10080)
+    daily_limit:int=Field(default=10,ge=1,le=10000)
+    start:str=Field(default='08:00',pattern=r'^([01][0-9]|2[0-3]):[0-5][0-9]$')
+    end:str=Field(default='22:00',pattern=r'^([01][0-9]|2[0-3]):[0-5][0-9]$')
+    minimum_cents:int=Field(default=0,ge=0,le=100000000)
+    maximum_cents:int=Field(default=100000000,ge=1,le=100000000)
+    minimum_commission_cents:int=Field(default=0,ge=0,le=100000000)
+    message_template:str=Field(default=models.Destination(name='Padrão').message_template,max_length=2000)
+    image:bool=False
+    approval:bool=False
+    enabled:bool=False
+    collect:bool|None=None
+    prepared:bool=False
+    consent:bool=False
+    expected_revision:str|None=None
+
+
+class Groups:
+    def __init__(self,op):self.op=op;self.p=op.platform;self.db=op.db
+    def eligible(self,uid,tid,cid,tx=None):
+        from .private_bot import PrivateBot
+        self.p.require(uid,tid,'integrations',owner=True,tx=tx)
+        connection=PrivateBot(self.op).connection(uid,tid,cid,tx)
+        if connection['provider']=='whatsapp_web':
+            from .web_whatsapp import WebWhatsApp
+            state=WebWhatsApp(self.op).view(tid,cid,connection,include_qr=True)
+            return [{'id':g['id'],'name':g['name'],'simulated':False,'real_group':True} for g in state.get('groups',[])]
+        if connection['provider']!='simulation' or connection['status']!='connected_simulation':return []
+        return [{'id':'sandbox-offers','name':'Grupo demonstrativo local','simulated':True,'real_group':False}]
+    def save(self,uid,tid,data,did=None):
+        self.p.require(uid,tid,'destinations',owner=True,write=True)
+        if data.offer_mode is not None and data.offer_mode!='separate':
+            data = data.model_copy(update={
+                'enabled': data.offer_mode=='scout' and data.enabled,
+                'collect': data.offer_mode=='scout' and data.enabled,
+                'prepared': data.offer_mode=='queue' and data.prepared,
+            })
+        if data.start==data.end or data.minimum_cents>data.maximum_cents:raise ValueError('Revise os horários e a faixa de preço.')
+        collect=data.enabled if data.collect is None else data.collect
+        split=data.offer_mode=='separate'
+        if (data.enabled or collect or data.prepared or data.local_sending) and not data.consent:raise ValueError('Confirme a autorização das rotinas deste grupo.')
+        tenant=self.db.collection('tenants').document(tid)
+        binding=tenant.collection('groupBindings').document(key(data.connection_id+':'+data.external_id)[:32])
+        did=identifier(did) if did else key('group:'+data.connection_id+':'+data.external_id)[:32]
+        pid=key('group-scout:'+did)[:32];aid=key('group-automation:'+did)[:32];nid=key('group-niche:'+did)[:32]
+        library_id=key('group-prepared:'+did)[:32]
+        ref=tenant.collection('destinations').document(did);revision=secrets.token_hex(16)
+        @firestore.transactional
+        def save(tx):
+            self.p.require(uid,tid,'destinations',owner=True,write=True,tx=tx)
+            old=ref.get(transaction=tx).to_dict()
+            if old and old.get('status')=='archived':raise ValueError('Este grupo foi removido.')
+            previous=(old or {}).get('groupConfig') or {}
+            if split:
+                data_manual = {
+                    'manual_start': data.manual_start or previous.get('manual_start') or previous.get('start') or data.start,
+                    'manual_end': data.manual_end or previous.get('manual_end') or previous.get('end') or data.end,
+                    'manual_daily_limit': data.manual_daily_limit or previous.get('manual_daily_limit') or previous.get('daily_limit') or data.daily_limit,
+                }
+            else:
+                data_manual = {}
+            same_binding=(previous.get('connection_id'),previous.get('external_id'))==(data.connection_id,data.external_id)
+            activation = ((data.enabled and not previous.get('enabled')) or
+                          (data.prepared and not previous.get('prepared')) or
+                          (collect and not previous.get('collect')))
+            if (not same_binding or activation) and not any(
+                g['id']==data.external_id for g in self.eligible(uid,tid,data.connection_id,tx)
+            ):raise ValueError('Selecione um grupo elegível e confira a conexão.')
+            from .private_bot import PrivateBot
+            connection=PrivateBot(self.op).connection(uid,tid,data.connection_id,tx)
+            real=connection['provider']=='whatsapp_web'
+            if real and (data.enabled or data.prepared) and not data.local_sending:raise ValueError('Autorize os envios locais deste grupo antes de ativar a rotina.')
+            bound=binding.get(transaction=tx).to_dict()
+            if old and old.get('revision')!=data.expected_revision:raise ValueError('O grupo mudou. Reabra a configuração antes de salvar.')
+            if not old and data.expected_revision:raise AccessDenied
+            if bound and bound['destinationId']!=did:raise ValueError('Este grupo já está cadastrado nesta operação.')
+            features=self.p.features(tid,tx)
+            control_ref=tenant.collection('settings').document('distribution')
+            control=control_ref.get(transaction=tx).to_dict()
+            if data.enabled or data.prepared:self.p.require(uid,tid,'automations',owner=True,write=True,tx=tx)
+            if data.enabled or collect:self.p.require(uid,tid,'scout_automatic',owner=True,write=True,tx=tx)
+            standard=models.Destination(name='Padrão').message_template
+            if not features['features'].get('custom_messages',True) and data.message_template!=standard and data.message_template!=(old or {}).get('message_template'):raise ValueError('Personalização de mensagens exige Pro.')
+            for collection,quota,maximum,rid in [('destinations','destinations',100,did),('scoutProfiles','scout_profiles',20,pid),('niches',None,100,nid),('automations','automations',20,aid)]:
+                exists=tenant.collection(collection).document(rid).get(transaction=tx).exists
+                count=tenant.collection(collection).count().get(transaction=tx)[0][0].value
+                if not exists and count>=features['limits'].get(quota,maximum):raise ValueError('Limite de configurações deste plano atingido.')
+            library_ref=tenant.collection('automations').document(library_id)
+            library_exists=library_ref.get(transaction=tx).exists
+            if data.prepared and not library_exists:
+                count=tenant.collection('automations').count().get(transaction=tx)[0][0].value
+                existing_scout=tenant.collection('automations').document(aid).get(transaction=tx).exists
+                if count+(0 if existing_scout else 1)>=features['limits'].get('automations',20):raise ValueError('Limite de rotinas deste plano atingido.')
+            from .templates import VARIABLES
+            import re
+            if set(re.findall(r'\{([^{}]*)\}',data.message_template))-{'nome','preco','link','nicho'}:raise ValueError('Use nome, preco, link e nicho no modelo.')
+            destination=models.Destination(name=data.name,address=data.external_id if real else '',channel='whatsapp_group' if real else 'simulation',status='active',niche_ids=[nid],
+                repeat_min_delta_cents=data.repeat_min_delta_cents,repeat_min_delta_percent=data.repeat_min_delta_percent,
+                interval_minutes=data.interval_minutes,daily_limit=data.daily_limit,minimum_cents=data.minimum_cents,maximum_cents=data.maximum_cents,
+                minimum_commission_cents=data.minimum_commission_cents,minimum_rate_percent=data.minimum_rate_percent,minimum_discount_percent=data.minimum_discount_percent,message_template=data.message_template,
+                windows=[models.TimeWindow(weekdays=list(range(7)),start=data.start,end=data.end)])
+            profile=models.ScoutProfile(name=data.name,niche=data.niche,keywords=[data.niche],destination_id=did,
+                minimum_cents=data.minimum_cents,maximum_cents=data.maximum_cents,minimum_commission_cents=data.minimum_commission_cents,
+                minimum_rate_percent=data.minimum_rate_percent,minimum_discount_percent=data.minimum_discount_percent,order=data.order,
+                automatic=collect,interval_minutes=max(15,data.interval_minutes),daily_requests=min(20,features['limits'].get('scout_requests_day',20)))
+            automation=models.Automation(name=data.name,source='scout',scout_profile_id=pid,destination_ids=[did],enabled=data.enabled,
+                consent=data.consent,require_review=data.approval,art=data.image and not split,interval_minutes=max(15,data.interval_minutes),daily_tasks=data.daily_limit)
+            library=models.Automation(name=data.name[:95]+' · ofertas preparadas',source='library',destination_ids=[did],niches=[data.niche],enabled=data.prepared,
+                consent=data.consent,require_review=data.approval and not split,art=data.image and not split,interval_minutes=max(15,data.manual_interval_minutes or data.interval_minutes),daily_tasks=data.daily_limit)
+            # All reads precede all writes; no partially configured group becomes executable.
+            common={'actor':uid,'updatedAt':now(),'revision':revision}
+            config={**data.model_dump(exclude={'expected_revision'}),**data_manual}
+            same_split = split and previous.get('offer_mode')=='separate' and same_binding
+            scout_fields = ('enabled','collect','consent','local_sending','niche','minimum_cents','maximum_cents','minimum_rate_percent',
+                            'minimum_commission_cents','minimum_discount_percent','order','interval_minutes','daily_limit','start','end','image','approval','message_template')
+            manual_fields = ('prepared','consent','local_sending','manual_interval_minutes','manual_start','manual_end','manual_daily_limit')
+            refresh_scout = not same_split or any(previous.get(field)!=config.get(field) for field in scout_fields)
+            refresh_manual = not same_split or any(previous.get(field)!=config.get(field) for field in manual_fields)
+            tx.set(ref,{**(old or {}),**destination.model_dump(),**common,'groupConfig':config,'scout_profile_id':pid})
+            tx.set(tenant.collection('niches').document(nid),{'name':data.niche,'keywords':[data.niche],'active':True,**common})
+            tx.set(tenant.collection('nicheNames').document(key(normalized(data.niche))),{'id':nid})
+            if refresh_scout:
+                tx.set(tenant.collection('scoutProfiles').document(pid),{**profile.model_dump(),**common})
+                tx.set(tenant.collection('automations').document(aid),{**automation.model_dump(),**common,'collectOnRun':collect,'rankedSelection':data.offer_mode in {'scout','separate'},'sendPhoto':split and data.image})
+            tx.set(binding,{'destinationId':did,'connectionId':data.connection_id,'externalId':data.external_id})
+            for collection,resource in [('scoutSchedules',{'profileId':pid,'page':1,'keyword_index':0}),('automationSchedules',{'automationId':aid,'cursor':None})]:
+                if not refresh_scout:continue
+                tx.set(self.db.collection(collection).document(key(tid+':'+(pid if collection=='scoutSchedules' else aid))),
+                    {'tenantId':tid,'actor':uid,'enabled':collect if collection=='scoutSchedules' else data.enabled,'dueAt':now(), 'revision':revision,'fence':secrets.token_hex(16),**resource})
+            if refresh_manual and (data.prepared or library_exists):
+                tx.set(library_ref,{**library.model_dump(),**common,'queueOnly':data.offer_mode in {'queue','separate'}})
+                tx.set(self.db.collection('automationSchedules').document(key(tid+':'+library_id)),{'tenantId':tid,'actor':uid,'automationId':library_id,'enabled':data.prepared,'dueAt':now(),'revision':revision,'fence':secrets.token_hex(16),'cursor':None})
+            if (data.enabled or data.prepared) and (control is None or 'paused' not in control):tx.set(control_ref,{'paused':False,'updatedAt':now(),'actor':uid},merge=True)
+            tx.create(tenant.collection('audit').document(),{'actor':uid,'action':'group.saved.sandbox','resource':did,'at':firestore.SERVER_TIMESTAMP})
+            return {'id':did,'revision':revision,'groupConfig':config,'simulated':not real,'real_delivery':False}
+        return save(self.db.transaction())
+
+    def archive(self, uid, tid, did):
+        self.p.require(uid,tid,'destinations',owner=True,write=True)
+        tenant=self.db.collection('tenants').document(tid)
+        ref=tenant.collection('destinations').document(identifier(did))
+        @firestore.transactional
+        def save(tx):
+            self.p.require(uid,tid,'destinations',owner=True,write=True,tx=tx)
+            group=ref.get(transaction=tx).to_dict()
+            if not group:raise AccessDenied
+            config=group.get('groupConfig') or {}
+            revision=secrets.token_hex(16)
+            resources=[('scoutSchedules',key('group-scout:'+did)[:32]),
+                       ('automationSchedules',key('group-automation:'+did)[:32]),
+                       ('automationSchedules',key('group-prepared:'+did)[:32])]
+            refs=[self.db.collection(collection).document(key(tid+':'+rid)) for collection,rid in resources]
+            existing=[ref for ref in refs if ref.get(transaction=tx).exists]
+            automations=tenant.collection('automations')
+            existing_automations=[candidate for candidate in (automations.document(rid) for _,rid in resources[1:]) if candidate.get(transaction=tx).exists]
+            tx.update(ref,{'status':'archived','revision':revision,
+                           'groupConfig':{**config,'enabled':False,'prepared':False,'collect':False}})
+            for schedule in existing:
+                tx.update(schedule,{'enabled':False,'fence':secrets.token_hex(16),'revision':revision})
+            for automation in existing_automations:
+                tx.update(automation,{'enabled':False,'revision':revision})
+        save(self.db.transaction())
+        return {'status':'archived'}
+
+
+def install(app,current_session):
+    def service():return Groups(app.state.operations)
+    @app.get('/api/v1/workspaces/{tid}/channels/{cid}/eligible-groups')
+    def eligible(tid:str,cid:str,session=Depends(current_session)):
+        items=service().eligible(session['uid'],tid,cid)
+        return {'items':items,'real_groups_available':any(g.get('real_group') for g in items)}
+    @app.post('/api/v1/workspaces/{tid}/groups')
+    def create(tid:str,data:GroupInput,session=Depends(current_session)):return service().save(session['uid'],tid,data)
+    @app.put('/api/v1/workspaces/{tid}/groups/{did}')
+    def save(tid:str,did:str,data:GroupInput,session=Depends(current_session)):return service().save(session['uid'],tid,data,did)
+    @app.delete('/api/v1/workspaces/{tid}/groups/{did}')
+    def remove(tid:str,did:str,session=Depends(current_session)):return service().archive(session['uid'],tid,did)
+    @app.get('/api/v1/workspaces/{tid}/groups/{did}/activity')
+    def activity(tid:str,did:str,session=Depends(current_session)):
+        from .distribution import Distribution
+        distribution=Distribution(app.state.operations)
+        tenant=distribution.tenant(session['uid'],tid)
+        distribution.dest.get(session['uid'],tid,did)
+        jobs=distribution.db.collection('distributionJobs')
+        for field,value in [('tenantId',tid),('destinationId',did),('workflow','automated')]:
+            jobs=jobs.where(filter=firestore.FieldFilter(field,'==',value))
+        profile=key('group-scout:'+did)[:32]
+        found=tenant.collection('scoutCandidates').where(filter=firestore.FieldFilter('profileId','==',profile))
+        return {
+            'found':found.count().get()[0][0].value,
+            'queued':jobs.where(filter=firestore.FieldFilter('state','in',['review','pending','running'])).count().get()[0][0].value,
+            'sent':jobs.where(filter=firestore.FieldFilter('state','==','sent')).count().get()[0][0].value,
+            'simulated':jobs.where(filter=firestore.FieldFilter('state','==','simulated')).count().get()[0][0].value,
+        }

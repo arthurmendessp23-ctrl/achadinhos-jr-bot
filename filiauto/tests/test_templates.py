@@ -1,0 +1,114 @@
+"""Private versioned templates and deterministic promotional composition."""
+from io import BytesIO
+from unittest.mock import patch
+import unittest
+from PIL import Image
+from tests import test_platform as helpers
+from server import art,models
+from server.art_v3 import render as classic_render
+from server.templates import Templates,render_message
+from server.destinations import Destinations
+from server.distribution import Distribution
+from server.repository import AccessDenied,now
+
+
+class TemplatesTest(unittest.TestCase):
+    setUpClass=classmethod(helpers.PlatformTest.setUpClass.__func__)
+    setUp=helpers.PlatformTest.setUp
+    tearDown=helpers.PlatformTest.tearDown
+    account=helpers.PlatformTest.account
+    login=helpers.PlatformTest.login
+    call=helpers.PlatformTest.call
+    image=helpers.PlatformTest.image
+    def service(self):return Templates(self.operations)
+
+    def test_versions_restore_roles_cross_tenant_and_logo_reference(self):
+        mid=self.operations.upload(self.a['localId'],self.ta,self.image())
+        first=self.service().save(self.a['localId'],self.ta,'arts',models.ArtTemplate(name='Modelo original',identity=models.Brand(brand='Marca do teste',logo_asset=mid)))
+        second=self.service().save(self.a['localId'],self.ta,'arts',models.ArtTemplate(name='Modelo editado',config=models.ArtConfig(family='premium_minimalista')),first['id'],1)
+        self.assertEqual(second['version'],2)
+        with self.assertRaises(ValueError):self.service().save(self.a['localId'],self.ta,'arts',models.ArtTemplate(name='Versão antiga'),first['id'],1)
+        restored=self.service().restore(self.a['localId'],self.ta,'arts',first['id'],1)
+        self.assertEqual(restored['version'],3);self.assertEqual(restored['identity']['logo_asset'],mid)
+        self.assertTrue(self.operations.storage.protected(self.ta,mid))
+        with self.assertRaises(AccessDenied):self.service().get(self.b['localId'],self.tb,'arts',first['id'])
+        self.repo.db.collection('tenants').document(self.ta).collection('members').document(self.b['localId']).set({'role':'reader','active':True})
+        with self.assertRaises(AccessDenied):self.service().save(self.b['localId'],self.ta,'arts',models.ArtTemplate(name='Leitor'))
+        self.assertEqual(len(self.service().history(self.a['localId'],self.ta,'arts',first['id'])['items']),3)
+
+    def test_optional_message_fields_and_explicit_commercial_confirmation(self):
+        offer={'name':'Produto','price_cents':1990,'url':'https://shopee.com.br/product/1/2','brand':'Marca'}
+        text=render_message('{nome}\nDe {preco_anterior}\nCupom {cupom}\n{preco}\n{link}',offer)
+        self.assertNotIn('Cupom',text);self.assertNotIn('De ',text);self.assertIn('R$ 19,90',text)
+        confirmed={**offer,'conditions':{'confirmed':True,'previous_price_cents':2990,'coupon_code':'TESTE'}}
+        text=render_message('{preco_anterior}\n{cupom}\n{desconto}',confirmed)
+        self.assertIn('TESTE',text);self.assertIn('R$ 29,90',text);self.assertIn(offer['url'],text)
+        with self.assertRaises(ValueError):models.Draft(name='Produto',price_cents=100,conditions={'previous_price_cents':200})
+        with self.assertRaises(ValueError):models.Draft(name='Produto',price_cents=100,conditions={'previous_price_cents':90,'confirmed':True})
+        with self.assertRaises(ValueError):self.service().save(self.a['localId'],self.ta,'messages',models.MessageTemplate(name='Variável indevida',body='{segredo}'))
+
+    def test_offer_application_defaults_and_queue_keep_verified_product(self):
+        template=self.service().save(self.a['localId'],self.ta,'arts',models.ArtTemplate(name='Eletrônicos',config=models.ArtConfig(family='eletronicos')))
+        copy=self.service().save(self.a['localId'],self.ta,'messages',models.MessageTemplate(name='Texto',body='{chamada}\n{nome}\n{preco}\n{cupom}\n{link}'))
+        offer=self.operations.save_draft(self.a['localId'],self.ta,models.Draft(name='Produto conferido',price_cents=1990,url='https://shopee.com.br/product/1/2'))
+        sid='a'*32;value={**offer,'source':'shopee','verifiedAt':now()}
+        self.repo.db.collection('tenants').document(self.ta).collection('productSnapshots').document(sid).set(value)
+        current=self.operations.save_draft(self.a['localId'],self.ta,models.Draft(name='Produto conferido',price_cents=1990,url=value['url'],verification_id=sid),offer['id'])
+        applied=self.service().apply(self.a['localId'],self.ta,offer['id'],template['id'],copy['id'])
+        self.assertEqual(applied['source'],'shopee');self.assertEqual(applied['price_cents'],1990)
+        self.assertEqual(applied['art_config']['family'],'eletronicos')
+        dest=Destinations(self.operations).save(self.a['localId'],self.ta,models.Destination(name='Destino',channel='simulation',status='active',art_template_id=template['id'],message_template_id=copy['id']))
+        job=Distribution(self.operations).enqueue(self.a['localId'],self.ta,models.DistributionRequest(offer_id=offer['id'],destination_id=dest['id']))
+        self.assertEqual(job['snapshot']['art_template_version'],1);self.assertIn('R$ 19,90',job['message'])
+        with self.assertRaises(AccessDenied):self.operations.save_draft(self.b['localId'],self.tb,models.Draft(name='Tentativa',price_cents=100,art_template_id=template['id']))
+
+    def test_family_settings_invalidate_art_fingerprint_and_classic_is_identical(self):
+        mid=self.operations.upload(self.a['localId'],self.ta,self.image())
+        data=models.Draft(name='Produto conferido',price_cents=1990,photo_asset=mid)
+        saved=self.operations.save_draft(self.a['localId'],self.ta,data)
+        first=self.operations.queue_art(self.a['localId'],self.ta,saved['id'],models.ArtRequest())
+        self.operations.save_draft(self.a['localId'],self.ta,data.model_copy(update={'art_config':models.ArtConfig(family='moda_beleza')}),saved['id'])
+        second=self.operations.queue_art(self.a['localId'],self.ta,saved['id'],models.ArtRequest())
+        self.assertNotEqual(first,second)
+        photo=Image.new('RGBA',(100,200),(12,48,121,255))
+        product=data.model_dump()
+        self.assertEqual(art.render(product,photo,'square'),classic_render(product,photo,'square'))
+
+    def test_niche_default_applies_explicitly_and_preview_does_not_change_offer(self):
+        template=self.service().save(self.a['localId'],self.ta,'arts',models.ArtTemplate(name='Nicho premium',config=models.ArtConfig(family='premium_minimalista')))
+        Destinations(self.operations).niche(self.a['localId'],self.ta,models.Niche(name='Beleza',art_template_id=template['id']))
+        mid=self.operations.upload(self.a['localId'],self.ta,self.image())
+        offer=self.operations.save_draft(self.a['localId'],self.ta,models.Draft(name='Produto de beleza',price_cents=10000,photo_asset=mid,niche='Beleza'))
+        applied=self.service().apply(self.a['localId'],self.ta,offer['id'],use_niche=True)
+        self.assertEqual(applied['art_config']['family'],'premium_minimalista')
+        before=applied['updatedAt']
+        response=self.call('/workspaces/'+self.ta+'/templates/arts/preview',{'offer_id':offer['id'],'template':{'name':'Prévia eletrônicos','config':{'family':'eletronicos'}}})
+        self.assertEqual(response.status_code,200,response.text)
+        job=self.repo.db.collection('jobs').document(response.json()['id']).get().to_dict()
+        self.assertEqual(job['snapshot']['art_config']['family'],'eletronicos')
+        self.assertEqual(self.operations.draft(self.a['localId'],self.ta,offer['id'])['updatedAt'],before)
+        self.assertEqual(job['renderVersion'],art.RENDER_VERSION)
+        self.repo.db.collection('jobs').document(response.json()['id']).update({'renderVersion':'incompatible-renderer'})
+        self.operations.process_one(tenant_id=self.ta,actor=self.a['localId'])
+        # A worker can pick another pending art fixture first; reject the incompatible job directly when reached.
+        for _ in range(10):
+            if self.repo.db.collection('jobs').document(response.json()['id']).get().to_dict()['state']=='failed':break
+            self.operations.process_one(tenant_id=self.ta,actor=self.a['localId'])
+        self.assertEqual(self.repo.db.collection('jobs').document(response.json()['id']).get().to_dict()['state'],'failed')
+
+    def test_all_families_and_proportions_preserve_product_and_png_dimensions(self):
+        from server.art_families import FAMILIES,slots
+        source=Image.new('RGBA',(150,300),(12,48,121,255))
+        product={'name':'Produto de teste','headline':'Produto de teste','price_cents':12990,'brand':'DEMONSTRAÇÃO','color':'#164b3b','secondary_color':'#d8ef9a','demo':True}
+        original=source.tobytes()
+        for family in FAMILIES:
+            for fmt,dimensions in art.FORMATS.items():
+                with self.subTest(family=family,format=fmt):
+                    png=art.render({**product,'art_config':models.ArtConfig(family=family).model_dump()},source,fmt)
+                    with Image.open(BytesIO(png)) as result:
+                        self.assertEqual(result.size,dimensions)
+                        self.assertIn((12,48,121),result.getdata())
+        self.assertEqual(source.tobytes(),original)
+
+
+if __name__=='__main__':unittest.main()

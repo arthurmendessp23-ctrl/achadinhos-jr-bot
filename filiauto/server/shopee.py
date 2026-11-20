@@ -1,0 +1,142 @@
+"""Official affiliate API adapter; no browser automation or shared credentials."""
+from decimal import Decimal, InvalidOperation
+import hashlib
+import ipaddress
+import json
+import re
+import socket
+import time
+from urllib.parse import urlsplit, urljoin
+
+import httpx
+
+API = "https://open-api.affiliate.shopee.com.br/graphql"
+
+
+def search(keyword, page, credentials):
+    """Bounded affiliate feed. Contract requires validation with an authorized test account.
+
+    Only the legacy's known sortType=2 is requested. Ranking is applied locally to
+    this page; it is never described as a global sort of Shopee's catalogue.
+    """
+    query = '''query Search($keyword:String,$page:Int){productOfferV2(keyword:$keyword,
+      sortType:2,page:$page,limit:20){nodes{productName productLink shopId itemId
+      priceMin sales ratingStar priceDiscountRate offerLink commissionRate imageUrl}
+      pageInfo{hasNextPage}}}'''
+    body=json.dumps({'query':query,'variables':{'keyword':keyword or None,'page':page}},
+                    ensure_ascii=False,separators=(',',':')).encode()
+    stamp=str(int(time.time()))
+    signature=hashlib.sha256(credentials['app_id'].encode()+stamp.encode()+body+credentials['secret'].encode()).hexdigest()
+    try:
+        with httpx.Client(timeout=15,trust_env=False,follow_redirects=False) as client:
+            response=client.post(API,content=body,headers={'Content-Type':'application/json',
+                'Authorization':f"SHA256 Credential={credentials['app_id']}, Timestamp={stamp}, Signature={signature}"})
+        response.raise_for_status()
+        if len(response.content)>500000:raise ValueError('A resposta do catálogo excedeu o limite seguro.')
+        result=response.json()
+        if result.get('errors'):raise ValueError('A conta Shopee não autorizou ou não concluiu a busca de catálogo. Nenhum resultado foi inventado.')
+        feed=result['data']['productOfferV2']
+        if not isinstance(feed['nodes'],list) or len(feed['nodes'])>20:raise ValueError('Resposta de catálogo fora do contrato esperado.')
+        return {'nodes':feed['nodes'],'has_next':feed.get('pageInfo',{}).get('hasNextPage') is True}
+    except (httpx.HTTPError,KeyError,TypeError,json.JSONDecodeError) as error:
+        raise ValueError('Não foi possível consultar o catálogo autorizado. Confira a integração e tente mais tarde.') from error
+
+
+class ProductNotReturned(ValueError):
+    pass
+
+
+def product_ids(url):
+    parsed = urlsplit(url)
+    if parsed.scheme != "https" or parsed.hostname not in {"shopee.com.br", "www.shopee.com.br", "m.shopee.com.br"} or parsed.username or parsed.password or parsed.port:
+        raise ValueError("Use o link completo do produto na Shopee. Links curtos precisam ser abertos no navegador.")
+    match = re.fullmatch(r"/(?:(?:product|opaanlp)/(\d{1,20})/(\d{1,20})|[^/]+-i\.(\d{1,20})\.(\d{1,20}))/?", parsed.path)
+    if not match:
+        raise ValueError("Não foi possível identificar loja e produto nesse link.")
+    return (match[1] or match[3], match[2] or match[4])
+
+
+def lookup(url, credentials):
+    shop, item = product_ids(url)
+    query = (
+        "query{productOfferV2(shopId:" + shop + ",itemId:" + item +
+        ",limit:1){nodes{productName productLink shopId itemId priceMin priceMax imageUrl offerLink commissionRate ratingStar sales priceDiscountRate}}}"
+    )
+    body = json.dumps({"query": query}, ensure_ascii=False, separators=(",", ":")).encode()
+    stamp = str(int(time.time()))
+    app_id, secret = credentials["app_id"], credentials["secret"]
+    signature = hashlib.sha256(app_id.encode() + stamp.encode() + body + secret.encode()).hexdigest()
+    try:
+        with httpx.Client(timeout=15, trust_env=False, follow_redirects=False) as client:
+            response = client.post(API, content=body, headers={
+                "Content-Type": "application/json",
+                "Authorization": f"SHA256 Credential={app_id}, Timestamp={stamp}, Signature={signature}",
+            })
+        response.raise_for_status()
+        result = response.json()
+        if result.get("errors"):
+            raise ValueError("A Shopee não autorizou ou não concluiu a consulta. Confira a integração e tente novamente.")
+        nodes = result["data"]["productOfferV2"]["nodes"]
+        if nodes == []:
+            raise ProductNotReturned('A API não retornou esse produto. Isso não confirma estoque nem disponibilidade para esta conta.')
+        node = nodes[0]
+        if str(node.get('shopId'))!=shop or str(node.get('itemId'))!=item:
+            raise ValueError('A Shopee não confirmou a identidade deste produto. Revise o link ou informe os dados manualmente.')
+        price = Decimal(str(node["priceMin"]))
+        if not price.is_finite() or price <= 0 or price>1000000 or price*100!=(price*100).to_integral_value():
+            raise ValueError("A Shopee não confirmou um preço válido.")
+        try:
+            maximum = Decimal(str(node.get('priceMax')))
+            maximum_cents = int(maximum * 100) if maximum.is_finite() and price < maximum <= 1000000 else None
+        except (InvalidOperation, ValueError):
+            maximum_cents = None
+        from .scout import candidate
+        metrics=candidate(node) or {}
+        return {**{k:metrics.get(k) for k in ('commission_cents','rate_percent','rating','sales','discount_percent')},
+                "name": node["productName"], "price_cents": int(price * 100), "maximum_price_cents": maximum_cents,
+                "url": node.get("offerLink") or node["productLink"], "image_url": node.get("imageUrl"),
+                "source": "shopee"}
+    except (httpx.HTTPError, KeyError, IndexError, TypeError, InvalidOperation, json.JSONDecodeError) as error:
+        raise ValueError("A consulta Shopee falhou. Confira as credenciais e a disponibilidade da API.") from error
+
+
+def image_url(url):
+    if not isinstance(url,str) or len(url)>2000 or re.search(r'[\s\x00-\x1f\x7f\\]',url):raise ValueError('Imagem de produto inválida.')
+    parsed = urlsplit(url)
+    host = parsed.hostname or ""
+    if parsed.scheme != "https" or parsed.username or parsed.password or parsed.port:
+        raise ValueError("Imagem de produto inválida.")
+    if host != "cf.shopee.com.br" and not host.endswith(".img.susercontent.com"):
+        raise ValueError("A foto precisa vir da CDN autorizada da Shopee.")
+    return parsed
+
+def fetch_image(url, *, redirects=2):
+    parsed=image_url(url);host=parsed.hostname
+    try:addresses=socket.getaddrinfo(host,443,type=socket.SOCK_STREAM)
+    except OSError:raise ValueError('Não foi possível localizar a CDN da Shopee.') from None
+    if not addresses or any(not ipaddress.ip_address(row[4][0]).is_global for row in addresses):
+        raise ValueError("Endereço de imagem inválido.")
+    import http.client,ssl
+    address=addresses[0][4][0]
+    class PinnedConnection(http.client.HTTPSConnection):
+        def connect(self):
+            raw=socket.create_connection((address,443),timeout=self.timeout)
+            try:self.sock=ssl.create_default_context().wrap_socket(raw,server_hostname=self.host)
+            except Exception:raw.close();raise
+    connection=PinnedConnection(host,timeout=12)
+    try:
+        path=parsed.path or '/'
+        if parsed.query:path+='?'+parsed.query
+        connection.request('GET',path,headers={'Accept':'image/*','User-Agent':'Filiauto-ProductImage/2.0'})
+        response=connection.getresponse()
+        if response.status in {301,302,303,307,308} and redirects and response.getheader('Location'):
+            target=urljoin(url,response.getheader('Location'))
+            image_url(target)
+            connection.close()
+            return fetch_image(target,redirects=redirects-1)
+        if response.status!=200:raise ValueError('A foto não foi disponibilizada pela CDN autorizada.')
+        raw=response.read(5_000_001)
+        if len(raw)>5_000_000:raise ValueError('Imagem excede 5 MB.')
+        return raw
+    except (OSError,http.client.HTTPException):raise ValueError('Não foi possível carregar a foto do produto.') from None
+    finally:connection.close()

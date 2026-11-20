@@ -1,0 +1,288 @@
+"""Private local WhatsApp lifecycle and explicitly authorized dispatch."""
+from datetime import timedelta
+import json
+import base64
+import hashlib
+import queue
+import re
+import secrets
+import subprocess
+import threading
+from google.api_core.exceptions import GoogleAPICallError
+from google.cloud import firestore
+from fastapi import Depends
+from pydantic import Field
+from .models import Command
+from .repository import AccessDenied,now
+from .operations import identifier
+
+
+class Connect(Command):
+    unofficial_accepted: bool = False
+    connection_id: str | None = Field(default=None,pattern=r'^[a-f0-9]{32}$')
+    expected_revision: str | None = Field(default=None,pattern=r'^[a-f0-9]{32}$')
+
+class Change(Command):
+    action: str = Field(pattern=r'^(disconnect|logout|refresh)$')
+    expected_revision: str = Field(pattern=r'^[a-f0-9]{32}$')
+
+
+class WebWhatsApp:
+    def __init__(self,op):
+        self.op=op;self.p=op.platform;self.db=self.p.db
+        if self.p.profile.name!='development':raise ValueError('WhatsApp Web está disponível somente no desenvolvimento local.')
+
+    def tenant(self,uid,tid,tx=None):
+        self.p.require(uid,tid,'integrations',owner=True,write=True,tx=tx)
+        return self.db.collection('tenants').document(tid)
+
+    def ref(self,uid,tid,cid,tx=None):
+        return self.tenant(uid,tid,tx).collection('channelConnections').document(identifier(cid))
+
+    def runtime(self,tid,cid,connection):
+        if not connection.get('runtimeEncrypted'):return {}
+        return json.loads(self.p.vault.decrypt(tid+':wweb:'+cid,connection['runtimeEncrypted']))
+
+    def view(self,tid,cid,connection,*,include_qr=False):
+        value=self.runtime(tid,cid,connection)
+        fresh=connection.get('observedAt',now()-timedelta(days=1))>now()-timedelta(seconds=40)
+        status=connection['status']
+        if status in {'connected','connecting','syncing','qr','reconnecting'} and not fresh:status='waiting_worker'
+        result={'id':cid,'name':connection['name'],'provider':'whatsapp_web','status':status,'revision':connection['revision'],
+            'number':value.get('number') if fresh else None,'sending_requires_group_consent':True,'official':False,
+            'capabilities':{'real_private':False,'conventional_groups':fresh and status=='connected','simulated_private':False},
+            'diagnostic':'Conexão local por WhatsApp Web. Biblioteca não oficial; envios exigem autorização por grupo.'}
+        if include_qr:
+            visible=bool(value.get('qr') and status=='qr' and value.get('qr_until','')>now().isoformat())
+            result.update({'qr':visible,'qr_revision':hashlib.sha256(value['qr'].encode()).hexdigest()[:16] if visible else '',
+                'groups':value.get('groups',[]) if fresh and status=='connected' else [],'truncated':value.get('truncated',False),'inventory_error':value.get('inventory_error',False)})
+        return result
+
+    def connect(self,uid,tid,data):
+        if not data.unofficial_accepted:raise ValueError('Confirme o uso local da biblioteca não oficial, sem envios.')
+        self.p.actor_active(uid);tenant=self.tenant(uid,tid)
+        cid=data.connection_id or secrets.token_hex(16)
+        ref=tenant.collection('channelConnections').document(cid)
+        control=self.db.collection('webSessions').document(tid+':'+cid)
+        revision=secrets.token_hex(16)
+        @firestore.transactional
+        def save(tx):
+            self.tenant(uid,tid,tx)
+            previous=ref.get(transaction=tx).to_dict()
+            if data.connection_id and (not previous or previous['revision']!=data.expected_revision):raise ValueError('A conexão mudou. Atualize antes de reconectar.')
+            if previous and previous['provider'] not in {'simulation','whatsapp_web'}:raise ValueError('A Cloud API é independente. Crie outra conexão ou atualize seu limite.')
+            count=tenant.collection('channelConnections').count().get(transaction=tx)[0][0].value
+            if not previous and count>=min(20,self.p.features(tid,tx)['limits'].get('channel_connections',5)):raise ValueError('Limite de números do plano atingido. Reutilize uma conexão do simulador ou confira seu plano.')
+            tx.set(ref,{'tenantId':tid,'name':'WhatsApp','provider':'whatsapp_web','status':'connecting','actor':uid,'revision':revision,
+                'localConsentAt':now(),'updatedAt':now(),'runtimeEncrypted':None,'observedAt':now()})
+            tx.set(control,{'tenantId':tid,'connectionId':cid,'actor':uid,'revision':revision,'previousRevision':(previous or {}).get('revision'),'desired':'connected','active':True,'refresh':0})
+            tx.create(tenant.collection('audit').document(),{'actor':uid,'action':'whatsapp.web.connect_requested','resource':cid,'at':firestore.SERVER_TIMESTAMP})
+        save(self.db.transaction())
+        return self.view(tid,cid,ref.get().to_dict(),include_qr=True)
+
+    def state(self,uid,tid,cid):
+        ref=self.ref(uid,tid,cid);connection=ref.get().to_dict()
+        if not connection or connection['provider']!='whatsapp_web':raise AccessDenied
+        return self.view(tid,cid,connection,include_qr=True)
+
+    def change(self,uid,tid,cid,data):
+        ref=self.ref(uid,tid,cid);control=self.db.collection('webSessions').document(tid+':'+cid)
+        @firestore.transactional
+        def save(tx):
+            self.tenant(uid,tid,tx)
+            connection=ref.get(transaction=tx).to_dict()
+            current=control.get(transaction=tx).to_dict() or {}
+            if not connection or connection['provider']!='whatsapp_web':raise AccessDenied
+            if connection['revision']!=data.expected_revision:raise ValueError('A conexão mudou. Atualize a lista.')
+            if data.action=='refresh':
+                if connection['status']!='connected':raise ValueError('Conecte o WhatsApp antes de atualizar os grupos.')
+                tx.update(control,{'refresh':current.get('refresh',0)+1,'active':True});return
+            revision=secrets.token_hex(16)
+            tx.update(ref,{'status':'disconnecting','revision':revision,'runtimeEncrypted':None,'updatedAt':now()})
+            tx.set(control,{'tenantId':tid,'connectionId':cid,'actor':uid,'revision':revision,'previousRevision':connection['revision'],'desired':data.action,'active':True,'refresh':0})
+        save(self.db.transaction());return self.state(uid,tid,cid)
+
+    def event(self,event):
+        session_key=event.get('key','');revision=event.get('revision','')
+        if not re.fullmatch(r'[a-f0-9]{64}:[a-f0-9]{32}',session_key) or not re.fullmatch(r'[a-f0-9]{32}',revision):return
+        tid,cid=session_key.split(':');control=self.db.collection('webSessions').document(session_key)
+        value=control.get().to_dict() or {}
+        if value.get('revision')!=revision:return
+        uid=value['actor'];self.p.actor_active(uid)
+        ref=self.ref(uid,tid,cid)
+        status=event.get('state')
+        if status not in {'qr','connecting','syncing','connected','reconnecting','disconnected','error','auth_failure','timeout','capacity'}:return
+        number=event.get('number')
+        if number is not None and not re.fullmatch(r'\+\d{5,20}',number):number=None
+        groups=[{'id':r['id'],'name':str(r.get('name','Grupo'))[:128]} for r in event.get('groups',[])[:500]
+            if isinstance(r,dict) and re.fullmatch(r'[0-9-]{5,80}@g\.us',r.get('id',''))]
+        qr=event.get('qr') if status=='qr' else None
+        if qr and (not isinstance(qr,str) or len(qr)>250000 or not re.fullmatch(r'data:image/png;base64,[A-Za-z0-9+/=]+',qr)):return
+        runtime={'number':number,'groups':groups,'truncated':bool(event.get('truncated')),'inventory_error':bool(event.get('inventory_error')),'qr':qr,'qr_until':(now()+timedelta(seconds=45)).isoformat() if qr else ''}
+        encrypted=self.p.vault.encrypt(tid+':wweb:'+cid,json.dumps(runtime))
+        @firestore.transactional
+        def update(tx):
+            self.tenant(uid,tid,tx)
+            current=control.get(transaction=tx).to_dict() or {};connection=ref.get(transaction=tx).to_dict() or {}
+            if current.get('revision')!=revision or connection.get('revision')!=revision or connection.get('provider')!='whatsapp_web':return
+            terminal=status in {'disconnected','error','auth_failure','timeout','capacity'}
+            if current.get('desired')!='connected' and not terminal:return
+            tx.update(ref,{'status':status,'runtimeEncrypted':encrypted,'observedAt':now(),'updatedAt':now()})
+            if terminal:tx.update(control,{'active':False,'desired':'disconnected'})
+        update(self.db.transaction())
+
+
+class WebRunner:
+    """One worker-owned Node child, scoped commands, bounded event queue and leader lease."""
+    def __init__(self,op):
+        self.service=WebWhatsApp(op);self.p=op.platform;self.db=self.p.db
+        self.process=None;self.events=queue.Queue(maxsize=64);self.sent={};self.owner=secrets.token_hex(16)
+        self.requests=queue.Queue(maxsize=8);self.receipts={}
+
+    def run(self,stopped):
+        try:
+            while not stopped.is_set():
+                try:self.tick()
+                except (OSError,ValueError,GoogleAPICallError):self.stop_process()
+                stopped.wait(1)
+        finally:
+            try:self.close()
+            except GoogleAPICallError:self.stop_process()
+
+    def dispatch(self,job):
+        done=threading.Event();box={}
+        try:self.requests.put_nowait((job,done,box))
+        except queue.Full:raise ValueError('Fila local ocupada.') from None
+        if not done.wait(45):
+            box['expired']=True
+            raise ValueError('Resultado incerto; confira o grupo antes de qualquer nova tentativa.')
+        if box.get('error'):raise ValueError('Envio não confirmado. Sem repetição automática.')
+        return box['receipt']
+
+    def dispatch_pending(self):
+        try:job,done,box=self.requests.get_nowait()
+        except queue.Empty:return
+        if box.get('expired'):return
+        try:
+            from .local_delivery import prepare
+            command=prepare(self.service.op,job)
+            media = job.get('mediaId') or (job.get('snapshot',{}).get('photo_asset') if job.get('request',{}).get('send_photo') else None)
+            if media:
+                path=self.service.op.file(job['actor'],job['tenantId'],media)
+                raw=path.read_bytes()
+                if len(raw)>5_000_000:raise ValueError('Arte excede limite de envio.')
+                command['media']=base64.b64encode(raw).decode()
+            if not self.process or self.process.poll() is not None:raise ValueError('Conexão indisponível.')
+            self.receipts[command['request_id']]=(done,box,command['key'],command['revision'])
+            self.process.stdin.write(json.dumps(command)+'\n');self.process.stdin.flush()
+        except (ValueError,AccessDenied,OSError,GoogleAPICallError):box['error']=True;done.set()
+
+    def start(self):
+        if self.process and self.process.poll() is None:return
+        self.sent={}
+        self.process=subprocess.Popen(['node','/app/whatsapp/gateway.cjs'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,bufsize=1)
+        def read(process):
+            while True:
+                line=process.stdout.readline(750001)
+                if not line:break
+                if len(line)>750000:continue
+                try:self.events.put_nowait(json.loads(line))
+                except (ValueError,queue.Full):pass
+        threading.Thread(target=read,args=(self.process,),daemon=True).start()
+
+    def send(self,key,revision,action,previous_revision=None):
+        self.start()
+        self.process.stdin.write(json.dumps({'key':key,'revision':revision,'previous_revision':previous_revision,'action':action})+'\n');self.process.stdin.flush()
+
+    def tick(self):
+        for request,pending in list(self.receipts.items()):
+            if pending[1].get('expired'):self.receipts.pop(request,None)
+        rows=list(self.db.collection('webSessions').where(filter=firestore.FieldFilter('active','==',True)).limit(25).stream())
+        if not rows:
+            if self.process is not None:self.close()
+            return
+        lease=self.p.control.document('whatsappRuntime')
+        @firestore.transactional
+        def acquire(tx):
+            current=lease.get(transaction=tx).to_dict() or {}
+            if current.get('owner')!=self.owner and current.get('until',now())>now():return False
+            tx.set(lease,{'owner':self.owner,'until':now()+timedelta(seconds=30)});return True
+        if not acquire(self.db.transaction()):
+            self.stop_process();return
+        for _ in range(64):
+            try:event=self.events.get_nowait()
+            except queue.Empty:break
+            if not isinstance(event, dict):continue
+            if event.get('request_id'):
+                pending=self.receipts.pop(event['request_id'],None)
+                if pending:
+                    done,box,session_key,revision=pending
+                    if event.get('key')!=session_key or event.get('revision')!=revision or event.get('state')!='sent':box['error']=True
+                    else:box['receipt']={'id':event['request_id'],'state':'sent','real_delivery':False,'transport_accepted':True}
+                    done.set()
+                continue
+            try:self.service.event(event)
+            except (AccessDenied,ValueError):pass
+        for row in rows:
+            value=row.to_dict();uid,tid,cid=value['actor'],value['tenantId'],value['connectionId'];session_key=tid+':'+cid
+            if row.id!=session_key or not re.fullmatch(r'[a-f0-9]{64}:[a-f0-9]{32}',session_key):continue
+            try:
+                self.p.actor_active(uid)
+                connection=self.service.ref(uid,tid,cid).get().to_dict() or {}
+                if connection.get('revision')!=value['revision'] or connection.get('provider')!='whatsapp_web':raise AccessDenied
+            except AccessDenied:
+                if session_key in self.sent:self.send(session_key,value['revision'],'disconnect',value['revision'])
+                @firestore.transactional
+                def disable(tx):
+                    current=row.reference.get(transaction=tx).to_dict() or {}
+                    if current.get('revision')==value['revision']:tx.update(row.reference,{'active':False})
+                disable(self.db.transaction());self.sent.pop(session_key,None);continue
+            signature=(value['revision'],value['desired'],value.get('refresh',0))
+            if self.process and self.process.poll() is not None:self.sent={}
+            previous=self.sent.get(session_key)
+            if previous==signature:continue
+            action=value['desired']
+            if action=='connected':action='refresh' if previous and previous[:2]==signature[:2] else 'connect'
+            self.send(session_key,value['revision'],action,value.get('previousRevision'))
+            self.sent[session_key]=signature
+        self.dispatch_pending()
+
+    def stop_process(self):
+        if self.process and self.process.poll() is None:
+            self.process.terminate()
+            try:self.process.wait(timeout=15)
+            except subprocess.TimeoutExpired:self.process.kill();self.process.wait(timeout=5)
+        self.sent={}
+        for done,box,*_ in self.receipts.values():box['error']=True;done.set()
+        self.receipts.clear()
+        self.process=None
+        while not self.events.empty():
+            try:self.events.get_nowait()
+            except queue.Empty:break
+
+    def close(self):
+        self.stop_process()
+        lease=self.p.control.document('whatsappRuntime')
+        @firestore.transactional
+        def release(tx):
+            current=lease.get(transaction=tx).to_dict() or {}
+            if current.get('owner')==self.owner:tx.delete(lease)
+        release(self.db.transaction())
+
+
+def install(app,current_session):
+    def service():return WebWhatsApp(app.state.operations)
+    @app.post('/api/v1/workspaces/{tid}/whatsapp-web/connect')
+    def connect(tid:str,data:Connect,session=Depends(current_session)):
+        app.state.repository.limit_auth(session['uid'],'whatsapp-web.connect')
+        return service().connect(session['uid'],tid,data)
+    @app.get('/api/v1/workspaces/{tid}/whatsapp-web/{cid}')
+    def state(tid:str,cid:str,session=Depends(current_session)):return service().state(session['uid'],tid,cid)
+    @app.get('/api/v1/workspaces/{tid}/whatsapp-web/{cid}/qr')
+    def qr(tid:str,cid:str,session=Depends(current_session)):
+        from fastapi import Response
+        s=service();connection=s.ref(session['uid'],tid,cid).get().to_dict() or {}
+        if connection.get('provider')!='whatsapp_web' or not s.view(tid,cid,connection,include_qr=True)['qr']:raise AccessDenied
+        return Response(base64.b64decode(s.runtime(tid,cid,connection)['qr'].split(',',1)[1],validate=True),media_type='image/png')
+    @app.post('/api/v1/workspaces/{tid}/whatsapp-web/{cid}')
+    def change(tid:str,cid:str,data:Change,session=Depends(current_session)):return service().change(session['uid'],tid,cid,data)
