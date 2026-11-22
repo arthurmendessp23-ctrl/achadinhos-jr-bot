@@ -6,6 +6,10 @@ from .config import data_directory
 from .repository import now,AccessDenied
 
 
+class StorageLimitReached(ValueError):
+    pass
+
+
 class Storage:
     def __init__(self,platform):
         self.p=platform
@@ -71,8 +75,10 @@ class Storage:
                 retry_csv=(suffix=='.csv.enc' and kind=='csv_source' and previous.get('state')=='deleted' and previous.get('kind')=='csv_source')
                 references=list(media.collection('references').limit(1).stream(transaction=tx)) if retry_csv else []
                 if not retry_csv or references:raise ValueError('Identificador de arquivo já utilizado.')
-            if data.get('state')!='ready' or data.get('bytes',0)+size>budget:
-                raise ValueError('O limite de armazenamento foi atingido. Remova arquivos órfãos antigos ou revise o plano.')
+            if data.get('state')!='ready':
+                raise ValueError('O inventário de arquivos ainda não está disponível.')
+            if data.get('bytes',0)+size>budget:
+                raise StorageLimitReached('O limite de armazenamento foi atingido. Remova arquivos órfãos antigos ou revise o plano.')
             tx.update(usage,{'bytes':data.get('bytes',0)+size})
             tx.set(media,{'size_bytes':size,'kind':kind,'suffix':suffix,'state':'reserved','createdAt':now(),'gcAt':now(),'createdBy':uid,'temporary_name':temporary})
         claim(self.db.transaction())

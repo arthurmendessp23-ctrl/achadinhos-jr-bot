@@ -80,6 +80,23 @@ class OfferMediaQueueTest(TestCase):
     call=harness.LocalDeliveryTest.call
     image=harness.LocalDeliveryTest.image
 
+    def test_full_storage_is_reported_after_photo_validation(self):
+        uid,tid=self.a['localId'],self.ta
+        self.operations.save_integration(uid,tid,models.Integration(provider='shopee',app_id='fixture',secret='simulated-only'))
+        self.operations.storage.ensure(uid,tid)
+        _,usage=self.operations.storage.refs(tid)
+        limit=self.repo.features(tid)['limits'].get('storage_mb',250)*1024*1024
+        usage.update({'bytes':limit})
+        product={'name':'Panela de aço','price_cents':2999,'image_url':'https://cf.shopee.com.br/fixture'}
+        events=[]
+        with patch('server.shopee.lookup',return_value=product),patch('server.shopee.fetch_image',return_value=png()):
+            with self.assertRaises(PhotoUnavailable) as error:
+                self.operations.lookup(uid,tid,'https://shopee.com.br/product/1/4',require_photo=True,
+                    photo_event=lambda *event:events.append(event))
+        self.assertEqual(error.exception.code,'photo_storage_full')
+        self.assertEqual(events[-2:],[('ready',None),('failure','photo_storage_full')])
+        self.assertEqual(usage.get().get('bytes'),limit)
+
     def test_bad_photo_does_not_hold_queue_and_recovery_keeps_original_link(self):
         uid,tid=self.a['localId'],self.ta
         conn=PrivateBot(self.operations).save_connection(uid,tid,models.ChannelConnection(name='Simulador mídia'))

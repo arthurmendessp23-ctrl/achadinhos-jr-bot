@@ -4,6 +4,8 @@ A agenda local mostrou rodadas sem abastecimento, com respostas GraphQL 10000, a
 
 O teste isolado em Docker confirmou a retomada na página 4, a espera registrada pela limitação simulada da Shopee e a publicação simulada da oferta com foto encontrada na página 6 do mesmo termo. A regressão de seis agendas em três ciclos também passou.
 
+A operação local tem uma restrição adicional comprovada. Das fotos validadas na amostra operacional, 20 falharam ao serem gravadas. O uso registrado era de 249,88 MiB de uma cota de 250 MiB, apesar de o volume Docker ter espaço. O diagnóstico agora diferencia cota de armazenamento de uma foto inválida. Seis testes de mídia e cota passaram, incluindo a recusa de gravar uma foto válida com a cota cheia. Os testes de pesquisa manual por nicho de cozinha falharam também no código anterior porque o perfil gerado tem 11 termos e a validação permite 10.
+
 ## Vinculação do WhatsApp no mesmo celular
 
 O painel agora permite vinculação por telefone com código de oito caracteres e QR Code. O proprietário informa DDI e DDD, recebe o código na interface e confirma no próprio WhatsApp. O telefone solicitado e o código ficam cifrados, com expiração e proteção pela revisão da sessão. O worker consome cada pedido uma única vez.

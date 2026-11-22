@@ -15,7 +15,7 @@ from . import art, shopee
 from .config import data_directory
 from .repository import AccessDenied, key, now
 from .search_index import SearchIndex
-from .storage import Storage
+from .storage import Storage,StorageLimitReached
 
 
 def identifier(value):
@@ -164,6 +164,9 @@ class Operations:
                 self.write_file(uid,tid,media_id,raw,'product')
                 self.db.collection('tenants').document(tid).collection('media').document(media_id).update({'state':'active'})
                 item['photo_asset']=media_id
+            except StorageLimitReached:
+                if photo_event:photo_event('failure','photo_storage_full')
+                raise PhotoUnavailable('photo_storage_full') from None
             except (ValueError,OSError):
                 if photo_event:photo_event('failure','photo_upload_failed')
                 raise PhotoUnavailable('photo_upload_failed') from None

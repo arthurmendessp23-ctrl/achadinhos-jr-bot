@@ -16,7 +16,7 @@ from .operational_logs import record
 from .scout_niches import policy as niche_policy
 from .offer_selection import evaluate as evaluate_offer, fingerprint, order as order_offers
 from .offer_prices import histories
-from .offer_media import MEDIA_WAIT
+from .offer_media import MEDIA_WAIT, MEDIA_STORAGE_WAIT
 
 SEARCH_PAGES_PER_ROUND=3
 DETAIL_CHECKS_PER_ROUND=5
@@ -341,7 +341,7 @@ class Automations:
                         result['errors']+=1
                         record(self.db,'candidate_rejected',**trace,reason=approval.get('reason') or approval.get('code'))
                         if approval.get('code')=='photo_unavailable':
-                            note(MEDIA_WAIT)
+                            note(MEDIA_STORAGE_WAIT if approval.get('reason')=='photo_storage_full' else MEDIA_WAIT)
                             continue
                         if approval.get('code') in WAIT_REASONS:
                             wait_for(result,approval['code'],approval['retry_at'],approval.get('evidence'))

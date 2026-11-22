@@ -62,7 +62,7 @@ REASONS = {'no_group', 'lookup_failed', 'not_group', 'read_only', 'permission_un
            'connected', 'reconnecting', 'auth_failure', 'timeout', 'capacity', 'connecting', 'syncing', 'qr','pairing',
            'ai_completed', 'ai_fallback', 'ai_native',
            'photo_missing','photo_url_invalid','photo_expired','photo_temporary','photo_rate','photo_invalid',
-           'photo_incompatible','photo_upload_failed','photo_recovery_exhausted','media_send_unconfirmed'}
+           'photo_incompatible','photo_upload_failed','photo_storage_full','photo_recovery_exhausted','media_send_unconfirmed'}
 
 
 def record(db, code, *, tx=None, **data):

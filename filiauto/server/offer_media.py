@@ -9,9 +9,10 @@ from . import art, shopee
 
 MAX_BYTES = 5_000_000
 MEDIA_WAIT = 'Imagem indisponível — publicação adiada'
+MEDIA_STORAGE_WAIT = 'Limite de armazenamento atingido — publicação adiada'
 class PhotoUnavailable(ValueError):
     def __init__(self, code='photo_missing'):
-        super().__init__(MEDIA_WAIT)
+        super().__init__(MEDIA_STORAGE_WAIT if code=='photo_storage_full' else MEDIA_WAIT)
         self.code = code
 
 
