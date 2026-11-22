@@ -10,6 +10,72 @@ from playwright.sync_api import expect, sync_playwright
 from check_v2 import AUTH, BASE, call
 
 
+def check_batch(page,root,center,headers,groups,names):
+    for group_id in groups:
+        group=page.request.get(root+'/groups/'+group_id+'/operation')
+        assert group.ok, group.text()
+        created=page.request.post(root+'/group-automations/'+group_id,headers=headers,data={
+            'expected_revision':group.json()['revision'],'niche':'Casa e cozinha','interval_minutes':10,
+            'start':'08:00','end':'22:00','all_day':False,
+        })
+        assert created.ok, created.text()
+    page.goto(center)
+    toolbar=page.get_by_role('group',name='Ações em lote')
+    cards=page.locator('.automation-card')
+    all_rows=toolbar.get_by_role('checkbox',name='Selecionar todas')
+    checks=[cards.filter(has_text=name).get_by_role('checkbox',name='Selecionar '+name) for name in names]
+    expect(cards).to_have_count(3)
+    for width in (1440,390):
+        page.set_viewport_size({'width':width,'height':900})
+        assert page.locator('.automations-center').evaluate('''(el) => {
+            const box=el.getBoundingClientRect(), parent=el.parentElement.getBoundingClientRect();
+            const header=el.querySelector('.automation-card-header').getBoundingClientRect();
+            const group=el.querySelector('.automation-identity').getBoundingClientRect();
+            return document.documentElement.scrollWidth<=innerWidth+1 &&
+                Math.abs(box.left+box.right-parent.left-parent.right)<3 &&
+                Math.abs(group.left+group.right-header.left-header.right)<3;
+        }''')
+    all_rows.check()
+    expect(toolbar.get_by_role('status')).to_have_text('3 de 3 selecionadas')
+    all_rows.uncheck()
+    checks[0].focus()
+    checks[0].press('Space')
+    checks[1].check()
+    assert all_rows.evaluate('el=>el.indeterminate')
+    blocked='**/groups/'+groups[1]+'/operation'
+    def conflict(route):
+        if route.request.method=='PUT':
+            route.fulfill(status=409,json={'detail':'O grupo mudou. Revise a seleção.'})
+        else:
+            route.continue_()
+    page.route(blocked,conflict)
+    toolbar.get_by_role('button',name='Iniciar selecionadas').click()
+    expect(page.get_by_text('Automações iniciadas: 1 de 2.',exact=True)).to_be_visible()
+    expect(page.get_by_role('list',name='Automações com erro')).to_contain_text(names[1])
+    expect(checks[1]).to_be_checked()
+    expect(checks[0]).not_to_be_checked()
+    page.unroute(blocked,conflict)
+    toolbar.get_by_role('button',name='Iniciar selecionadas').click()
+    expect(cards.get_by_role('button',name='Pausar automação',exact=True)).to_have_count(2)
+    checks[0].check()
+    toolbar.get_by_role('button',name='Pausar selecionadas').click()
+    expect(cards.filter(has_text=names[0]).get_by_role('button',name='Iniciar automação')).to_be_visible()
+    expect(cards.filter(has_text=names[1]).get_by_role('button',name='Pausar automação')).to_be_visible()
+    toolbar.get_by_role('button',name='Pausar todas').click()
+    expect(cards.get_by_role('button',name='Iniciar automação')).to_have_count(3)
+    checks[0].check()
+    checks[2].check()
+    page.once('dialog',lambda dialog:dialog.dismiss())
+    toolbar.get_by_role('button',name='Excluir selecionadas').click()
+    expect(cards).to_have_count(3)
+    page.once('dialog',lambda dialog:dialog.accept())
+    toolbar.get_by_role('button',name='Excluir selecionadas').click()
+    expect(cards).to_have_count(1)
+    expect(cards).to_contain_text(names[1])
+    stored=page.request.get(root+'/group-automations').json()['items']
+    assert {row['id']:row['registered'] for row in stored}==dict(zip(groups,(False,True,False)))
+
+
 def main():
     uid = None
     headers = {'Origin': BASE}
@@ -65,6 +131,12 @@ def main():
                 })
                 assert group.ok
                 groups.append(group.json()['id'])
+            if '--batch-only' in sys.argv:
+                check_batch(page,root,center,headers,groups,names)
+                assert not errors
+                browser.close()
+                print('Central Pro: seleção, erro parcial, início, pausa, exclusão e alinhamento no desktop e celular.')
+                return
             page.reload()
             cards = page.locator('.automation-card')
             add = page.get_by_role('button', name='Adicionar automação')

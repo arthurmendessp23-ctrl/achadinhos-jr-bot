@@ -21,6 +21,7 @@
 
 - A central usa o destino ativo como vínculo exclusivo e reaproveita a rotina canônica `group-automation`, o worker, o avanço de busca e as filas separadas por operação. Criação pausada e limite administrativo são validados na transação de grupos. Não criar um processo por grupo nem criar uma segunda rotina para um destino gerenciado.
 - Mudanças de estado são por grupo e exigem versão atual. Expiração dos benefícios Pro mantém preferências, fila e histórico, bloqueia despachos e pausa a rotina no agendador. A retomada exige início explícito após a regularização.
+- A seleção em lote da Central reaproveita os endpoints por grupo. Mantenha as confirmações de troca do modo manual e de exclusão, trate resultados parciais e aplique **Pausar todas** somente às automações ativas. A aceitação dirigida usa `check_automations_center.py --batch-only`.
 - Teste dirigido em `filiauto/tests/test_automation_center.py`. Aceitação no Chrome sem capturas em `filiauto/tools/check_automations_center.py`, com reinicialização opcional só do backend de desenvolvimento.
 
 ## Documentação e branch de entrega

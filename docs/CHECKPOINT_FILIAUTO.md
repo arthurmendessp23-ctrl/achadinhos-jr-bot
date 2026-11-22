@@ -1,3 +1,11 @@
+## Ações em lote na Central de Automações
+
+Marque automações individualmente ou selecione todas para iniciar, pausar ou excluir as rotinas escolhidas. **Pausar todas** atua nas automações em andamento. Cada alteração usa a revisão do grupo e passa pelas verificações do mesmo endpoint usado nas ações individuais. Se uma rotina falhar, as demais continuam e a interface identifica a falha. A exclusão preserva o grupo, as ofertas e o histórico.
+
+A coluna da Central e a identificação dos grupos nos cards ficam centralizadas. Os controles em lote ficam disponíveis para o proprietário da operação.
+
+Build web e `python filiauto/tools/check_automations_center.py --batch-only` passaram. A aceitação usou três grupos simulados e verificou seleção por teclado, alinhamento em desktop e celular, conflito parcial, pausa geral e confirmação de exclusão.
+
 ## Rodapé das mensagens promocionais
 
 O modelo padrão e o renderizador de modelos personalizados deixam de acrescentar “Link de afiliado.” automaticamente. A URL original e as regras de edição permanecem. Uma cópia exata do padrão antigo passa a usar o rodapé atual ao abrir o editor ou renderizar uma nova mensagem. Textos individuais e identificações publicitárias escritas pelo cliente são preservados.
