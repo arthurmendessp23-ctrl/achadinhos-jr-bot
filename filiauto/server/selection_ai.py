@@ -40,7 +40,7 @@ class AdvisorConfig(Command):
     mode: Literal['econômico','inteligente','aprofundado'] = 'econômico'
     requests_month: int = Field(30,ge=1,le=1000)
     tokens_run: int = Field(6000,ge=1000,le=24000)
-    tokens_month: int = Field(50000,ge=1000,le=2000000)
+    tokens_month: int = Field(50000,ge=1000,le=24_000_000)
     allow_paid: bool = False
     input_price_million: float | None = Field(None,ge=0,le=1000)
     output_price_million: float | None = Field(None,ge=0,le=1000)

@@ -1,3 +1,7 @@
+## Limite mensal da IA para seleção de ofertas
+
+O teto configurável de tokens reserváveis passou a 24 milhões por mês. O formulário mostra os limites por análise, por chamadas e por mês. A reserva só é registrada conforme o uso autorizado e segue sujeita aos outros limites da configuração.
+
 ## Fotografia obrigatória na publicação automática
 
 No histórico local, 103 de 156 envios automáticos aceitos na amostra haviam sido encaminhados sem mídia. A preparação tolerava falha de download e o transporte permitia texto sozinho. O Garimpo agora exige fotografia válida do próprio anúncio. A distribuição confere novamente o arquivo e a sessão antes do IPC, inclusive em tarefas antigas. Veja os critérios e os limites de recuperação no README.

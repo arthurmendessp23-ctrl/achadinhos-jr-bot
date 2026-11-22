@@ -36,7 +36,7 @@ function ProviderForm({endpoint,initial,lab,onSave}:{endpoint:string;initial:Con
       </>}
     </div>
     {config.provider!=='none'&&<details><summary>Consumo e estimativas</summary><div className="form-grid">
-      {([['requests_month','Chamadas mensais',1],['tokens_run','Tokens reserváveis por análise',1000],['tokens_month','Tokens reserváveis por mês',1000]] as const).map(([field,label,min])=><label key={field}>{label}<input type="number" min={min} value={config[field]} onChange={e=>edit({[field]:Number(e.target.value)})}/></label>)}
+      {([['requests_month','Chamadas mensais',1,1000],['tokens_run','Tokens reserváveis por análise',1000,24000],['tokens_month','Tokens reserváveis por mês',1000,24000000]] as const).map(([field,label,min,max])=><label key={field}>{label}<input type="number" min={min} max={max} value={config[field]} onChange={e=>edit({[field]:Number(e.target.value)})}/><small>Máximo de {max.toLocaleString('pt-BR')}</small></label>)}
       {lab&&config.provider!=='ollama'&&(['input_price_million','output_price_million'] as const).map((field,i)=><label key={field}>{i?'Saída':'Entrada'} em USD por milhão de tokens<input type="number" min={0} step="any" value={config[field]??''} onChange={e=>edit({[field]:e.target.value===''?null:Number(e.target.value)})}/></label>)}
     </div></details>}
     {!lab&&config.provider!=='none'&&config.provider!=='ollama'&&<label className="check"><input type="checkbox" checked={config.allow_paid} onChange={e=>edit({allow_paid:e.target.checked})}/>Autorizo usar minha chave na seleção automática, dentro dos limites acima</label>}
