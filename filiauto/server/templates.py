@@ -16,6 +16,7 @@ def reais(cents):return f'R$ {Decimal(cents)/100:,.2f}'.replace(',','_').replace
 
 
 def render_message(body,offer):
+    from .message_preferences import current_body
     conditions=offer.get('conditions') or {}
     prior=conditions.get('previous_price_cents') if conditions.get('confirmed') else None
     coupon=conditions.get('coupon_code','') if conditions.get('confirmed') else ''
@@ -30,7 +31,7 @@ def render_message(body,offer):
         'cupom':coupon,'link':offer.get('url',''),'marca':offer.get('brand',''),
         'chamada':offer.get('headline') or 'Olha esse achado da Shopee!','nicho':offer.get('niche','')}
     result=[]
-    for line in body.splitlines():
+    for line in current_body(body).splitlines():
         variables=re.findall(r'\{([a-z_]+)\}',line)
         # Omit the whole optional line: never leave a false "De ... por ..." label.
         if any(not values.get(v) for v in variables):continue
@@ -38,7 +39,6 @@ def render_message(body,offer):
     text=re.sub(r'\n{3,}','\n\n','\n'.join(result)).strip()
     if values['preco'] not in text:text+='\n\n'+values['preco']
     if values['link'] and values['link'] not in text:text+='\n\n'+values['link']
-    if values['link'] and 'link de afiliado' not in text.casefold():text+='\n\nLink de afiliado.'
     if len(text)>3000:raise ValueError('O modelo expandido excede 3.000 caracteres. Encurte o texto sem remover o link de afiliado.')
     return text.strip()
 

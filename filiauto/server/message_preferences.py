@@ -9,7 +9,8 @@ from .models import Command
 from .repository import AccessDenied, now
 from .operations import identifier, promotional_message
 
-DEFAULT_BODY = '🔥 *{chamada}*\n🛍️ *{nome}*\n\nDe ~{preco_original}~\nPor *{preco}*\n\n🛒 *COMPRE AQUI*\n{link}\n\n⚠️ Preço e disponibilidade podem mudar a qualquer momento.\nLink de afiliado.'
+DEFAULT_BODY = '🔥 *{chamada}*\n🛍️ *{nome}*\n\nDe ~{preco_original}~\nPor *{preco}*\n\n🛒 *COMPRE AQUI*\n{link}\n\n⚠️ Preço e disponibilidade podem mudar a qualquer momento.'
+PREVIOUS_DEFAULT_BODY = DEFAULT_BODY + '\nLink de afiliado.'
 SAMPLE = {'name':'Fone de ouvido','price_cents':3990,'description':'Fone sem fio com estojo',
           'url':'https://s.shopee.com.br/exemplo','source':'shopee',
           'conditions':{'confirmed':True,'previous_price_cents':8990,'coupon_code':''}}
@@ -28,6 +29,10 @@ def validate_body(body):
         raise ValueError('Use somente as variáveis do editor.')
     if 'link' not in tokens:
         raise ValueError('Inclua a variável {link} no modelo de mensagem.')
+
+
+def current_body(body):
+    return DEFAULT_BODY if body==PREVIOUS_DEFAULT_BODY else body
 
 
 class MessagePreferences:
@@ -56,12 +61,12 @@ class MessagePreferences:
             previous=group_data['message_template']
             if previous!=Destination(name='Padrão').message_template:
                 record={'body':previous}
-        return {'enabled':enabled,'body':record.get('body'),'revision':record.get('revision',0),
-                'default':DEFAULT_BODY,'inherited':inherited}
+        return {'enabled':enabled,'body':current_body(record.get('body')),'revision':record.get('revision',0),
+                'default':DEFAULT_BODY,'inherited':current_body(inherited)}
 
     def save(self,uid,tid,group,data):
         self.p.require(uid,tid,'custom_messages',owner=True,write=True)
-        body=data.body.strip() if data.body else None
+        body=current_body(data.body.strip()) if data.body else None
         if body is not None:validate_body(body)
         @firestore.transactional
         def update(tx):

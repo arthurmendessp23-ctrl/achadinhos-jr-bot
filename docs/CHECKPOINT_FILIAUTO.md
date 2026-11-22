@@ -1,3 +1,9 @@
+## Rodapé das mensagens promocionais
+
+O modelo padrão e o renderizador de modelos personalizados deixam de acrescentar “Link de afiliado.” automaticamente. A URL original e as regras de edição permanecem. Uma cópia exata do padrão antigo passa a usar o rodapé atual ao abrir o editor ou renderizar uma nova mensagem. Textos individuais e identificações publicitárias escritas pelo cliente são preservados.
+
+Na operação local, a correção pontual da fila só se aplica ao rodapé automático de tarefas pendentes e sem tentativa registrada. O restante da mensagem, o link e o agendamento são preservados. Três testes de geração, prévia, fila e mídia passaram no Docker isolado, e o TypeScript passou.
+
 ## Catálogo de nichos
 
 Garimpo, grupos, automações, ofertas, Estúdio e Laboratório usam opções prontas. Casa e cozinha, Tecnologia, Pets, Moda, Beleza, Decoração e Variedades têm termos Shopee, critérios de finalidade e orientação para a IA opcional. As Boas-vindas usam as mesmas opções para novas escolhas. Os registros anteriores e suas preferências continuam preservados. Palavra-chave específica continua disponível na pesquisa manual.

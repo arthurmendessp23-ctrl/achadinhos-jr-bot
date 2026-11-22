@@ -47,7 +47,6 @@ def promotional_message(data):
         f"🔥 *Olha esse achado da Shopee!*\n🛍️ *{data['name']}*\n\n{price_line}\n\n"
         f"🛒 *COMPRE AQUI*\n{data.get('url','')}\n\n"
         + PRICE_NOTICE
-        + ("\nLink de afiliado." if data.get('url') else "")
     )
 
 

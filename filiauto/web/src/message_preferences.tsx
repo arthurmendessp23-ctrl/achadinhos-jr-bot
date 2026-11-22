@@ -96,7 +96,7 @@ export function MessagePreferences({workspace,preset}:{workspace:Workspace;prese
      <div className="message-variables">{variables.map(([id,label])=><button type="button" className="secondary" key={id}
       disabled={busy} onClick={()=>insert('{'+id+'}')}>+ {label}</button>)}</div>
      <label>Seu modelo<textarea ref={editor} value={body} rows={13} maxLength={2000} disabled={busy} onChange={event=>setDraft(event.target.value)}/></label>
-     <small>Use *negrito*, _itálico_ e ~riscado~. Mantenha o link de afiliado. Coloque preço original, cupom e desconto em linhas próprias.</small>
+     <small>Use *negrito*, _itálico_ e ~riscado~. Mantenha a variável {'{link}'} para inserir a URL da oferta. Coloque preço original, cupom e desconto em linhas próprias.</small>
      {warning&&<p role="status">{warning}</p>}
      <div className="row-actions"><button className="secondary" type="button" disabled={busy||draft===null} onClick={()=>setDraft(null)}>{group?'Usar modelo da operação':'Restaurar padrão'}</button>
       <button className="primary" disabled={busy||draft===settings.body||Boolean(warning)}>{busy?'Salvando…':'Salvar modelo'}</button></div>

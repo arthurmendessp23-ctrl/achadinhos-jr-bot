@@ -9,6 +9,7 @@ from server.art_v3 import render as classic_render
 from server.templates import Templates,render_message
 from server.destinations import Destinations
 from server.distribution import Distribution
+from server.message_preferences import DEFAULT_BODY,PREVIOUS_DEFAULT_BODY,MessagePreferences
 from server.repository import AccessDenied,now
 
 
@@ -43,6 +44,8 @@ class TemplatesTest(unittest.TestCase):
         confirmed={**offer,'conditions':{'confirmed':True,'previous_price_cents':2990,'coupon_code':'TESTE'}}
         text=render_message('{preco_anterior}\n{cupom}\n{desconto}',confirmed)
         self.assertIn('TESTE',text);self.assertIn('R$ 29,90',text);self.assertIn(offer['url'],text)
+        self.assertNotIn('Link de afiliado.',text)
+        self.assertIn('#publicidade',render_message('{nome}\n{link}\n#publicidade',offer))
         with self.assertRaises(ValueError):models.Draft(name='Produto',price_cents=100,conditions={'previous_price_cents':200})
         with self.assertRaises(ValueError):models.Draft(name='Produto',price_cents=100,conditions={'previous_price_cents':90,'confirmed':True})
         with self.assertRaises(ValueError):self.service().save(self.a['localId'],self.ta,'messages',models.MessageTemplate(name='Variável indevida',body='{segredo}'))
@@ -50,6 +53,14 @@ class TemplatesTest(unittest.TestCase):
     def test_message_preference_owner_group_fallback_and_saved_queue(self):
         uid=self.a['localId']
         path='/workspaces/'+self.ta+'/message-preference'
+        service=MessagePreferences(self.repo)
+        service.ref(self.ta,'').set({'body':PREVIOUS_DEFAULT_BODY,'revision':0})
+        self.assertEqual(self.call(path,method='GET').json()['body'],DEFAULT_BODY)
+        original='https://s.shopee.com.br/exemplo?utm=valor%2Boriginal'
+        product={'name':'Produto de teste','price_cents':1990,'url':original}
+        initial=service.render(self.ta,product)
+        self.assertIn(original,initial)
+        self.assertNotIn('Link de afiliado.',initial)
         body='Minha vitrine: *{nome}*\n{descricao}\n{preco}\nDe ~{preco_original}~\nCupom {cupom}\n{link}'
         self.assertEqual(self.call(path,{'body':'Sem link'},'PUT').status_code,400)
         response=self.call(path,{'body':body},'PUT')
@@ -58,12 +69,12 @@ class TemplatesTest(unittest.TestCase):
         preview=self.call(path+'/preview',{'body':body}).json()['message']
         self.assertIn('~R$ 89,90~',preview)
         self.assertNotIn('Cupom',preview)
+        self.assertNotIn('Link de afiliado.',preview)
 
         group=Destinations(self.operations).save(uid,self.ta,models.Destination(name='Grupo simulado',status='active',channel='simulation'))
         other=Destinations(self.operations).save(uid,self.ta,models.Destination(name='Outro destino',status='active',channel='simulation'))
         scoped=path+'?group='+group['id']
         self.assertEqual(self.call(scoped,{'body':'Grupo: {nome}\n{link}'},'PUT').status_code,200)
-        original='https://s.shopee.com.br/exemplo?utm=valor%2Boriginal'
         draft=models.Draft(name='Produto de teste',price_cents=1990,url=original)
         offer=self.operations.save_draft(uid,self.ta,draft)
         self.assertIn('Minha vitrine',offer['message'])
@@ -75,6 +86,8 @@ class TemplatesTest(unittest.TestCase):
             return distribution.enqueue(uid,self.ta,models.DistributionRequest(offer_id=oid,destination_id=did))
         job=enqueue(offer['id'],group['id'])
         self.assertIn('Grupo:',job['message'])
+        self.assertIn(original,job['message'])
+        self.assertNotIn('Link de afiliado.',job['message'])
         self.assertIn('Minha vitrine',enqueue(offer['id'],other['id'])['message'])
         edited=self.operations.save_draft(uid,self.ta,draft.model_copy(update={'message':'Texto individual '+original}))
         self.assertEqual(enqueue(edited['id'],group['id'])['message'],'Texto individual '+original)
@@ -85,7 +98,10 @@ class TemplatesTest(unittest.TestCase):
         tenant.update({'features':{'custom_messages':False}})
         self.assertFalse(self.call(path,method='GET').json()['enabled'])
         self.assertEqual(self.call(path,{'body':body,'revision':1},'PUT').status_code,404)
-        self.assertNotIn('Minha vitrine',self.operations.save_draft(uid,self.ta,draft)['message'])
+        free_message=self.operations.save_draft(uid,self.ta,draft)['message']
+        self.assertNotIn('Minha vitrine',free_message)
+        self.assertNotIn('Link de afiliado.',free_message)
+        self.assertIn(original,free_message)
         tenant.update({'features':{'custom_messages':True}})
         self.assertEqual(self.call(path,method='GET').json()['body'],body)
         self.login(self.b)
