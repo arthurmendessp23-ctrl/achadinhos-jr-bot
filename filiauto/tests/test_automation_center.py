@@ -29,6 +29,7 @@ class AutomationCenterTest(TestCase):
     account=Harness.account
     login=Harness.login
     call=Harness.call
+    image=Harness.image
     pro=Harness.pro
     product=Harness.product
 
@@ -209,8 +210,9 @@ class AutomationCenterTest(TestCase):
         def search(term,*_):
             items=feeds.get(term,[])
             return {'nodes':items[:3+3*phase],'has_next':False}
+        asset=self.operations.upload(uid,tid,self.image())
         def lookup(_uid,_tid,url,**_):
-            item={**candidate(by_url[url]),'source':'shopee','photo_asset':None,'verifiedAt':clock}
+            item={**candidate(by_url[url]),'source':'shopee','photo_asset':asset,'verifiedAt':clock}
             sid=uuid4().hex
             tenant.collection('productSnapshots').document(sid).set(item)
             return {**item,'verification_id':sid}
@@ -344,9 +346,10 @@ class AutomationCenterTest(TestCase):
             group.update(response.json())
         feeds={search:[node(index*10+j,productName=name+' '+str(j)) for j in (1,2)]
                for index,(_,_,_,search,name) in enumerate(specs,1)}
+        asset=self.operations.upload(uid,tid,self.image())
         def lookup(_uid,_tid,url,**_):
             raw=next(item for feed in feeds.values() for item in feed if item['offerLink']==url)
-            item={**candidate(raw),'source':'shopee','photo_asset':None,'verifiedAt':now()}
+            item={**candidate(raw),'source':'shopee','photo_asset':asset,'verifiedAt':now()}
             sid=uuid4().hex
             tenant.collection('productSnapshots').document(sid).set(item)
             return {**item,'verification_id':sid}

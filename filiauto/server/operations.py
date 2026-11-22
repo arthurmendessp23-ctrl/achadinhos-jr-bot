@@ -24,10 +24,10 @@ def identifier(value):
     return value
 
 
-def promotional_message(data):
-    def reais(cents):
-        return f"R$ {cents/100:,.2f}".replace(",", "_").replace(".", ",").replace("_", ".")
+def reais(cents):
+    return f"R$ {cents/100:,.2f}".replace(",", "_").replace(".", ",").replace("_", ".")
 
+def promotional_price(data):
     minimum = data['price_cents']
     maximum = data.get('maximum_price_cents')
     conditions = data.get('conditions') or {}
@@ -35,10 +35,18 @@ def promotional_message(data):
     price_line = ('Por a partir de' if maximum and maximum > minimum else 'Por') + f' *{reais(minimum)}*'
     if previous and previous > minimum:
         price_line = f'De ~{reais(previous)}~\n' + price_line
+    return price_line
+
+
+PRICE_NOTICE="⚠️ Preço e disponibilidade podem mudar a qualquer momento."
+
+
+def promotional_message(data):
+    price_line=promotional_price(data)
     return (
         f"🔥 *Olha esse achado da Shopee!*\n🛍️ *{data['name']}*\n\n{price_line}\n\n"
         f"🛒 *COMPRE AQUI*\n{data.get('url','')}\n\n"
-        "⚠️ Preço e disponibilidade podem mudar a qualquer momento."
+        + PRICE_NOTICE
         + ("\nLink de afiliado." if data.get('url') else "")
     )
 
@@ -123,7 +131,8 @@ class Operations:
             raise ValueError("A imagem não está disponível. Gere novamente ou restaure o backup.")
         return path
 
-    def lookup(self, uid, tid, url, *, catalogue_url=None, include_photo=True, reserve=None):
+    def lookup(self, uid, tid, url, *, catalogue_url=None, include_photo=True, reserve=None,
+               require_photo=False, photo_sources=(), photo_event=None):
         from .lookup_errors import LookupError
         self.collection(uid, tid, "connections", "integrations", write=True)
         ref = self.db.collection("tenants").document(tid).collection("connections").document("shopee")
@@ -144,8 +153,21 @@ class Operations:
             raise LookupError('provider') from None
         item.update({'original_url':url,'resolved_url':resolved,'url':url})
         image_url = item.pop("image_url", None)
+        image_urls=item.pop('image_urls',[])
         item["photo_asset"] = None
-        if image_url and include_photo:
+        if require_photo:
+            from .offer_media import PhotoUnavailable, download
+            raw=download([image_url,*image_urls,*photo_sources],photo_event or (lambda *_:None))
+            try:
+                # Persist the bounded transport-ready PNG without a second normalization.
+                media_id=secrets.token_hex(16)
+                self.write_file(uid,tid,media_id,raw,'product')
+                self.db.collection('tenants').document(tid).collection('media').document(media_id).update({'state':'active'})
+                item['photo_asset']=media_id
+            except (ValueError,OSError):
+                if photo_event:photo_event('failure','photo_upload_failed')
+                raise PhotoUnavailable('photo_upload_failed') from None
+        elif image_url and include_photo:
             try:item["photo_asset"] = self.upload(uid, tid, shopee.fetch_image(image_url))
             except ValueError:
                 # The catalogue can confirm a product even when its photo is unavailable.

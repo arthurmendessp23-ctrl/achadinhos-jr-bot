@@ -16,6 +16,13 @@ class DispatchWindowClosed(DispatchRejected):
     """The window closed between reserving the task and calling the transport."""
 
 
+class PhotoDispatchRejected(DispatchRejected):
+    def __init__(self,code,retry_at=None):
+        from .offer_media import MEDIA_WAIT
+        super().__init__(MEDIA_WAIT,code)
+        self.retry_at=retry_at
+
+
 GROUP_PERMISSION_PROBE_VERSION=2
 POSTING_HOLDS={
     'read_only': 'A conta vinculada está sem permissão para publicar neste grupo no WhatsApp Web.',
@@ -94,6 +101,13 @@ def prepare(op, job):
         rules=workflow_settings(dest,current.get('workflow'))
         if not open_window(rules.get('windows',[]),local_time(instant,rules['timezone'])):
             raise DispatchWindowClosed('A janela de publicação fechou antes do envio.','window_closed')
-        tx.update(ref, {'dispatchAttemptedAt': instant})
-        return {**connection, 'action': 'send', 'request_id': job['id'] + ':' + job['fence'], 'message': current['message']}
+        from .offer_media import automatic_message,required
+        needs_photo=required(current)
+        if needs_photo and (not current['snapshot'].get('photo_asset') or
+                            current['snapshot']['photo_asset']!=job['snapshot'].get('photo_asset')):
+            raise PhotoDispatchRejected('photo_missing')
+        message=automatic_message(current['snapshot'],current['message']) if needs_photo else current['message']
+        tx.update(ref, {'dispatchAttemptedAt': instant, 'message':message})
+        return {**connection, 'action': 'send', 'request_id': job['id'] + ':' + job['fence'], 'message': message,
+                'require_media':needs_photo}
     return reserve(op.db.transaction())

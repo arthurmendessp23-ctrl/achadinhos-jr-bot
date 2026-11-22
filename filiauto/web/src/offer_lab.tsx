@@ -7,10 +7,10 @@ const modes=['econômico','inteligente','aprofundado']
 type Provider=keyof typeof providers
 type Config={provider:Provider;model:string;mode:string;requests_month:number;tokens_run:number;tokens_month:number;allow_paid:boolean;input_price_million:number|null;output_price_million:number|null}
 type Filters={niche:string;keyword:string;minimum_cents:number;maximum_cents:number;minimum_rate:number;maximum_candidates:number;tokens_total:number;mode:string;source:string}
-type Result={id:string;status:string;version:string;started:string;filters:{niche:string};metrics:Record<string,number>;elapsed_ms?:number;failure?:string;selected?:string[];events?:{at:string;stage:string;count:number}[];products?:{id:string;name:string;photo:boolean;status:string;family:string;category:string;subcategory:string;price_cents:number;commission_cents:number|null;score:number|null;diversity:number;exceptional:boolean;reasons:string[];price:{samples:number;previous_cents:number|null;status:string;scope:string};factors:Record<string,number|null>}[];comparisons?:{model:string;provider:string;approved:number;rejected:number;agreement:number|null;consistency:number|null;supported_reasons:number|null;selected:string[];decisions:Record<string,{decision:string;reason:string}>;stats:{status:string;calls:number;cached:number;elapsed_ms?:number;input_tokens?:number;output_tokens?:number;cost_usd?:number|null}}[]}
+type Result={id:string;status:string;version:string;started:string;filters:{niche:string};metrics:Record<string,number>;elapsed_ms?:number;failure?:string;selected?:string[];events?:{at:string;stage:string;count:number;product?:string;reason?:string}[];products?:{id:string;name:string;photo:boolean;message_preview:string;media_status:string;status:string;family:string;category:string;subcategory:string;price_cents:number;commission_cents:number|null;score:number|null;diversity:number;exceptional:boolean;reasons:string[];price:{samples:number;previous_cents:number|null;status:string;scope:string};factors:Record<string,number|null>}[];comparisons?:{model:string;provider:string;approved:number;rejected:number;agreement:number|null;consistency:number|null;supported_reasons:number|null;selected:string[];decisions:Record<string,{decision:string;reason:string}>;stats:{status:string;calls:number;cached:number;elapsed_ms?:number;input_tokens?:number;output_tokens?:number;cost_usd?:number|null}}[]}
 const configDefaults=(provider:Provider='none'):Config=>({provider,model:'',mode:'econômico',requests_month:30,tokens_run:6000,tokens_month:50000,allow_paid:false,input_price_million:null,output_price_million:null})
 const stamp=(value:string)=>new Date(value).toLocaleString('pt-BR')
-const statusLabels:Record<string,string>={selecionado:'Selecionado',repetição:'Repetição recente',qualidade:'Qualidade abaixo dos critérios',incompatível:'Nicho incompatível',inconclusivo:'Evidência insuficiente',elegível:'Elegível, fora do limite desta seleção'}
+const statusLabels:Record<string,string>={imagem_indisponível:'Imagem indisponível — publicação adiada',selecionado:'Selecionado',repetição:'Repetição recente',qualidade:'Qualidade abaixo dos critérios',incompatível:'Nicho incompatível',inconclusivo:'Evidência insuficiente',elegível:'Elegível, fora do limite desta seleção'}
 const weightsLabels:Record<string,string>={price:'Preço comparável',niche:'Nicho',quality:'Qualidade',commission:'Comissão',diversity:'Diversidade',confidence:'Atualidade'}
 
 function ProviderForm({endpoint,initial,lab,onSave}:{endpoint:string;initial:Config;lab?:boolean;onSave?:()=>void}) {
@@ -98,7 +98,7 @@ export function OfferLab() {
   }
   function exportRun(){
     if(!run)return
-    const data={...run,products:run.products?.map(item=>({...item,photo:undefined})),filters:{niche:run.filters.niche}}
+    const data={...run,products:run.products?.map(item=>({...item,photo:undefined,message_preview:undefined})),filters:{niche:run.filters.niche}}
     const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}))
     const link=document.createElement('a');link.href=url;link.download='filiauto-laboratorio.json';link.click();window.setTimeout(()=>URL.revokeObjectURL(url),1000)
   }
@@ -148,7 +148,7 @@ export function OfferLab() {
       <h3>Execução · {run.status}</h3><p>{run.version} · {run.elapsed_ms===undefined?'':`${(run.elapsed_ms/1000).toFixed(1)} s`}</p>
       {run.failure&&<p role="alert">{run.failure}</p>}
       <dl className="ops-health">{Object.entries(run.metrics).map(([name,value])=><div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>
-      <h3>Linha do tempo</h3><ol>{run.events?.map((event,i)=><li key={i}><time dateTime={event.at}>{stamp(event.at)}</time> · {event.stage} · {event.count}</li>)}</ol>
+      <h3>Linha do tempo</h3><ol>{run.events?.map((event,i)=><li key={i}><time dateTime={event.at}>{stamp(event.at)}</time> · {event.stage}{event.product?' · '+(run.products?.find(item=>item.id===event.product)?.name||event.product):' · '+event.count}{event.reason?' · '+event.reason:''}</li>)}</ol>
       {run.selected&&<><h3>Ordem sugerida</h3><ol>{run.selected.map(id=><li key={id}>{run.products?.find(item=>item.id===id)?.name}</li>)}</ol></>}
       {run.products?.map(item=><article className="panel" key={item.id}><div className="row-actions">
         {item.photo&&<img src={`/api/v1${base}/runs/${run.id}/products/${encodeURIComponent(item.id)}/photo`} alt="" width={72} height={72} loading="lazy" style={{objectFit:'contain'}}/>}
@@ -157,6 +157,7 @@ export function OfferLab() {
         <p>{item.price.samples? `${item.price.samples} observações · ${item.price.status} · anterior ${money(item.price.previous_cents!)}`:'Histórico comparável indisponível.'} {item.price.scope==='range_min'?'Comparação do menor preço anunciado na faixa.':''}</p>
         <p>Comissão estimada {item.commission_cents===null?'indisponível':money(item.commission_cents)}. Frete e cupons não incluídos.</p>
         {item.reasons.length>0&&<p>{item.reasons.join(' · ')}</p>}
+        <p role="status">{item.media_status}</p><details><summary>Prévia da mensagem do WhatsApp</summary><p className="message-preview" style={{whiteSpace:"pre-wrap"}}>{item.message_preview}</p></details>
         <dl className="ops-health">{Object.entries(item.factors).map(([label,v])=><div key={label}><dt>{weightsLabels[label]}</dt><dd>{v??'Sem dados'}</dd></div>)}</dl>
       </details></article>)}
       {run.comparisons?.map((model,i)=><details className="panel" key={i}><summary>{model.provider} · {model.model} · {model.stats.status}</summary>

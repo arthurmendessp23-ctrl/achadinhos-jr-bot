@@ -16,6 +16,7 @@ from .operational_logs import record
 from .scout_niches import policy as niche_policy
 from .offer_selection import evaluate as evaluate_offer, fingerprint, order as order_offers
 from .offer_prices import histories
+from .offer_media import MEDIA_WAIT
 
 SEARCH_PAGES_PER_ROUND=3
 DETAIL_CHECKS_PER_ROUND=5
@@ -294,6 +295,9 @@ class Automations:
                     if managed and item.get('lastSeenAt',now()-timedelta(days=2))<now()-timedelta(days=1):
                         note('Produto antigo fora desta varredura')
                         continue
+                    if managed and item.get('photoRetryAt',now())>now():
+                        note(MEDIA_WAIT)
+                        continue
                     if decision and decision['status']!='elegível':
                         result['rejected']+=1
                         note('Seleção inteligente: '+decision['status'])
@@ -314,11 +318,16 @@ class Automations:
                             guard(tx)
                             tx.update(schedule,{'phase':'preparing'})
                         preparing(self.db.transaction())
-                    kwargs={'managed':True} if managed else {}
+                    def photo_event(stage,reason):
+                        record(self.db,'offer_photo_'+stage,**trace,offer=oid,reason=reason)
+                    kwargs={'managed':True,'photo_event':photo_event} if managed else {}
                     approval=Scout(self.op).approve(uid,tid,[row.id],guard=guard,refresh=config.get('rankedSelection',False),**kwargs)['results'][0]
                     if approval['status']=='error':
                         result['errors']+=1
-                        record(self.db,'candidate_rejected',**trace,reason=approval.get('code'))
+                        record(self.db,'candidate_rejected',**trace,reason=approval.get('reason') or approval.get('code'))
+                        if approval.get('code')=='photo_unavailable':
+                            note(MEDIA_WAIT)
+                            continue
                         if approval.get('code') in WAIT_REASONS:
                             wait_for(result,approval['code'],approval['retry_at'],approval.get('evidence'))
                             break
@@ -352,7 +361,7 @@ class Automations:
                     try:
                         priority = 101 - result['attempted'] if config.get('rankedSelection') else config['priority']
                         task=self.queue.enqueue(uid,tid,models.DistributionRequest(offer_id=oid,destination_id=did,require_review=config['require_review'],
-                            art=config['art'],send_photo=config.get('sendPhoto',False),format=config['format'],priority=max(0,priority)),guard=guard,automation_id=aid,correlation=correlation)
+                            art=config['art'],send_photo=managed or config.get('sendPhoto',False),format=config['format'],priority=max(0,priority)),guard=guard,automation_id=aid,correlation=correlation,require_photo=managed)
                         if task.get('createdAt',now())<result['at']:
                             result['duplicates']+=1
                             note('Oferta já registrada na fila')

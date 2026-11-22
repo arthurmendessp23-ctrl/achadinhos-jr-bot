@@ -172,10 +172,11 @@ class LocalDeliveryTest(unittest.TestCase):
         outside=node(16,productName='Tênis com tecnologia de amortecimento')
         pricey=node(17,priceMin='9999.00',productName='Forno elétrico')
 
-        def lookup(_uid,_tid,url,*,catalogue_url,include_photo=True):
+        asset=self.operations.upload(uid,self.ta,self.image())
+        def lookup(_uid,_tid,url,*,catalogue_url,include_photo=True,**_):
             product = next(value for value in nodes if value['offerLink']==url)
             self.assertEqual(catalogue_url,'https://shopee.com.br/product/1/'+str(product['itemId']))
-            snapshot = {**candidate(product),'source':'shopee','photo_asset':None,'verifiedAt':now()}
+            snapshot = {**candidate(product),'source':'shopee','photo_asset':asset,'verifiedAt':now()}
             sid = uuid4().hex
             self.repo.db.collection('tenants').document(self.ta).collection('productSnapshots').document(sid).set(snapshot)
             return {**snapshot,'verification_id':sid}
@@ -287,9 +288,10 @@ class LocalDeliveryTest(unittest.TestCase):
                  node(203,productName='Aquecedor Panela De Cera Quente Panela Elétrica Depilação Termocera 110v ou 220v',priceMin='70.00'),
                  node(204,productName='Air fryer digital',priceMin='299.00'),
                  node(205,productName='Kit de talheres inox',priceMin='31.00')]
+        asset=self.operations.upload(uid,self.ta,self.image())
         def lookup(_uid,_tid,url,**kwargs):
             product = next(value for value in items if value['offerLink']==url)
-            snapshot = {**candidate(product),'source':'shopee','photo_asset':None,'verifiedAt':now()}
+            snapshot = {**candidate(product),'source':'shopee','photo_asset':asset,'verifiedAt':now()}
             sid = uuid4().hex
             tenant.collection('productSnapshots').document(sid).set(snapshot)
             return {**snapshot,'verification_id':sid}

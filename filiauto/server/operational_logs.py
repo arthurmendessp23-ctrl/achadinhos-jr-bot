@@ -24,6 +24,12 @@ EVENTS = {
     'scout_ai': ('info', 'garimpo', 'Análise opcional de ofertas registrada. A seleção usa os critérios do motor nativo.'),
     'candidate_review': ('info', 'preparação', 'Confirmando os dados de um produto.'),
     'candidate_rejected': ('warning', 'preparação', 'O produto não passou na preparação.'),
+    'offer_photo_found': ('info', 'preparação', 'Fonte de imagem encontrada para o anúncio.'),
+    'offer_photo_url_valid': ('info', 'preparação', 'URL da imagem validada.'),
+    'offer_photo_download': ('info', 'preparação', 'Download da imagem iniciado.'),
+    'offer_photo_ready': ('success', 'preparação', 'Fotografia validada e compatível com o transporte.'),
+    'offer_photo_failure': ('warning', 'preparação', 'Imagem indisponível — publicação adiada.'),
+    'offer_media_unconfirmed': ('warning', 'whatsapp', 'O WhatsApp não confirmou a publicação com mídia.'),
     'queued': ('success', 'preparação', 'Oferta inserida na fila.'),
     'expedited': ('info', 'agendamento', 'Solicitação de envio antecipado registrada.'),
     'timing': ('warning', 'agendamento', 'Publicação adiada pelas regras de horário ou intervalo.'),
@@ -54,7 +60,9 @@ REASONS = {'no_group', 'lookup_failed', 'not_group', 'read_only', 'permission_un
            'candidate_invalid', 'product_not_returned', 'lookup_provider', 'lookup_redirect', 'lookup_credentials',
            'refilling', 'stocked', 'day_limit', 'publication_timing', 'unavailable', 'unknown',
            'connected', 'reconnecting', 'auth_failure', 'timeout', 'capacity', 'connecting', 'syncing', 'qr',
-           'ai_completed', 'ai_fallback', 'ai_native'}
+           'ai_completed', 'ai_fallback', 'ai_native',
+           'photo_missing','photo_url_invalid','photo_expired','photo_temporary','photo_rate','photo_invalid',
+           'photo_incompatible','photo_upload_failed','photo_recovery_exhausted','media_send_unconfirmed'}
 
 
 def record(db, code, *, tx=None, **data):

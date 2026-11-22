@@ -1,5 +1,7 @@
 ## Central de automações Pro
 
+- O Garimpo automático só prepara ofertas com fotografia válida do próprio anúncio. Use `offer_media.py` para validar fontes oficiais e PNG compatível. O despacho revalida a mídia do snapshot, inclusive de filas antigas. Uma falha anterior ao IPC pode adiar a oferta com limite de recuperação. Uma falha após chamar o SDK fica incerta e jamais deve ser repetida automaticamente ou convertida em texto avulso.
+
 - A seleção nativa em `offer_selection.py` é obrigatória no Garimpo automático canônico. Compare cada candidato com os anúncios recentes e pendentes do próprio grupo. A IA pode ajustar a classificação entre elegíveis, sem autorizar nicho incerto nem atestar dados comerciais. Preço anunciado e preço observado têm significados distintos. Preços Shopee por anúncio/variante ficam em `offerPrices` por operação, com amostras limitadas. Trate o mínimo de uma faixa como agregado e exija equivalência comprovada para comparar lojas.
 - Laboratório exclusivo do proprietário com MFA em `offer_lab.py`. Simulação e catálogo autorizado usam credenciais, resultados e histórico isolados. Provedores de IA são opcionais, com autorização, orçamento, cache, backoff e fallback nativo. O laboratório nunca importa o transporte nem escreve na fila.
 

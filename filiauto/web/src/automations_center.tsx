@@ -16,7 +16,7 @@ type Routine = {
  id:string; name:string; revision:string; channel:string; mode:string; registered:boolean
  settings?:Preferences; template?:string|null; pending?:number; sent?:number; simulated?:number
 }
-type Editor = {group:Routine; criteria:ScoutCriteria; interval:number; start:string; end:string; allDay:boolean; photo:boolean; commission:string; discount:string; template:string}
+type Editor = {group:Routine; criteria:ScoutCriteria; interval:number; start:string; end:string; allDay:boolean; commission:string; discount:string; template:string}
 const address=(id:string,history=false)=>'/app?'+new URLSearchParams({area:'automations',group:id,...(history?{view:'history'}:{})})
 
 function formFor(group:Routine,suggestedNiche:string):Editor {
@@ -24,7 +24,7 @@ function formFor(group:Routine,suggestedNiche:string):Editor {
  return {group,criteria:{niche:saved?.niche||suggestedNiche,minimum:saved?.minimum_cents?String(saved.minimum_cents/100):'',
   maximum:saved&&saved.maximum_cents<100000000?String(saved.maximum_cents/100):'',rate:saved?.minimum_rate_percent?String(saved.minimum_rate_percent):'',
   order:saved?.order||'relevance',discounted:Boolean(saved?.minimum_discount_percent)},
-  interval:saved?.interval_minutes||30,start:saved?.start||'08:00',end:saved?.end||'22:00',allDay:Boolean(saved?.all_day),photo:Boolean(saved?.image),
+  interval:saved?.interval_minutes||30,start:saved?.start||'08:00',end:saved?.end||'22:00',allDay:Boolean(saved?.all_day),
   commission:saved?.minimum_commission_cents?String(saved.minimum_commission_cents/100):'',
   discount:saved?.minimum_discount_percent?String(saved.minimum_discount_percent):'',template:group.template||''}
 }
@@ -139,10 +139,10 @@ export function AutomationsCenter({workspace,enabled,customMessages,suggestedNic
     {editor&&<form onSubmit={e=>{
      e.preventDefault()
      void run(async()=>{
-      const {group,criteria,interval,start,end,allDay,photo,commission,discount,template}=editor
+      const {group,criteria,interval,start,end,allDay,commission,discount,template}=editor
       await api(root+'/group-automations/'+group.id,adding?'POST':'PUT',{
        ...scoutPayload(criteria),minimum_commission_cents:Math.round(Number(commission||0)*100),
-       minimum_discount_percent:criteria.discounted?Number(discount||.01):0,interval_minutes:interval,start,end,all_day:allDay,image:photo,
+       minimum_discount_percent:criteria.discounted?Number(discount||.01):0,interval_minutes:interval,start,end,all_day:allDay,image:true,
        expected_revision:group.revision,...(customMessages?{template:template.trim()}:{}),
       })
       setEditor(null);setAdding(false);setNotice(adding?'Automação criada e pausada.':'Preferências salvas.')
@@ -161,7 +161,7 @@ export function AutomationsCenter({workspace,enabled,customMessages,suggestedNic
       <label>Horário final<input type="time" required value={editor.end} onChange={e=>setEditor({...editor,end:e.target.value})}/></label>
      </div>}
      {customMessages&&<label>Modelo de mensagem<textarea rows={4} maxLength={2000} placeholder="Usar o modelo do grupo ou da operação" value={editor.template} onChange={e=>setEditor({...editor,template:e.target.value})}/><small>Para um modelo próprio, inclua {'{link}'}. Você também pode usar {'{nome}'} e {'{preco}'}.</small></label>}
-     <label className="check"><input type="checkbox" checked={editor.photo} onChange={e=>setEditor({...editor,photo:e.target.checked})}/>Enviar fotografia junto da mensagem quando disponível</label>
+     <p className="hint">Toda publicação automática inclui a fotografia do produto.</p>
      <button type="submit" className="primary" disabled={busy}>{adding?'Criar automação':'Salvar preferências'}</button>
     </form>}
     <button type="button" className="secondary" disabled={busy} onClick={()=>{setAdding(false);setEditor(null)}}>Cancelar</button>

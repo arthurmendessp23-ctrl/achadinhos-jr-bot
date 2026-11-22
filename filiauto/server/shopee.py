@@ -160,8 +160,10 @@ def lookup(url, credentials):
             single = Decimal(str(node.get('priceMax'))) == price
         except InvalidOperation:
             single = False
+        from .offer_media import urls_from
         return {**{k:metrics.get(k) for k in ('commission_cents','rate_percent','rating','rating_count','sales','discount_percent','nicheEvidence','product_key','equivalence_key','variant_key')},
                 'price_scope':'range_min' if maximum_cents else 'single' if single else 'unknown',
+                'image_urls':urls_from(node),
                 "name": node["productName"], "price_cents": int(price * 100), "maximum_price_cents": maximum_cents,
                 "url": node.get("offerLink") or node["productLink"], "image_url": node.get("imageUrl"),
                 "source": "shopee"}
@@ -179,14 +181,20 @@ def image_url(url):
         raise ValueError("A foto precisa vir da CDN autorizada da Shopee.")
     return parsed
 
-def fetch_image(url, *, redirects=2):
-    return fetch_cdn_image(url,image_url,redirects=redirects)
+class ImageDownloadError(ValueError):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code=code
+
+
+def fetch_image(url, *, redirects=2, timeout=12):
+    return fetch_cdn_image(url,image_url,redirects=redirects,timeout=timeout)
 
 
 def fetch_cdn_image(url,validate,*,redirects=0,maximum=5_000_000,timeout=12):
     parsed=validate(url);host=parsed.hostname
     try:addresses=socket.getaddrinfo(host,443,type=socket.SOCK_STREAM)
-    except OSError:raise ValueError('Não foi possível localizar a CDN de imagem.') from None
+    except OSError:raise ImageDownloadError('photo_temporary','Não foi possível localizar a CDN de imagem.') from None
     if not addresses or any(not ipaddress.ip_address(row[4][0]).is_global for row in addresses):
         raise ValueError("Endereço de imagem inválido.")
     import http.client,ssl
@@ -206,9 +214,11 @@ def fetch_cdn_image(url,validate,*,redirects=0,maximum=5_000_000,timeout=12):
             target=urljoin(url,response.getheader('Location'))
             connection.close()
             return fetch_cdn_image(target,validate,redirects=redirects-1,maximum=maximum,timeout=timeout)
-        if response.status!=200:raise ValueError('A foto não foi disponibilizada pela CDN autorizada.')
+        if response.status!=200:
+            code='photo_expired' if response.status in {401,403,404,410} else 'photo_rate' if response.status==429 else 'photo_temporary' if response.status in {408,425} or response.status>=500 else 'photo_url_invalid'
+            raise ImageDownloadError(code,'A foto não foi disponibilizada pela CDN autorizada.')
         raw=response.read(maximum+1)
-        if len(raw)>maximum:raise ValueError('Imagem excede o limite de tamanho.')
+        if len(raw)>maximum:raise ImageDownloadError('photo_incompatible','Imagem excede o limite de tamanho.')
         return raw
-    except (OSError,http.client.HTTPException):raise ValueError('Não foi possível carregar a foto do produto.') from None
+    except (OSError,http.client.HTTPException):raise ImageDownloadError('photo_temporary','Não foi possível carregar a foto do produto.') from None
     finally:connection.close()

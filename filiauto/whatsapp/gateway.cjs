@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const readline = require('node:readline');
 const {Client, LocalAuth, MessageMedia} = require('whatsapp-web.js');
-const {sendOffer,PreflightError,checkGroup} = require('./sender.cjs');
+const {sendOffer,PreflightError,MediaUnconfirmed,checkGroup} = require('./sender.cjs');
 const QRCode = require('qrcode');
 const ROOT = '/data/whatsapp';
 process.umask(0o077);
@@ -131,7 +131,10 @@ async function command(value) {
     if(!/^[a-f0-9]{32}:[a-f0-9]{32}$/.test(value.request_id||''))return;
     let state='unknown',reason;
     try{state=await sendOffer(clients.get(value.key),value,MessageMedia);}
-    catch(error){if(error instanceof PreflightError){state='rejected';reason=error.message;}}
+    catch(error){
+      if(error instanceof PreflightError){state='rejected';reason=error.message;}
+      else if(error instanceof MediaUnconfirmed)reason='media_send_unconfirmed';
+    }
     emit(value.key,value.revision,{request_id:value.request_id,state,reason});return;
   }
   if(value.action==='connect')return connect(value);

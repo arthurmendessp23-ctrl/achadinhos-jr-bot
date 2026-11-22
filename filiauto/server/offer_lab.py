@@ -1,5 +1,6 @@
 """Admin MFA sandbox for inspecting the selection engine. Never imports delivery."""
 from datetime import timedelta
+from io import BytesIO
 import json
 import re
 import time
@@ -15,6 +16,7 @@ from pydantic import Field, model_validator
 from . import shopee
 from .models import Command
 from .offer_prices import histories, record
+from .offer_media import MEDIA_WAIT, PhotoUnavailable, download
 from .offer_selection import VERSION, WEIGHTS, evaluate, fingerprint, select, summarize
 from .repository import AccessDenied, key, now
 from .scout import candidate
@@ -168,6 +170,7 @@ class Lab:
             try:fresh=request(shopee.lookup,item['product_url'])
             except shopee.ProductNotReturned:continue
             fresh.update(product_key=item['product_key'],verifiedAt=now(),affiliate_link_provided=item['affiliate_link_provided'])
+            fresh['image_urls']=list(dict.fromkeys([*(fresh.get('image_urls') or []),*(item.get('image_urls') or [])]))
             @firestore.transactional
             def save(tx):
                 record(self.root.collection('prices'),fresh,fresh['verifiedAt'],tx)
@@ -180,8 +183,10 @@ class Lab:
         instant=time.monotonic()
         def active():
             return (ref.get().to_dict() or {}).get('status')=='running'
-        def log(stage,count=0):
-            if active():ref.update({'events':firestore.ArrayUnion([{'at':now(),'stage':stage,'count':count}])})
+        def log(stage,count=0,*,product=None,reason=None):
+            if active():ref.update({'events':firestore.ArrayUnion([{'at':now(),'stage':stage,'count':count,
+                                                                  **({'product':product} if product else {}),
+                                                                  **({'reason':reason} if reason else {})}])})
         def finish(status,**fields):
             @firestore.transactional
             def save(tx):
@@ -211,7 +216,33 @@ class Lab:
                              for identifier,item in items)
             log('histórico comparável',have_history)
             stamp=now()
-            chosen,results=select(items,config.niche,[],history,stamp,8,weights)
+            from PIL import Image
+            from .operations import promotional_message
+            photos={}
+            events={'found':'Imagem encontrada','url_valid':'URL de imagem validada','download':'Download da imagem iniciado',
+                    'ready':'Imagem validada e pronta para transporte','failure':'Falha ao preparar a imagem'}
+            for identifier,item in items:
+                if not active():return
+                if classify(config.niche,item)!='compatible':continue
+                try:
+                    raw=download([item.get('image_url'),*(item.get('image_urls') or [])],
+                                 lambda stage,reason:log(events[stage],product=identifier,reason=reason))
+                    with Image.open(BytesIO(raw)) as picture:
+                        picture.thumbnail((320,320),Image.Resampling.LANCZOS)
+                        preview=BytesIO()
+                        picture.save(preview,'PNG')
+                    ref.collection('photos').document(key(identifier)).set({'png':preview.getvalue()})
+                    photos[identifier]=True
+                except PhotoUnavailable as error:
+                    log('Produto sem mídia válida',product=identifier,reason=error.code)
+            selectable=items if config.source=='fixture' else [(identifier,item) for identifier,item in items
+                                                                if photos.get(identifier) and item.get('verifiedAt')]
+            chosen,results=select(selectable,config.niche,[],history,stamp,8,weights)
+            for identifier,item in items:
+                if identifier not in results:
+                    value=evaluate(item,config.niche,[],history.get(identifier,()),stamp,weights)
+                    if value['status']=='elegível':value['status']='imagem_indisponível'
+                    results[identifier]=value
             log('seleção nativa concluída',len(chosen))
             baselines={identifier:evaluate(item,config.niche,[],history.get(identifier,()),stamp,weights) for identifier,item in items}
             advisor_input=[(identifier,payload(item,baselines[identifier])) for identifier,item in items]
@@ -224,7 +255,7 @@ class Lab:
                     advisor_input,authorized=config.authorize_paid and self.p.profile.name=='development',run_budget=remaining_tokens,
                     progress=log,active=active)
                 remaining_tokens-=stats.get('reserved_tokens',0)
-                compared,_=select(items,config.niche,[],history,stamp,8,weights,hints(decisions))
+                compared,_=select(selectable,config.niche,[],history,stamp,8,weights,hints(decisions))
                 truth={identifier:assessment['status']=='elegível' for identifier,assessment in baselines.items()}
                 agreement=[(value['decision']=='aprovar')==truth[identifier] for identifier,value in decisions.items() if value['decision']!='incerto']
                 comparisons.append({'model':settings.model,'provider':settings.provider,'stats':stats,'selected':compared,
@@ -247,11 +278,10 @@ class Lab:
             products=[]
             for identifier,item in items:
                 value=results[identifier]
-                photo=item.get('image_url')
-                if photo:
-                    try:shopee.image_url(photo)
-                    except ValueError:photo=None
-                products.append({'id':identifier,'name':item['name'],'photo':photo,
+                photo=bool(photos.get(identifier))
+                preview=promotional_message({**item,'url':item.get('url') or ''})
+                products.append({'id':identifier,'name':item['name'],'photo':photo,'message_preview':preview,
+                                 'media_status':'Mídia pronta para transporte' if photo else MEDIA_WAIT,
                                  'price_cents':item['price_cents'],'commission_cents':item.get('commission_cents'),
                                  'rating':item.get('rating'),'rating_count':item.get('rating_count'),'sales':item.get('sales'),
                                  'advertised_discount':item.get('discount_percent'),**value})
@@ -262,7 +292,7 @@ class Lab:
                    'com histórico':have_history,'quedas confirmadas':sum((v['price']['change_percent'] or 0)>0 for v in results.values()),
                    'repetitivos':summary.get('repetição',0),'rejeitados por qualidade':summary.get('qualidade',0),
                    'analisados por modelos':len({identifier for row in comparisons for identifier in row['decisions']}),
-                   'selecionados':len(chosen),'chamadas':calls+sum(row['stats']['calls'] for row in comparisons)})
+                   'selecionados':len(chosen),'mídia validada':len(photos),'chamadas':calls+sum(row['stats']['calls'] for row in comparisons)})
         except (ValueError, KeyError, TypeError, httpx.HTTPError):
             log('análise interrompida')
             finish('falha',failure='A fonte ou a configuração não permitiu concluir a análise.')
@@ -345,11 +375,12 @@ def install(app, current_session):
         return {'id':run_id,**data,'products':[{**item,'photo':bool(item['photo'])} for item in data.get('products',[])]}
     @app.get(base+'/runs/{run_id}/products/{product_id}/photo')
     def photo(run_id:str,product_id:str,service=Depends(lab)):
-        data=run_ref(service,run_id).get().to_dict() or {}
-        image=next((item['photo'] for item in data.get('products',[]) if item['id']==product_id),None)
-        if not image:raise AccessDenied
-        from .private_images import preview
-        return Response(preview(key(service.uid),image),media_type='image/png')
+        ref=run_ref(service,run_id)
+        data=ref.get().to_dict() or {}
+        if not any(item['id']==product_id and item['photo'] for item in data.get('products',[])):raise AccessDenied
+        image=ref.collection('photos').document(key(product_id)).get().to_dict() or {}
+        if not image.get('png'):raise AccessDenied
+        return Response(image['png'],media_type='image/png')
     @app.post(base+'/runs/{run_id}/stop')
     def stop(run_id:str,service=Depends(lab)):
         service.stop(run_ref(service,run_id))

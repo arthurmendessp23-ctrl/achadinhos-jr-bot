@@ -28,6 +28,7 @@ const states: Record<string,string> = {
   approval: 'Aguardando aprovação',
   review: 'Nenhuma oferta elegível agora. Confira os motivos na fila.',
   price_verification: 'Confirmando preço e disponibilidade na Shopee…',
+  photo_unavailable: 'Imagem indisponível — publicação adiada',
   shopee_rate: 'A Shopee limitou as consultas. A fila aguarda a próxima tentativa.',
   shopee_busy: 'Aguardando disponibilidade para consultar a Shopee.',
   plan_quota: 'Limite de consultas da operação atingido.',

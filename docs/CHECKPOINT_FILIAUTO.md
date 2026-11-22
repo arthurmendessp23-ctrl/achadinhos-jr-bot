@@ -1,3 +1,7 @@
+## Fotografia obrigatória na publicação automática
+
+No histórico local, 103 de 156 envios automáticos aceitos na amostra haviam sido encaminhados sem mídia. A preparação tolerava falha de download e o transporte permitia texto sozinho. O Garimpo agora exige fotografia válida do próprio anúncio. A distribuição confere novamente o arquivo e a sessão antes do IPC, inclusive em tarefas antigas. Veja os critérios e os limites de recuperação no README.
+
 ## Motor nativo de ofertas e Laboratório de IA
 
 O Garimpo automático canônico usava ordenação comercial e deduplicação por anúncio. Anúncios diferentes da mesma família podiam ocupar a fila. A seleção nativa agora usa o contexto recente do grupo, famílias, similaridade, preço observado e critérios de qualidade antes da preparação. A verificação dos dados comerciais continua antes do enfileiramento. Consulte o README para configuração e interpretação.

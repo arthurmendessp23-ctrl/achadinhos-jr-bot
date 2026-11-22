@@ -14,7 +14,8 @@ from google.cloud import firestore
 from fastapi import Depends
 from pydantic import Field
 from .models import Command
-from .local_delivery import DispatchRejected,GROUP_PERMISSION_PROBE_VERSION,POSTING_HOLDS
+from .local_delivery import DispatchRejected,PhotoDispatchRejected,GROUP_PERMISSION_PROBE_VERSION,POSTING_HOLDS
+from .offer_media import PhotoUnavailable, required as photo_required, stored_photo
 from .operational_logs import job_event,record
 from .repository import AccessDenied,key as document_key,now
 from .operations import identifier
@@ -230,6 +231,8 @@ class WebRunner:
         if box.get('preflight'):raise box['preflight']
         if box.get('rejected'):
             code=box['rejected']
+            if photo_required(job) and code=='invalid_media':
+                raise PhotoDispatchRejected('photo_incompatible')
             raise DispatchRejected(REJECTIONS[code],code)
         if box.get('error'):raise ValueError('Envio não confirmado. Sem repetição automática.')
         return box['receipt']
@@ -240,15 +243,22 @@ class WebRunner:
         if box.get('expired'):return
         try:
             from .local_delivery import prepare
+            required=photo_required(job)
+            photo=job.get('snapshot',{}).get('photo_asset')
+            if required:
+                try:raw=stored_photo(self.service.op,job['actor'],job['tenantId'],photo)
+                except PhotoUnavailable as error:raise PhotoDispatchRejected(error.code) from None
             command=prepare(self.service.op,job)
-            media = job.get('mediaId') or (job.get('snapshot',{}).get('photo_asset') if job.get('request',{}).get('send_photo') else None)
-            if media:
+            if command['require_media']!=required:raise PhotoDispatchRejected('photo_missing')
+            media = photo if required else job.get('mediaId') or (photo if job.get('request',{}).get('send_photo') else None)
+            if media and not required:
                 path=self.service.op.file(job['actor'],job['tenantId'],media)
                 raw=path.read_bytes()
                 if len(raw)>5_000_000:raise ValueError('Arte excede limite de envio.')
+            if media:
                 command['media']=base64.b64encode(raw).decode()
             if not self.process or self.process.poll() is not None:raise ValueError('Conexão indisponível.')
-            self.receipts[command['request_id']]=(done,box,command['key'],command['revision'])
+            self.receipts[command['request_id']]=(done,box,command['key'],command['revision'],job)
             self.process.stdin.write(json.dumps(command)+'\n');self.process.stdin.flush()
             job_event(self.db,'dispatch_requested',job,photo=bool(media),connected=True)
         except DispatchRejected as error:
@@ -298,13 +308,16 @@ class WebRunner:
             if event.get('request_id'):
                 pending=self.receipts.pop(event['request_id'],None)
                 if pending:
-                    done,box,session_key,revision=pending
+                    done,box,session_key,revision,job=pending
                     if event.get('key')!=session_key or event.get('revision')!=revision:box['error']=True
                     elif event.get('state')=='rejected' and event.get('reason') in REJECTIONS:
                         box['rejected']=event['reason']
                     elif event.get('state')=='sent':
                         box['receipt']={'id':event['request_id'],'state':'sent','real_delivery':False,'transport_accepted':True}
-                    else:box['error']=True
+                    else:
+                        box['error']=True
+                        if event.get('reason')=='media_send_unconfirmed':
+                            job_event(self.db,'offer_media_unconfirmed',job,reason='media_send_unconfirmed')
                     done.set()
                 continue
             try:self.service.event(event)

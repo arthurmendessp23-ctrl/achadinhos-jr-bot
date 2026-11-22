@@ -11,10 +11,11 @@ from .destinations import Destinations,evaluate,message,publication_capacity,wor
 from .publication_schedule import after_interval,local_time,next_publication,open_window,timing_hold
 from .operations import identifier
 from .repository import now,key,AccessDenied
-from .local_delivery import DispatchRejected, DispatchWindowClosed, POSTING_HOLDS, allowed,authorize
+from .local_delivery import DispatchRejected, DispatchWindowClosed, PhotoDispatchRejected, POSTING_HOLDS, allowed,authorize
 from .scout_niches import classify,known as known_niche
 from .shopee import RequestWait
 from .operational_logs import job_event
+from .offer_media import MEDIA_WAIT, PhotoUnavailable, automatic_message, required as photo_required, stored_photo
 
 
 def publication_key(offer):
@@ -666,7 +667,7 @@ class Distribution:
             if not repeat_allowed(ledger.get(publication_key(offer)),offer,destination):
                 output['advance_blockers'][row.id]='Produto já publicado ou com resultado incerto.'
                 continue
-            waiting_for_price=job.get('blocked') in {'price_verification','shopee_rate','shopee_busy','plan_quota'}
+            waiting_for_price=job.get('blocked') in {'price_verification','shopee_rate','shopee_busy','plan_quota','photo_unavailable'}
             if workflow=='manual' and reserved and reserved!=row.id:
                 output['advance_blockers'][row.id]='Há outra oferta antecipada neste grupo.'
             elif may_advance and not job.get('dispatchAttemptedAt') and not (waiting_for_price and job['dueAt']>current):
@@ -721,7 +722,7 @@ class Distribution:
             check=self.dest.check(uid,tid,did,job['offerId'],at=instant,tx=tx,workflow=job.get('workflow'))
             if not offer or offer['updatedAt']!=job['offerRevision'] or not (self.destination_matches(job,dest) or self.may_rebind_automatic(job,dest)) or not check['rules_accepted']:
                 raise ValueError('A oferta ou as regras mudaram. Revise antes de enviar.')
-            if job.get('blocked') in {'price_verification','shopee_rate','shopee_busy','plan_quota'} and job['dueAt']>instant:
+            if job.get('blocked') in {'price_verification','shopee_rate','shopee_busy','plan_quota','photo_unavailable'} and job['dueAt']>instant:
                 raise ValueError('Aguarde a confirmação dos dados pela Shopee antes de antecipar a oferta.')
             if (offer.get('source')=='shopee' and 'operationMode' not in dest and job.get('workflow')!='automated' and
                     offer.get('verifiedAt',instant-timedelta(days=1))<instant-timedelta(minutes=15)):
@@ -784,7 +785,7 @@ class Distribution:
                 tx.update(ref,{'state':'review','error':'Os dados comerciais mudaram ou não puderam ser confirmados. Revise a oferta.'})
         try:confirm(self.db.transaction())
         except AccessDenied:pass
-    def enqueue(self,uid,tid,data,*,guard=None,automation_id=None,correlation=None):
+    def enqueue(self,uid,tid,data,*,guard=None,automation_id=None,correlation=None,require_photo=False):
         tenant=self.tenant(uid,tid,True)
         did=identifier(data.destination_id);oid=identifier(data.offer_id)
         if data.scheduled_at and data.scheduled_at>now()+timedelta(days=366):raise ValueError('Agende no máximo um ano à frente.')
@@ -850,6 +851,9 @@ class Distribution:
             value['expiresAt']=expires
             value['groupBinding']=self.queue_binding(current)
             value['workflow']=workflow
+            if require_photo and workflow=='automated':value['photoRequired']=True
+            if photo_required(value):
+                value['message']=snapshot['message']=automatic_message(snapshot,value['message'])
             if correlation:value['correlation']=correlation
             value['workflowRevision']=self.workflow_revision(current,workflow)
             value['origin']=canonical.get('origin','unknown')
@@ -919,6 +923,48 @@ class Distribution:
             tx.create(self.db.collection('tenants').document(tid).collection('audit').document(),{'actor':uid,'action':'distribution.'+action,'resource':jid,'at':now()})
             return 'cancelled' if action=='cancel' else 'pending'
         return update(self.db.transaction())
+    def ensure_photo(self,ref,job):
+        """Repair the reserved snapshot's photo without changing price, link or message."""
+        from .shopee import product_ids
+        uid,tid=job['actor'],job['tenantId']
+        snapshot=job['snapshot']
+        try:
+            stored_photo(self.op,uid,tid,snapshot.get('photo_asset'))
+            return job
+        except PhotoUnavailable as missing:
+            job_event(self.db,'offer_photo_failure',job,reason=missing.code)
+        if snapshot.get('source')!='shopee':
+            raise PhotoDispatchRejected('photo_missing')
+        try:
+            url=snapshot.get('resolved_url') or snapshot['url']
+            expected=':'.join(product_ids(url))
+            if snapshot.get('product_key',expected)!=expected:raise PhotoUnavailable('photo_invalid')
+            refreshed=self.op.lookup(uid,tid,snapshot['url'],catalogue_url=url,require_photo=True,
+                                     photo_event=lambda stage,reason:job_event(self.db,'offer_photo_'+stage,job,reason=reason))
+            if refreshed.get('product_key')!=expected:raise PhotoUnavailable('photo_invalid')
+            asset=refreshed.get('photo_asset')
+            stored_photo(self.op,uid,tid,asset)
+        except RequestWait as wait:
+            raise PhotoDispatchRejected('photo_temporary',wait.retry_at) from None
+        except PhotoUnavailable as error:
+            raise PhotoDispatchRejected(error.code) from None
+        except (KeyError,ValueError,OSError):
+            raise PhotoDispatchRejected('photo_missing') from None
+        @firestore.transactional
+        def save(tx):
+            current=ref.get(transaction=tx).to_dict() or {}
+            tenant=self.tenant(uid,tid,True,tx=tx)
+            self.automation_guard(uid,tid,current.get('automationId'),tx)
+            media=tenant.collection('media').document(asset)
+            meta=media.get(transaction=tx).to_dict() or {}
+            if (current.get('state')!='running' or current.get('fence')!=job['fence']
+                    or current.get('dispatchAttemptedAt') or meta.get('state')!='active'):
+                raise PhotoDispatchRejected('photo_missing')
+            tx.set(media.collection('references').document('distribution-'+ref.id),{'tenantId':tid,'kind':'distribution','jobId':ref.id})
+            tx.update(ref,{'snapshot.photo_asset':asset})
+        save(self.db.transaction())
+        return {**job,'snapshot':{**snapshot,'photo_asset':asset}}
+
     def tick(self,*,tenant_id=None,actor=None,recent_manual=False):
         root=self.db.collection('distributionJobs')
         if tenant_id is not None or actor is not None:
@@ -1095,7 +1141,7 @@ class Distribution:
                     tx.update(ref,{'state':'review','error':'Repetição bloqueada: exige mudança relevante de preço verificada e limite configurado. Resultado incerto também impede repetição.'});return None
                 if stale:
                     tx.update(ref,{'state':'review','error':'Consulta comercial vencida. Revalide a oferta no editor antes de aprovar novamente.'});return None
-                if job['request']['art'] and not job.get('mediaId'):
+                if job['request']['art'] and not job.get('mediaId') and not photo_required(job):
                     # Art preparation happens outside this transaction and never dispatches.
                     return {'id':row.id,**job,'prepare_art':True}
                 usage=group.collection('usage').document(check['date_key'])
@@ -1106,7 +1152,8 @@ class Distribution:
                 tx.set(publication,{'state':'running','jobId':row.id,'fence':token,'previous':last,'price_cents':offer['price_cents']})
                 tx.set(usage,{'count':previous.get('count',0)+1,'simulated':dest['channel']=='simulation'},merge=True)
                 tx.set(lane_ref,{'jobId':row.id,'fence':token,'leaseUntil':lease_until},merge=True)
-                tx.update(ref,{'state':'running','fence':token,'leaseUntil':lease_until,'attempts':job.get('attempts',0)+1,'blocked':firestore.DELETE_FIELD,**bound})
+                clear_photo_error={'error':firestore.DELETE_FIELD} if job.get('blocked')=='photo_unavailable' else {}
+                tx.update(ref,{'state':'running','fence':token,'leaseUntil':lease_until,'attempts':job.get('attempts',0)+1,'blocked':firestore.DELETE_FIELD,**bound,**clear_photo_error})
                 job_event(self.db,'reserved',job,tx,due_at=job['dueAt'],lease_until=lease_until,
                           queue_delay_seconds=round(max(0,(instant-job['dueAt']).total_seconds()),3),
                           permitted=True,connected=True,simulated=job.get('simulated',True))
@@ -1169,6 +1216,7 @@ class Distribution:
             try:
                 self.p.actor_active(job['actor'])
                 self.automation_guard(job['actor'],job['tenantId'],job.get('automationId'))
+                if photo_required(job):job=self.ensure_photo(ref,job)
                 if job.get('simulated',True):receipt=simulate_transport(job)
                 elif self.transport:receipt=self.transport(job)
                 else:raise ValueError('Transporte local indisponível.')
@@ -1224,7 +1272,16 @@ class Distribution:
                     else:tx.delete(publication)
                     deferred=isinstance(error,DispatchWindowClosed) or error.code in POSTING_HOLDS
                     changes={'dispatchAttemptedAt':firestore.DELETE_FIELD}
-                    if deferred:
+                    if isinstance(error,PhotoDispatchRejected):
+                        count=current.get('photoRecoveryAttempts',0)+1
+                        due=max(now()+timedelta(seconds=90),error.retry_at or now())
+                        can_retry=count<2 and current['expiresAt']>due
+                        changes.update(state='pending' if can_retry else 'failed',dueAt=due,
+                                       blocked='photo_unavailable',error=MEDIA_WAIT if can_retry else 'Imagem indisponível após a recuperação.',
+                                       photoRecoveryAttempts=count,attempts=max(0,current.get('attempts',1)-1))
+                        job_event(self.db,'offer_photo_failure',{'id':row.id,**current},tx,
+                                  reason=error.code if can_retry else 'photo_recovery_exhausted')
+                    elif deferred:
                         changes.update(state='pending',dueAt=now()+timedelta(seconds=60 if error.code in POSTING_HOLDS else 0),
                                        blocked=error.code,attempts=max(0,current.get('attempts',1)-1))
                     else:

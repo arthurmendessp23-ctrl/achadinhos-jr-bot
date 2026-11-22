@@ -1,3 +1,9 @@
+## Fotografia obrigatória
+
+- Testes de mídia cobriram URL expirada com alternativa do mesmo anúncio, erro temporário e retomada, URL não autorizada, arquivo inválido e mídia acima do limite. Na fila simulada, uma oferta sem foto ficou pendente, a oferta seguinte foi publicada e uma tarefa antiga teve fotografia recuperada sem alterar o link nem a mensagem. Após duas recusas antes do envio, a tarefa sem foto terminou com falha.
+- O gateway simulado recusou ausência de anexo, preservou a legenda curta e vinculou a legenda longa à fotografia por resposta. Uma falha do SDK deixou o envio incerto, sem mensagem avulsa nem repetição automática.
+- No Laboratório, a amostra Shopee simulada exibiu a miniatura e a mensagem do produto com imagem válida, com a trilha de validação. O anúncio sem mídia ficou fora da seleção. Nenhum envio externo foi solicitado.
+
 ## Motor de ofertas e Laboratório
 
 - O cenário com os nove títulos selecionou oito candidatos em cinco famílias, sem repetir uma família consecutivamente. A terceira panela ficou fora do limite da execução. Os preços do cenário são sintéticos e o motor informou histórico insuficiente para todos.

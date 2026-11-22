@@ -50,6 +50,7 @@ def candidate(node):
     reviews=number(node.get('ratingCount'),1000000000)
     variant=node.get('variantId')
     from .offer_selection import comparable_key
+    from .offer_media import urls_from
     image=None
     try:
         if node.get('imageUrl'):shopee.image_url(node['imageUrl']);image=node['imageUrl']
@@ -60,7 +61,7 @@ def candidate(node):
             'equivalence_key':comparable_key(node),
             'variant_key':str(variant)[:80] if isinstance(variant,(str,int)) and not isinstance(variant,bool) else None,
             'rating_count':int(reviews) if reviews is not None else None,
-            'image_url':image,
+            'image_url':image,'image_urls':urls_from(node),
             'rate_percent':float(rate*100) if rate is not None else None,
             'commission_cents':int((price*rate*100).to_integral_value(rounding=ROUND_DOWN)) if rate is not None else None,
             'rating':float(rating) if rating is not None else None,'sales':int(sales) if sales is not None else None,
@@ -274,6 +275,8 @@ class Scout:
                     'reasons':passed,'foundAt':old.get('foundAt',queried_at),'lastSeenAt':max(old.get('lastSeenAt',queried_at),queried_at),'apiPage':page,
                     'profileRevision':value['revision'],'rankScore':max(-1_000_000_000,ranking(item,profile.order)),
                     'keyword':terms[keyword_index],'status':old.get('status','pending'),'offerId':old.get('offerId')}
+                if old.get('photoRetryAt',now())>now():
+                    result['photoRetryAt']=old['photoRetryAt']
                 tx.set(ref,result)
                 return result,bool(old)
             item,duplicate=publish(self.db.transaction())
@@ -324,7 +327,8 @@ class Scout:
             else:tx.delete(fav)
         update(self.db.transaction())
 
-    def approve(self,uid,tid,ids,*,guard=None,refresh=False,managed=False):
+    def approve(self,uid,tid,ids,*,guard=None,refresh=False,managed=False,photo_event=None):
+        from .offer_media import PhotoUnavailable, stored_photo
         tenant=self.tenant(uid,tid,True)
         self.p.require(uid,tid,'offers',write=True)
         # Validate the entire selection before doing any network or write operation.
@@ -338,7 +342,11 @@ class Scout:
             import_key = ('scout-auto:'+item['profileId']+':' if guard else 'scout:')+item['product_key']
             oid=key(import_key)[:32]
             existing=tenant.collection('offers').document(oid).get().to_dict()
-            if existing and (not refresh or (
+            existing_photo=True
+            if managed and existing:
+                try:stored_photo(self.op,uid,tid,existing.get('photo_asset'))
+                except PhotoUnavailable:existing_photo=False
+            if existing and existing_photo and (not refresh or (
                 existing.get('verifiedAt',now()-timedelta(days=1)) > now()-timedelta(minutes=10)
                 and existing.get('price_cents') == item['price_cents']
                 and (not confirm_type or classify(original_profile.get('niche',''),existing)=='compatible')
@@ -347,6 +355,9 @@ class Scout:
             try:
                 # Re-query at approval time: discovery never proves a current price/photo.
                 lookup_options={}
+                if managed:
+                    lookup_options.update(require_photo=True,photo_sources=tuple(item.get('image_urls') or [item.get('image_url')]),
+                                          photo_event=photo_event)
                 if self.p.features(tid)['limits'].get('scout_requests_day') is not None:
                     def reserve_detail(tx):
                         if guard:guard(tx)
@@ -355,6 +366,7 @@ class Scout:
                 # The authenticated product feed already binds the IDs to its affiliate link.
                 # Query the canonical address without replacing the original affiliate URL.
                 fresh=self.op.lookup(uid,tid,item['url'],catalogue_url=item.get('product_url'),**lookup_options)
+                if managed:stored_photo(self.op,uid,tid,fresh.get('photo_asset'))
                 self.tenant(uid,tid,True)
                 p=self.profile(uid,tid,item['profileId'])
                 if p['revision']!=original_profile['revision']:raise ValueError('O perfil mudou durante a aprovação. Revise os critérios.')
@@ -411,6 +423,13 @@ class Scout:
                 results.append({'id':ref.id,'status':'error','code':'product_not_returned','detail':str(error)})
             except LookupError as error:
                 results.append({'id':ref.id,'status':'error','code':'lookup_'+error.code,'detail':str(error)})
+            except PhotoUnavailable as error:
+                @firestore.transactional
+                def defer_photo(tx):
+                    if guard:guard(tx)
+                    tx.update(ref,{'photoRetryAt':now()+timedelta(minutes=10)})
+                defer_photo(self.db.transaction())
+                results.append({'id':ref.id,'status':'error','code':'photo_unavailable','reason':error.code})
             except ValueError as error:results.append({'id':ref.id,'status':'error','code':'candidate_invalid','detail':str(error)})
         return {'results':results}
 
