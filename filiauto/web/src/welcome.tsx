@@ -90,12 +90,11 @@ export function Welcome({workspace,initial,manual,pro,done}:{
    {step===2&&<RadioChoices items={experiences} value={answers.experience} change={value=>update('experience',value)} name="experience" cards/>}
    {step===3&&<>
     <p>Selecione os tipos de produtos que costuma divulgar.</p>
-    <div className="welcome-niches">{niches.map(([name,path])=><button type="button" key={name} aria-pressed={answers.niches.includes(name)} onClick={()=>toggle(name)}>
+    <div className="welcome-niches">{niches.filter(([name])=>name!=='Outros'||answers.niches.includes(name)).map(([name,path])=><button type="button" key={name} aria-pressed={answers.niches.includes(name)} onClick={()=>toggle(name)}>
      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={path}/></svg>
      <span>{name}</span>{answers.niches.includes(name)&&<span className="welcome-choice-mark"><Icon name="check" size={11}/></span>}
     </button>)}</div>
     {answers.niches.length>1&&<label className="welcome-field">Nicho principal<select value={answers.primary||''} onChange={e=>update('primary',e.target.value)}>{answers.niches.map(name=><option key={name}>{name}</option>)}</select></label>}
-    {answers.niches.includes('Outros')&&<input className="welcome-other" aria-label="Qual outro nicho?" placeholder="Qual outro nicho?" maxLength={60} value={answers.other} onChange={e=>update('other',e.target.value)}/>}
    </>}
    {step===4&&<>
     <p>Conheça os estilos de mensagem. A personalização é um recurso Pro.</p>

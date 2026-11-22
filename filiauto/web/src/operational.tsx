@@ -1,4 +1,5 @@
 import {FieldFlow} from './ui'
+import {NicheSelect} from './niche_select'
 import {OfferTargets} from './offer_targets'
 import {useEffect, useRef, useState} from 'react'
 import type {Brand} from './presentation'
@@ -97,7 +98,7 @@ export function Composer({workspace, existing, onSaved, artsEnabled,templatesEna
       <form onSubmit={async e => {e.preventDefault(); setBusy(true); try {await save(); setNotice('Rascunho salvo.')} catch (failure) {setNotice(errorMessage(failure))} finally {setBusy(false)}}}>
         <fieldset className="composer-fields" disabled={busy || !!job}><FieldFlow labels={['Produto e foto','Mensagem','Revisar e salvar']} cuts={[4,7]}>
         <label>Nome do produto<input required minLength={2} maxLength={180} value={data.name} onChange={e => setData({...data, name: e.target.value, source: 'manual'})}/></label>
-        <div className="form-grid"><label>Título na arte<input maxLength={90} placeholder="Título comercial curto" value={data.headline || ''} onChange={e=>setData({...data,headline:e.target.value})}/></label><label>Nicho<input maxLength={60} value={data.niche || ''} onChange={e=>setData({...data,niche:e.target.value})}/></label></div>
+        <div className="form-grid"><label>Título na arte<input maxLength={90} placeholder="Título comercial curto" value={data.headline || ''} onChange={e=>setData({...data,headline:e.target.value})}/></label><NicheSelect placeholder="Sem nicho" value={data.niche || ''} change={niche=>setData({...data,niche})}/></div>
         <div className="form-grid"><label>Preço em reais<input type="number" required min={0.01} step={0.01} value={data.price_cents ? data.price_cents / 100 : ''}
           onChange={e => setData({...data, price_cents: Math.round(Number(e.target.value) * 100), source: 'manual'})}/></label>
           <label>Nome da sua marca<input required maxLength={45} value={data.brand} onChange={e => setData({...data, brand: e.target.value})}/></label></div>

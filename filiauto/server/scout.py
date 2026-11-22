@@ -13,7 +13,7 @@ from . import models, shopee
 from .lookup_errors import LookupError
 from .operations import identifier
 from .repository import AccessDenied, key, now
-from .scout_niches import classify,evidence,known as known_niche,policy as niche_policy,terms as niche_terms
+from .scout_niches import classify,evidence,known as known_niche,policy as niche_policy,presets,terms as niche_terms
 from .shopee_gate import request_slot
 
 
@@ -222,7 +222,8 @@ class Scout:
             if destination.get('status')!='active':raise ValueError('O destino deste perfil está pausado ou arquivado.')
             destination_niches=[s.to_dict() for s in self.db.get_all([tenant.collection('niches').document(nid) for nid in destination.get('niche_ids',[])]) if s.exists] if destination.get('niche_ids') else []
         terms=list(dict.fromkeys(k.strip() for k in profile.keywords if k.strip())) or [profile.niche.strip()]
-        if managed:terms=niche_terms(profile.niche,terms)
+        if managed or (known_niche(profile.niche) and (not profile.keywords or automatic and profile.destination_id)):
+            terms=niche_terms(profile.niche,terms)
         if keyword_index>=len(terms):raise ValueError('Escolha uma palavra-chave existente no perfil.')
         connection=tenant.collection('connections').document('shopee').get().to_dict()
         if not connection:raise ValueError('Configure a credencial Shopee de teste autorizada. O catálogo não contém resultados simulados.')
@@ -235,7 +236,7 @@ class Scout:
         if strict_niche:
             from .ai import AI
             ambiguous=[item for item in parsed if item and item['affiliate_link_provided'] and classify(profile.niche,item)=='uncertain' and not explain(item,profile)[1]]
-            if ambiguous:hints=AI(self.p).niche_hints(uid,tid,ambiguous)
+            if ambiguous:hints=AI(self.p).niche_hints(uid,tid,ambiguous,niche=profile.niche)
         for item in parsed:
             if item is None:invalid+=1;continue
             if strict_niche:
@@ -490,13 +491,18 @@ def install(app,current_session):
     from fastapi import Depends,Query
     from fastapi.responses import Response
     def scout():return Scout(app.state.operations)
+    @app.get('/api/v1/scout/niches')
+    def niche_presets(session=Depends(current_session)):
+        return presets()
+
     @app.post('/api/v1/workspaces/{tid}/scout/discover')
     def discover(tid:str,data:models.ScoutDiscovery,session=Depends(current_session)):
         s=scout();uid=session['uid'];s.p.require(uid,tid,'scout',owner=True,write=True)
         pid=key('manual-discovery:'+uid)[:32]
         keyword=data.keyword.strip()
+        if data.niche and not known_niche(data.niche):raise ValueError('Selecione um nicho da lista.')
         keywords=[keyword] if keyword else [term for term in niche_terms(data.niche,[]) if term]
-        s.save_profile(uid,tid,models.ScoutProfile(name='Pesquisa manual',niche=data.niche,keywords=keywords,
+        s.save_profile(uid,tid,models.ScoutProfile(name='Pesquisa manual',niche=data.niche,keywords=[keyword] if keyword else [],
             minimum_cents=data.minimum_cents,maximum_cents=data.maximum_cents,minimum_commission_cents=data.minimum_commission_cents,minimum_rate_percent=data.minimum_rate_percent,minimum_discount_percent=data.minimum_discount_percent,order=data.order),pid)
         index=data.keyword_index
         if keyword or index>=len(keywords):return s.search(uid,tid,pid,data.page,index)

@@ -1,5 +1,6 @@
 import {useEffect,useState} from 'react'
 import {api,errorMessage,money} from './api'
+import {NicheSelect} from './niche_select'
 
 const base='/platform/offer-lab'
 const providers={none:'Motor nativo — sem IA',openai:'OpenAI',gemini:'Google Gemini',groq:'Groq',ollama:'Ollama local'}
@@ -106,7 +107,7 @@ export function OfferLab() {
     <p className="hint">As análises simulam a seleção. Os resultados ficam no laboratório e não alteram filas comerciais.</p>
     <form onSubmit={e=>{e.preventDefault();void submit()}}>
       <div className="form-grid">
-        <label>Nicho<select value={filters.niche} onChange={e=>filter({niche:e.target.value})}>{['Casa e Cozinha','Tecnologia','Moda','Beleza','Pets','Variedades'].map(niche=><option key={niche}>{niche}</option>)}</select></label>
+        <NicheSelect required showGuide value={filters.niche} change={niche=>filter({niche})}/>
         <label>Palavra-chave opcional<input maxLength={80} value={filters.keyword} onChange={e=>filter({keyword:e.target.value})}/></label>
         <label>Preço mínimo (R$)<input type="number" step=".01" min={0} value={filters.minimum_cents/100} onChange={e=>filter({minimum_cents:Math.round(Number(e.target.value)*100)})}/></label>
         <label>Preço máximo (R$)<input type="number" step=".01" min={.01} value={filters.maximum_cents/100} onChange={e=>filter({maximum_cents:Math.round(Number(e.target.value)*100)})}/></label>

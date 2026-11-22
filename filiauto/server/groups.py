@@ -12,6 +12,7 @@ from .operations import identifier
 from .presentation import normalized
 from .group_operation import automation_access, has_automation, mode, visible_mode
 from .config import data_directory
+from .scout_niches import known as known_niche
 
 
 class GroupInput(models.Command):
@@ -117,6 +118,9 @@ class Groups:
             self.p.require(uid,tid,'destinations',owner=True,write=True,tx=tx)
             old=ref.get(transaction=tx).to_dict()
             if old and old.get('status')=='archived':raise ValueError('Este grupo foi removido.')
+            previous_niche=((old or {}).get('groupConfig') or {}).get('niche')
+            if not known_niche(data.niche) and data.niche!=previous_niche:
+                raise ValueError('Selecione um nicho da lista.')
             registered=has_automation(old or {})
             if automation_action:
                 if not old or not old.get('groupConfig'):raise AccessDenied

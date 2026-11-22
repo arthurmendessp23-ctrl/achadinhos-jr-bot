@@ -47,3 +47,11 @@ class GroupModesTest(unittest.TestCase):
  def test_any_continuous_mode_requires_explicit_consent(self):
   data,group=self.fixture()
   with self.assertRaises(ValueError):Groups(self.operations).save(self.a['localId'],self.ta,data.model_copy(update={'prepared':True,'consent':False,'expected_revision':group['revision']}),group['id'])
+ def test_niche_changes_use_catalogue_and_existing_aliases_still_work(self):
+  data,group=self.fixture()
+  service=Groups(self.operations)
+  data=data.model_copy(update={'expected_revision':group['revision']})
+  with self.assertRaisesRegex(ValueError,'Selecione um nicho'):
+   service.save(self.a['localId'],self.ta,data.model_copy(update={'niche':'Nicho livre'}),group['id'])
+  updated=service.save(self.a['localId'],self.ta,data.model_copy(update={'niche':'Decoração'}),group['id'])
+  self.assertEqual(updated['groupConfig']['niche'],'Decoração')

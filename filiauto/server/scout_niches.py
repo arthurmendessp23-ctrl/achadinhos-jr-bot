@@ -15,6 +15,8 @@ class Niche:
     queries: tuple[str,...]
     products: str
     exclude: str
+    label: str
+    guide: str
 
 
 PURPOSE = {
@@ -31,30 +33,55 @@ CATEGORY_RULES = {
     'brinquedos': r'brinquedos|brinquedos e jogos|faz de conta',
     'pets': r'pet shop|pets|produtos para animais',
     'moda': r'moda|calcados|vestuario|roupas',
+    'decoracao': r'decoracao|decoracao para casa|iluminacao decorativa|quadros decorativos',
 }
 
 NICHES=(
     Niche(('tecnologia','eletronicos','informatica','eletronicos e informatica','tech','games'),
           ('teclado','mouse','fone de ouvido','smartphone','monitor computador','carregador usb','notebook','smartwatch','console jogos','ssd'),
           r'smartphone|celular|notebook|computador|teclado|mouse|monitor gamer|monitor led|monitor para pc|fone de ouvido|headphone|headset|smartwatch|carregador|cabo usb|cabo hdmi|ssd|placa mae|placa de video|console|webcam|roteador|power bank|perifericos',
-          r'(?:tenis|sapato|camiseta|vestido|shampoo|condicionador|colchao)(?: \w+){0,7} (?:com |de )?tecnologia|brinquedo infantil|miniatura (?:de |para )'),
+          r'(?:tenis|sapato|camiseta|vestido|shampoo|condicionador|colchao)(?: \w+){0,7} (?:com |de )?tecnologia|brinquedo infantil|miniatura (?:de |para )',
+          'Tecnologia','Eletrônicos, informática e acessórios. Exclua roupas que só mencionem tecnologia e miniaturas decorativas.'),
     Niche(('cozinha','casa e cozinha','casa','utilidades domesticas','casa cozinha'),
           ('panela cozinha','frigideira','kit talheres','potes hermeticos','air fryer','liquidificador','chaleira eletrica','organizador de cozinha','utensilios cozinha','limpeza domestica','escorredor de loucas'),
           r'panelas?|frigideiras?|talheres|utensilios (?:de cozinha|culinarios)|potes? hermeticos?|potes? (?:de vidro|para (?:alimentos|mantimentos))|organizador(?:es)? (?:de cozinha|para talheres)|estante organizadora|chaleiras?|liquidificador|air fryer|batedeira|forno eletrico|cafeteira|escorredor|tabua de corte|formas? de silicone|espremedor|mop|desengordurante|limpeza domestica',
-          r'(?:panela|aquecedor) (?:de|para) (?:cola|parafina|sabonete)|organizador (?:de|para) (?:maquiagem|sapatos)|papel de parede'),
+          r'(?:panela|aquecedor) (?:de|para) (?:cola|parafina|sabonete)|organizador (?:de|para) (?:maquiagem|sapatos)|papel de parede',
+          'Casa e cozinha','Utensílios, preparação de alimentos, organização e limpeza doméstica. Exclua panelas de brinquedo e aquecedores de cera para depilação.'),
     Niche(('beleza','moda e beleza','cosmeticos','beleza e cosmeticos','cuidados pessoais'),
           ('maquiagem','creme facial','shampoo cabelo','secador cabelo','escova cabelo','cuidados pessoais'),
           r'maquiagem|batom|mascara de cilios|base facial|paleta de sombras|creme facial|protetor solar|creme hidratante|shampoo|condicionador|secador de cabelo|escova de cabelo|escova secadora|serum|perfume',
-          r'pet|cao|cachorro|gato|comedouro|detergente|creme culinario'),
+          r'pet|cao|cachorro|gato|comedouro|detergente|creme culinario',
+          'Beleza','Maquiagem, cosméticos e cuidados pessoais. Exclua produtos veterinários, de limpeza doméstica e de uso culinário.'),
     Niche(('pets','pet','animais','pet shop'),
           ('comedouro cachorro','bebedouro gato','coleira pet','cama cachorro','brinquedo pet','higiene pet'),
           r'comedouros?|bebedouro (?:pet|gato|cachorro)|coleiras?|cama (?:pet|para gato|para cachorro)|brinquedo (?:pet|para gato|para cachorro)|tapete higienico|areia sanitaria|shampoo (?:pet|para caes|para cachorro)|arranhador|racao',
-          r'piscina infantil|chaveiro|enfeite|pelucia decorativa'),
+          r'piscina infantil|chaveiro|enfeite|pelucia decorativa',
+          'Pets','Produtos de alimentação, higiene, passeio e descanso para animais. Exclua enfeites e acessórios humanos com estampas de animais.'),
     Niche(('moda','vestuario','roupas','calcados','roupas e calcados'),
           ('blusa feminina','camiseta masculina','vestido','calca jeans','tenis casual','sandalia'),
           r'blusas?|camisetas?|vestidos?|calcas?|bermudas?|saias?|tenis|sandalias?|sapatos?|jaquetas?',
-          r'smartwatch|capa celular|pelucia|miniatura|roupa para cachorro|roupa pet'),
+          r'smartwatch|capa celular|pelucia|miniatura|roupa para cachorro|roupa pet',
+          'Moda','Vestuário e calçados para pessoas. Exclua capas de eletrônicos e roupas para animais.'),
+    Niche(('decoracao','decor','decoracao para casa'),
+          ('quadro decorativo','luminaria decorativa','vaso decorativo','almofada decorativa','papel de parede','espelho decorativo'),
+          r'quadros? decorativos?|luminarias? decorativas?|abajur|vasos? decorativos?|almofadas? decorativas?|papel de parede|espelhos? decorativos?|enfeites? decorativos?',
+          r'luminaria de emergencia|luminaria de cultivo|termostato|brinquedo infantil',
+          'Decoração','Objetos cuja finalidade principal é decorar ambientes. Exclua luminárias de emergência e miniaturas de brinquedo.'),
 )
+
+VARIETY_ALIASES=('variedades','geral')
+VARIETY_GUIDE='Combine produtos de nichos conhecidos. Identifique a finalidade de cada anúncio e preserve a variedade de tipos de produto.'
+
+
+def presets():
+    return [{'label':rule.label,'aliases':rule.aliases,'guide':rule.guide} for rule in NICHES]+[
+        {'label':'Variedades','aliases':VARIETY_ALIASES,'guide':VARIETY_GUIDE}]
+
+
+def guidance(niche):
+    rule=policy(niche)
+    if rule:return rule.guide
+    return VARIETY_GUIDE if normalize(niche) in VARIETY_ALIASES else ''
 
 
 def policy(niche):
@@ -63,20 +90,20 @@ def policy(niche):
 
 
 def known(niche):
-    return bool(policy(niche)) or normalize(niche) in {'variedades','geral'}
+    return bool(policy(niche)) or normalize(niche) in VARIETY_ALIASES
 
 
 def terms(niche, configured):
     rule=policy(niche)
     if rule:return list(rule.queries)
-    if normalize(niche) in {'variedades','geral'}:
+    if normalize(niche) in VARIETY_ALIASES:
         return [rule.queries[0] for rule in NICHES]
     return list(dict.fromkeys(term.strip() for term in configured if term.strip())) or [niche.strip()]
 
 
 def classify(niche,item):
     rule=policy(niche)
-    broad=normalize(niche) in {'variedades','geral'}
+    broad=normalize(niche) in VARIETY_ALIASES
     rules=NICHES if broad else (rule,) if rule else ()
     if not rules:return 'uncertain'
     title=normalize(item.get('name',''))

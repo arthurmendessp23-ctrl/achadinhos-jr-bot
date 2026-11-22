@@ -1,5 +1,6 @@
 import {useEffect,useState} from 'react'
 import {api,errorMessage,type Workspace} from './api'
+import {NicheSelect} from './niche_select'
 import './groups_list.css'
 
 type Config={connection_id:string;external_id:string;name:string;niche:string;consent:boolean;local_sending?:boolean;enabled?:boolean;prepared?:boolean;collect?:boolean|null}
@@ -79,6 +80,7 @@ export function GroupsSimple({workspace,suggestedNiche=''}:{workspace:Workspace;
   })}}>
    {!current&&<><label>Conexão<select required value={editing.connection_id} onChange={e=>setEditing({...editing,connection_id:e.target.value,external_id:'',name:'',consent:false,local_sending:false})}><option value="">Selecione a conexão</option>{connections.map(c=><option value={c.id} key={c.id}>{c.number||c.name}</option>)}</select></label><label>Grupo<select required value={editing.external_id} onChange={e=>setEditing({...editing,external_id:e.target.value,name:eligible.find(g=>g.id===e.target.value)?.name.slice(0,120)||''})}><option value="">Selecione um grupo</option>{eligible.map(g=><option value={g.id} key={g.id}>{g.name}</option>)}</select></label></>}
    <label>Nome<input required minLength={2} maxLength={120} value={editing.name} onChange={e=>setEditing({...editing,name:e.target.value})}/></label>
+   <NicheSelect required showGuide value={editing.niche} change={niche=>setEditing({...editing,niche})}/>
    {real&&<label className="check"><input type="checkbox" checked={!!editing.local_sending} onChange={e=>{const enabled=e.target.checked;setEditing({...editing,local_sending:enabled,consent:enabled,...(!enabled?{enabled:false,prepared:false,collect:false}:{})})}}/>Autorizo o Filiauto a publicar neste grupo real pelo WhatsApp Web local</label>}
    <div className="row-actions"><button className="primary" disabled={busy}>Salvar grupo</button><button type="button" className="secondary" onClick={()=>setEditing(null)}>Cancelar</button></div>
   </form></section>}

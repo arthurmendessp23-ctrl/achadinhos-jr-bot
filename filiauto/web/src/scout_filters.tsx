@@ -1,3 +1,5 @@
+import {NicheSelect} from './niche_select'
+
 export type ScoutCriteria = {
   niche: string
   minimum: string
@@ -43,9 +45,8 @@ export function ScoutFilters({value, change, requireNiche=false,collapseExtras=f
   collapseExtras?: boolean
 }) {
   return <>
-    <label>Nicho dos produtos<input required={requireNiche} list="filiauto-scout-niches" maxLength={60}
-      value={value.niche} onChange={e=>change({...value, niche:e.target.value})}/></label>
-    <datalist id="filiauto-scout-niches">{['Casa e cozinha','Tecnologia','Moda','Beleza','Pets','Variedades'].map(niche=><option key={niche} value={niche}/>)}</datalist>
+    <NicheSelect label="Nicho dos produtos" required={requireNiche} showGuide
+      placeholder={requireNiche?'Selecione um nicho':'Todos os produtos'} value={value.niche} change={niche=>change({...value,niche})}/>
     <div className="form-grid">
       <label>Preço mínimo (R$)<input type="number" min="0" max="1000000" step=".01" placeholder="Sem mínimo"
         value={value.minimum} onChange={e=>change({...value, minimum:e.target.value})}/></label>

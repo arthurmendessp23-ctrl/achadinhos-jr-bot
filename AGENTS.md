@@ -31,6 +31,8 @@ O Filiauto é publicado em `codex/filiauto`. O GitHub abre `main`, que contém o
 
 `scout_niches` é o classificador comum. Preserve a precedência da finalidade específica, das categorias textuais quando fornecidas e da evidência de tipo. Campos do contrato Shopee continuam restritos à seleção validada. Nunca atribua nomes a IDs de categoria sem taxonomia homologada. IA de Garimpo tem opt-in próprio, cache por evidência e orçamento BYOK existente. A sugestão não libera produto incerto nem altera preço, link ou fila.
 
+`scout_niches.py` também fornece o catálogo dos seletores, termos e orientação por nicho para a IA opcional. Guarde as palavras-chave do cliente separadas dos termos do catálogo e valide o cursor pelo tamanho real da lista. Mantenha os nomes anteriores reconhecidos e preserve nichos legados já salvos até o cliente escolher outro.
+
 A execução manual usa `manualOrderAt` e, em registros antigos, `createdAt`. Novas ofertas entram no fim. `Embaralhar` ou `Priorizar` são ações explícitas e só mexem na posição. `Enviar agora` reserva um único item no documento de despacho do grupo, protegido por transação. A confirmação do worker continua governando cadência, deduplicação e resultado. O worker alterna a busca global normal com tarefas manuais recentes ou antecipadas para que um passivo global não retenha o novo envio.
 
 ## Ofertas manuais

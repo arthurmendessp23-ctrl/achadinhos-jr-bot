@@ -1,3 +1,12 @@
+## Catálogo de nichos
+
+Garimpo, grupos, automações, ofertas, Estúdio e Laboratório usam opções prontas. Casa e cozinha, Tecnologia, Pets, Moda, Beleza, Decoração e Variedades têm termos Shopee, critérios de finalidade e orientação para a IA opcional. As Boas-vindas usam as mesmas opções para novas escolhas. Os registros anteriores e suas preferências continuam preservados. Palavra-chave específica continua disponível na pesquisa manual.
+
+Os termos sugeridos são lidos do catálogo ao buscar. O cursor aceita todos os termos da seleção, incluindo o 11º de Casa e cozinha. A validação interna dos perfis ainda limita a lista de palavras-chave personalizada a dez itens.
+
+O build web e os testes dirigidos de classificação, cache, paginação, regras de grupos e publicação simulada passaram. O teste de aprovação concorrente passou isoladamente após um timeout de lock no emulador durante a suíte.
+O Chrome confirmou as sete opções, a descrição associada e o nicho enviado pelo Garimpo em desktop e celular. O roteiro geral da Central criou as rotinas com os seletores, mas excedeu a espera ao verificar o botão de pausa da terceira rotina.
+
 ## Continuidade do Garimpo automático
 
 A agenda local mostrou rodadas sem abastecimento, com respostas GraphQL 10000, anúncios sem foto utilizável e bloqueios de repetição. O código também limitava cada termo a cinco páginas e adiava três minutos a próxima rodada sem ofertas. A automação agora segue a indicação de próxima página da Shopee e guarda o cursor entre lotes. Sem abastecimento, retoma em dois segundos enquanto há trabalho pendente e aguarda 30 segundos após esgotar a varredura. Produtos já analisados com falha aguardam antes de nova confirmação. Cache, limites comerciais, pausas da Shopee, validação de imagem, nicho, deduplicação e regras de publicação continuam ativos.

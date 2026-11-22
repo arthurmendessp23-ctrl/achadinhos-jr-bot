@@ -71,7 +71,7 @@ def main():
             for group_id, name, interval in zip(groups, names, (5, 15, 10)):
                 add.click()
                 page.get_by_label('Grupo de destino').select_option(group_id)
-                page.get_by_label('Nicho dos produtos').fill(name.split()[0])
+                page.get_by_label('Nicho dos produtos').select_option('Casa e cozinha' if interval==5 else name.split()[0])
                 page.get_by_label('Intervalo entre publicações').select_option(str(interval))
                 if interval==5:
                     page.get_by_label('Horário inicial').fill('09:00')
@@ -118,7 +118,7 @@ def main():
             page.route('**/scout/discover',catalogue)
             page.route('**/scout/approve',lambda route:route.fulfill(json={'results':[{'offer_id':draft.json()['id']}]}))
             page.goto(BASE+'/app?area=scout')
-            page.get_by_label('Nicho dos produtos').fill('Casa e cozinha')
+            page.get_by_label('Nicho dos produtos').select_option('Casa e cozinha')
             page.get_by_role('button',name='Encontrar ofertas').click()
             expect(page.get_by_role('heading',name='Frigideira do catálogo simulado')).to_be_visible()
             page.get_by_role('button',name='Adicionar oferta',exact=True).click()

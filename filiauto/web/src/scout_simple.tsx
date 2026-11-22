@@ -37,8 +37,8 @@ export function ScoutPanel({workspace,onArt,suggestedNiche=''}:{workspace:Worksp
   <section className="panel">
    <h2>Pesquisar produtos</h2>
    <form onSubmit={e=>{e.preventDefault();search()}}>
-    <label>Produto ou palavra-chave<input maxLength={120} placeholder="O que você procura?" value={keyword} onChange={e=>setKeyword(e.target.value)}/></label>
-    <ScoutFilters value={criteria} change={setCriteria}/>
+    <ScoutFilters value={criteria} change={value=>{setCriteria(value);setNext(null)}}/>
+    <label>Produto ou palavra-chave (opcional)<input maxLength={120} placeholder="Ex.: frigideira antiaderente" value={keyword} onChange={e=>{setKeyword(e.target.value);setNext(null)}}/></label>
     <button className="primary" disabled={busy||workspace.role!=='owner'}>Encontrar ofertas</button>
    </form>
   </section>

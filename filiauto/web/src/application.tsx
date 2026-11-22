@@ -71,7 +71,7 @@ export default function Application() {
   const canWrite = workspace?.role !== 'reader' && policy?.offers === true
   const welcomeState=welcome?.root===root?welcome.value:null
   const welcomeAnswers=welcomeState?.answers
-  const suggestedNiche=welcomeAnswers?.primary==='Outros'?welcomeAnswers.other:welcomeAnswers?.primary||''
+  const suggestedNiche=welcomeAnswers?.primary==='Outros'?'':welcomeAnswers?.primary||''
   useEffect(()=>{const back=()=>setSection(new URLSearchParams(location.search).get('area')||(location.pathname.startsWith('/conta')?'billing':'home'));addEventListener('popstate',back);return()=>removeEventListener('popstate',back)},[])
 
   async function refresh() {

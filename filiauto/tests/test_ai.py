@@ -51,9 +51,12 @@ class AITest(unittest.TestCase):
         real_client=httpx.Client
         with patch('server.ai.httpx.Client',side_effect=lambda **kw:real_client(transport=httpx.MockTransport(response),**kw)):
             expected={'1:2':'beleza','1:3':'incerto'}
-            self.assertEqual(service.niche_hints(uid,self.ta,items),expected)
-            self.assertEqual(service.niche_hints(uid,self.ta,[items[1],items[0]]),expected)
-        self.assertEqual(len(requests),1)
+            self.assertEqual(service.niche_hints(uid,self.ta,items,niche='Pets'),expected)
+            self.assertEqual(service.niche_hints(uid,self.ta,[items[1],items[0]],niche='pet shop'),expected)
+            self.assertEqual(service.niche_hints(uid,self.ta,items,niche='Casa e cozinha'),expected)
+        self.assertEqual(len(requests),2)
+        self.assertIn('passeio e descanso para animais',requests[0]['input'])
+        self.assertIn('aquecedores de cera para depilação',requests[1]['input'])
         self.assertEqual(AI(self.repo).niche_hints(self.b['localId'],self.tb,items),{})
 
     def test_openai_success_cached_and_tenant_isolation(self):

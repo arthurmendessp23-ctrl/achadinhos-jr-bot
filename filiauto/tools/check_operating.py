@@ -94,9 +94,9 @@ def main():
             page.get_by_text('Já sou afiliado',exact=True).click()
             page.get_by_role('button',name='Continuar').click()
             verify_welcome('Qual é o seu principal nicho?',3)
-            for niche in ('Casa e cozinha','Tecnologia','Outros'):
+            for niche in ('Casa e cozinha','Tecnologia','Pets'):
                 page.get_by_role('button',name=niche,exact=True).click()
-            page.get_by_label('Qual outro nicho?').fill('Nicho sintético')
+            expect(page.get_by_label('Qual outro nicho?')).to_have_count(0)
             page.get_by_label('Nicho principal').select_option('Tecnologia')
             page.get_by_role('button',name='Continuar').click()
             verify_welcome('Como você prefere suas mensagens?',4)

@@ -41,14 +41,19 @@ class ScoutTest(unittest.TestCase):
             if term=='panela cozinha':raise shopee.CatalogueError('graphql',10000)
             return self.feed([node(page,productName='Frigideira de inox')],has_next=True)
         path='/workspaces/'+self.ta+'/scout/discover'
+        presets=self.client.get('/api/v1/scout/niches').json()
+        self.assertIn('Casa e cozinha',[preset['label'] for preset in presets])
+        self.assertIn('Decoração',[preset['label'] for preset in presets])
+        self.assertEqual(self.call(path,{'niche':'Categoria inventada'}).status_code,400)
         with patch('server.shopee.search',side_effect=catalogue) as provider:
             first=self.call(path,{'niche':'Casa e cozinha'})
             self.assertEqual(first.status_code,200,first.text)
             next_page=first.json()['next']
             self.assertEqual(next_page,{'page':2,'keyword_index':1})
             self.assertEqual(self.call(path,{'niche':'Casa e cozinha',**next_page}).status_code,200)
+            self.assertEqual(self.call(path,{'niche':'Casa e cozinha','keyword_index':10}).status_code,200)
         self.assertEqual([(call.args[0],call.args[1]) for call in provider.call_args_list],
-                         [('panela cozinha',1),('frigideira',1),('frigideira',2)])
+                         [('panela cozinha',1),('frigideira',1),('frigideira',2),('escorredor de loucas',1)])
 
     def test_filters_preserve_unknowns_and_decimal_estimates(self):
         item=candidate(node(priceMin='19.99',commissionRate='0.105'))
@@ -62,6 +67,8 @@ class ScoutTest(unittest.TestCase):
 
     def test_niche_requires_purpose_and_respects_product_evidence(self):
         from server.scout_niches import classify
+        self.assertEqual(classify('Decoração',{'name':'Luminária decorativa de mesa'}),'compatible')
+        self.assertEqual(classify('Decoração',{'name':'Luminária de emergência'}),'incompatible')
         for niche,label,expected in (
             ('Cozinha','Aquecedor Panela De Cera Quente Panela Elétrica Depilação Termocera 110v ou 220v','incompatible'),
             ('Cozinha','Panela antiaderente para cozinhar','compatible'),

@@ -20,7 +20,7 @@ from .offer_media import MEDIA_WAIT, PhotoUnavailable, download
 from .offer_selection import VERSION, WEIGHTS, evaluate, fingerprint, select, summarize
 from .repository import AccessDenied, key, now
 from .scout import candidate
-from .scout_niches import classify, known, terms
+from .scout_niches import classify, guidance, known, terms
 from .selection_ai import Advice, AdvisorConfig, PROVIDERS, availability, estimate, hints, payload
 
 
@@ -253,7 +253,7 @@ class Lab:
                 secret=self.p.vault.decrypt(self.uid+':lab:'+settings.provider,saved['encrypted']) if saved.get('encrypted') else ''
                 decisions,stats=Advice(self.db,provider_ref,settings,secret,saved['revision']).run(
                     advisor_input,authorized=config.authorize_paid and self.p.profile.name=='development',run_budget=remaining_tokens,
-                    progress=log,active=active)
+                    progress=log,active=active,niche_guide=guidance(config.niche))
                 remaining_tokens-=stats.get('reserved_tokens',0)
                 compared,_=select(selectable,config.niche,[],history,stamp,8,weights,hints(decisions))
                 truth={identifier:assessment['status']=='elegível' for identifier,assessment in baselines.items()}
