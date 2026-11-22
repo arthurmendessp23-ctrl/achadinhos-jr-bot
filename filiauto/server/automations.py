@@ -21,7 +21,7 @@ from .offer_media import MEDIA_WAIT
 SEARCH_PAGES_PER_ROUND=3
 DETAIL_CHECKS_PER_ROUND=5
 REFILL_SECONDS=30
-EMPTY_RETRY_MINUTES=3
+CONTINUE_SECONDS=2
 PROVIDER_RETRY_MINUTES=10
 QUEUE_CAP=30
 LEGACY_GROUP_QUOTA='Limite diário da rotina atingido'
@@ -186,6 +186,9 @@ class Automations:
         attempt_limit=config['max_per_run']
         next_delay=timedelta(minutes=config['interval_minutes'])
         consumed=None
+        scanned_ids=set()
+        scan_exhausted=False
+        more_details=False
         try:
             if config.get('queueOnly'):
                 if not config['require_review']:
@@ -200,7 +203,7 @@ class Automations:
                         result['status']='disconnected'
                         attempt_limit=0
                     if attempt_limit:
-                        self.sweep(uid,tid,config,target,schedule,guard,result,note,attempt_limit,trace)
+                        scanned_ids,scan_exhausted=self.sweep(uid,tid,config,target,schedule,guard,result,note,attempt_limit,trace)
                 elif config.get('collectOnRun',True):
                     try:
                         found=Scout(self.op).search(uid,tid,config['scout_profile_id'],automatic=True)
@@ -227,6 +230,10 @@ class Automations:
                 snap=collection.document(cursor['id'] if isinstance(cursor,dict) else cursor).get()
                 if snap.exists:query=query.start_at(snap) if isinstance(cursor,dict) and (cursor.get('offset') or cursor.get('resume')) else query.start_after(snap)
             rows=list(query.limit(50).stream()) if query is not None and attempt_limit else []
+            if managed:
+                missing_ids=scanned_ids.difference(row.id for row in rows)
+                if missing_ids:
+                    rows.extend(row for row in self.db.get_all(collection.document(cid) for cid in sorted(missing_ids)) if row.exists)
             if ranked:
                 rules=models.ScoutProfile(**{k:profile[k] for k in models.ScoutProfile.model_fields if k in profile})
                 rows.sort(key=lambda row:(-ranking(row.to_dict(),rules.order),row.id))
@@ -248,6 +255,10 @@ class Automations:
                     hints={}
                 candidates=self.diversify(rows,profile['niche'],context,histories_by_id,rules,weights,hints)
             else:candidates=((row,None) for row in rows)
+            @firestore.transactional
+            def defer_candidate(tx,ref):
+                guard(tx)
+                tx.update(ref,{'detailRetryAt':now()+timedelta(seconds=REFILL_SECONDS)})
             for row, decision in candidates:
                 self.p.actor_active(uid)
                 consumed={'id':row.id,'offset':0};item=row.to_dict()
@@ -298,16 +309,20 @@ class Automations:
                     if managed and item.get('photoRetryAt',now())>now():
                         note(MEDIA_WAIT)
                         continue
+                    if managed and item.get('detailRetryAt',now())>now():
+                        continue
                     if decision and decision['status']!='elegível':
                         result['rejected']+=1
                         note('Seleção inteligente: '+decision['status'])
                         continue
+                    if managed and result.get('verified',0)>=min(DETAIL_CHECKS_PER_ROUND,attempt_limit+2):
+                        more_details=True
+                        break
                     # Preparing a draft is allowed by this explicit automation consent;
                     # final simulation still waits for review when configured.
                     @firestore.transactional
                     def validate(tx):guard(tx)
                     validate(self.db.transaction())
-                    if managed and result.get('verified',0)>=min(DETAIL_CHECKS_PER_ROUND,attempt_limit+2):break
                     result['eligible']+=1
                     record(self.db,'candidate_review',**trace,offer=oid if ranked and len(config['destination_ids'])==1 else None,
                            affiliate_link=item.get('affiliate_link_provided',False))
@@ -331,6 +346,7 @@ class Automations:
                         if approval.get('code') in WAIT_REASONS:
                             wait_for(result,approval['code'],approval['retry_at'],approval.get('evidence'))
                             break
+                        if managed:defer_candidate(self.db.transaction(),row.reference)
                         note(PREPARATION_REASONS.get(approval.get('code'),'Produto não confirmado na preparação'))
                         continue
                     oid=approval['offer_id']
@@ -338,6 +354,7 @@ class Automations:
                         verified=tenant.collection('offers').document(oid).get().to_dict() or {}
                         verdict=evaluate_offer(verified,profile['niche'],context,histories_by_id.get(row.id,()),now(),weights)
                         if verdict['status']!='elegível':
+                            defer_candidate(self.db.transaction(),row.reference)
                             result['rejected']+=1
                             note('Confirmação comercial: '+verdict['status'])
                             continue
@@ -371,6 +388,7 @@ class Automations:
                     except ValueError:
                         result['errors']+=1
                         note('Fila indisponível para este produto ou grupo')
+                        if managed:defer_candidate(self.db.transaction(),row.reference)
                     if result['attempted']>=attempt_limit:
                         consumed={'id':row.id,'offset':index+1 if index+1<len(destination_ids) else 0};break
                 if exhausted or result['attempted']>=attempt_limit:break
@@ -378,16 +396,22 @@ class Automations:
             if ranked and consumed:consumed['profile_revision']=profile['revision']
         except (ValueError,AccessDenied):
             result['errors']+=1
+            if managed:result.setdefault('status','error')
             note('Busca ou operação temporariamente indisponível')
         if managed:
+            continuing=bool(attempt_limit and not result['queued'] and 'status' not in result
+                            and (more_details or not scan_exhausted))
             if 'status' not in result:
                 if result['queued']:result['status']='refilling'
                 elif result.get('quota'):result['status']='quota'
                 elif result.get('catalogue_error') and not result.get('last_search'):result['status']='catalogue_error'
-                else:result['status']='empty'
+                else:result['status']='searching' if continuing else 'empty'
             if not result['queued']:
                 unavailable=(result.get('catalogue_error') or {}).get('kind') in {'http','network'}
-                next_delay=timedelta(minutes=PROVIDER_RETRY_MINUTES if unavailable else EMPTY_RETRY_MINUTES)
+                if unavailable:
+                    next_delay=timedelta(minutes=PROVIDER_RETRY_MINUTES)
+                elif continuing:
+                    next_delay=timedelta(seconds=CONTINUE_SECONDS)
         @firestore.transactional
         def finish(tx):
             state=schedule.get(transaction=tx).to_dict() or {}
@@ -426,6 +450,8 @@ class Automations:
         position=(schedule.get().to_dict() or {}).get('scan') or default
         if position.get('keyword_index',0)>=len(terms):position=default
         considered=set();available=set();families=set()
+        scanned_ids=set()
+        exhausted=False
         @firestore.transactional
         def progress(tx,phase,cursor):
             guard(tx)
@@ -447,7 +473,10 @@ class Automations:
                     # are handled above and always stop the sweep.
                     position={'page':1,'keyword_index':(position['keyword_index']+1)%len(terms)}
                     progress(self.db.transaction(),'searching',position)
-                    if len(terms)>1:continue
+                    if position==default:
+                        exhausted=True
+                        break
+                    continue
                 result['status']='catalogue_error'
                 break
             except ValueError:
@@ -456,6 +485,7 @@ class Automations:
                 note('A consulta não terminou devido à configuração ou ao estado da operação')
                 break
             position=found['next'] or default
+            exhausted=found['next'] is None
             record(self.db,'scout_response',**trace,page=found.get('page'),
                    found=len(found['items'])+found['rejected']+found['invalid'],rejected=found['rejected'])
             result['last_search']=found['queried_at']
@@ -466,17 +496,19 @@ class Automations:
                 result['reasons'][reason]=result['reasons'].get(reason,0)+count
             if found['invalid']:result['reasons']['Dados incompletos da Shopee']=result['reasons'].get('Dados incompletos da Shopee',0)+found['invalid']
             for item in found['items']:
+                scanned_ids.add(item['id'])
                 product=item['product_key']
                 if product in considered:continue
                 considered.add(product)
+                if max(item.get('photoRetryAt',now()),item.get('detailRetryAt',now()))>now():continue
                 offer_id=key('scout-auto:'+pid+':'+product)[:32]
                 candidate_offer={**item,'resolved_url':item['product_url']}
                 previous=ledger.document(publication_key(candidate_offer)).get().to_dict()
                 if offer_id in queued or self.known_repeat(previous,item,target) or self.queue.dismissed(group,candidate_offer,now()):continue
                 available.add(product)
                 families.add(fingerprint(item)['family'])
-            if len(available)>=desired and len(families)>=min(3,desired):break
-            if not found['next'] and position==default and len(terms)==1:break
+            if exhausted or (len(available)>=desired and len(families)>=min(3,desired)):break
+        return scanned_ids,exhausted
 
     @staticmethod
     def known_repeat(previous,item,target):

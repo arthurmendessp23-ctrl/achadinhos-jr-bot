@@ -58,7 +58,7 @@ REASONS = {'no_group', 'lookup_failed', 'not_group', 'read_only', 'permission_un
            'invalid_media', 'invalid_request', 'window_closed', 'not_confirmed', 'mode_paused', 'shopee_rate',
            'shopee_busy', 'plan_quota', 'run_quota', 'empty', 'provider', 'catalogue_error', 'error',
            'candidate_invalid', 'product_not_returned', 'lookup_provider', 'lookup_redirect', 'lookup_credentials',
-           'refilling', 'stocked', 'day_limit', 'publication_timing', 'unavailable', 'unknown',
+           'searching', 'refilling', 'stocked', 'day_limit', 'publication_timing', 'unavailable', 'unknown',
            'connected', 'reconnecting', 'auth_failure', 'timeout', 'capacity', 'connecting', 'syncing', 'qr','pairing',
            'ai_completed', 'ai_fallback', 'ai_native',
            'photo_missing','photo_url_invalid','photo_expired','photo_temporary','photo_rate','photo_invalid',

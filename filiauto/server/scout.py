@@ -275,8 +275,9 @@ class Scout:
                     'reasons':passed,'foundAt':old.get('foundAt',queried_at),'lastSeenAt':max(old.get('lastSeenAt',queried_at),queried_at),'apiPage':page,
                     'profileRevision':value['revision'],'rankScore':max(-1_000_000_000,ranking(item,profile.order)),
                     'keyword':terms[keyword_index],'status':old.get('status','pending'),'offerId':old.get('offerId')}
-                if old.get('photoRetryAt',now())>now():
-                    result['photoRetryAt']=old['photoRetryAt']
+                for field in ('photoRetryAt','detailRetryAt'):
+                    if old.get(field,now())>now():
+                        result[field]=old[field]
                 tx.set(ref,result)
                 return result,bool(old)
             item,duplicate=publish(self.db.transaction())
@@ -289,7 +290,7 @@ class Scout:
              'has_next':bool(feed['has_next']),'actor':uid,'ranking':'local_page','order':profile.order}
         tenant.collection('scoutRuns').document(secrets.token_hex(16)).create(run)
         self.tenant(uid,tid) # Do not return data after a concurrent suspension.
-        return {'items':items,**run,'next':{'page':page+1,'keyword_index':keyword_index} if feed['has_next'] and page<(5 if managed else 1000) else
+        return {'items':items,**run,'next':{'page':page+1,'keyword_index':keyword_index} if feed['has_next'] and (managed or page<1000) else
                 ({'page':1,'keyword_index':keyword_index+1} if keyword_index+1<len(terms) else None)}
 
     def page(self,uid,tid,collection,before='',profile_id='',favorite=False):

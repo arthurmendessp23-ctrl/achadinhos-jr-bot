@@ -1,3 +1,9 @@
+## Continuidade do Garimpo automático
+
+A agenda local mostrou rodadas sem abastecimento, com respostas GraphQL 10000, anúncios sem foto utilizável e bloqueios de repetição. O código também limitava cada termo a cinco páginas e adiava três minutos a próxima rodada sem ofertas. A automação agora segue a indicação de próxima página da Shopee e guarda o cursor entre lotes. Sem abastecimento, retoma em dois segundos enquanto há trabalho pendente e aguarda 30 segundos após esgotar a varredura. Produtos já analisados com falha aguardam antes de nova confirmação. Cache, limites comerciais, pausas da Shopee, validação de imagem, nicho, deduplicação e regras de publicação continuam ativos.
+
+O teste isolado em Docker confirmou a retomada na página 4, a espera registrada pela limitação simulada da Shopee e a publicação simulada da oferta com foto encontrada na página 6 do mesmo termo. A regressão de seis agendas em três ciclos também passou.
+
 ## Vinculação do WhatsApp no mesmo celular
 
 O painel agora permite vinculação por telefone com código de oito caracteres e QR Code. O proprietário informa DDI e DDD, recebe o código na interface e confirma no próprio WhatsApp. O telefone solicitado e o código ficam cifrados, com expiração e proteção pela revisão da sessão. O worker consome cada pedido uma única vez.

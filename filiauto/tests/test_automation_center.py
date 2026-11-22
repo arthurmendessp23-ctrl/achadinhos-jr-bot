@@ -166,6 +166,67 @@ class AutomationCenterTest(TestCase):
             self.assertTrue(distribution.tick(tenant_id=tid,actor=uid))
             self.assertTrue(all(distribution.job(uid,tid,job['id'])['state']=='simulated' for job in night_jobs))
 
+    def test_empty_queue_search_resumes_past_five_pages_and_publishes(self):
+        self.pro()
+        uid,tid=self.a['localId'],self.ta
+        tenant=self.repo.db.collection('tenants').document(tid)
+        self.operations.save_integration(uid,tid,models.Integration(provider='shopee',app_id='fixture',secret='simulated-only'))
+        connection=PrivateBot(self.operations).save_connection(uid,tid,models.ChannelConnection(name='Simulador'))
+        groups=Groups(self.operations)
+        group=groups.save(uid,tid,GroupInput(name='Cozinha',connection_id=connection['id'],external_id='sandbox-offers',
+            niche='Cozinha',start='00:00',end='00:00',all_day=True,interval_minutes=10))
+        did=group['id']
+        groups.operate(uid,tid,did,OperationInput(mode='automated',expected_revision=group['revision']))
+        aid=key('group-automation:'+did)[:32]
+        schedule=self.repo.db.collection('automationSchedules').document(key(tid+':'+aid))
+        queue=Distribution(self.operations)
+        clock=now()+timedelta(seconds=2)
+        pages=[]
+        item=node(606,productName='Panela de inox')
+        asset=self.operations.upload(uid,tid,self.image())
+        supplier_retry=clock+timedelta(seconds=31)
+        limited=False
+
+        def search(term,page,_credentials):
+            nonlocal limited
+            pages.append((term,page))
+            if page==4 and not limited:
+                limited=True
+                raise shopee.RequestWait('shopee_rate',supplier_retry)
+            return {'nodes':[item] if page==6 else [node(page,productName='Camiseta masculina')],'has_next':page<6}
+
+        def lookup(_uid,_tid,url,**_):
+            self.assertEqual(url,item['offerLink'])
+            snapshot={**candidate(item),'source':'shopee','photo_asset':asset,'verifiedAt':clock}
+            sid=uuid4().hex
+            tenant.collection('productSnapshots').document(sid).set(snapshot)
+            return {**snapshot,'verification_id':sid}
+
+        with ExitStack() as stack:
+            for module in ('automations','scout','shopee_gate','distribution','destinations'):
+                stack.enter_context(patch('server.'+module+'.now',side_effect=lambda:clock))
+            stack.enter_context(patch('server.shopee.search',side_effect=search))
+            stack.enter_context(patch.object(self.operations,'lookup',side_effect=lookup))
+            self.assertTrue(Automations(self.operations).tick(tenant_id=tid))
+            state=schedule.get().to_dict()
+            self.assertEqual(state['phase'],'searching')
+            self.assertEqual(state['scan']['page'],4)
+            self.assertEqual(state['dueAt'],clock+timedelta(seconds=2))
+            clock=state['dueAt']
+            self.assertTrue(Automations(self.operations).tick(tenant_id=tid))
+            state=schedule.get().to_dict()
+            self.assertEqual(state['phase'],'shopee_rate')
+            self.assertEqual(state['dueAt'],supplier_retry)
+            self.assertFalse(Automations(self.operations).tick(tenant_id=tid))
+            clock=state['dueAt']
+            self.assertTrue(Automations(self.operations).tick(tenant_id=tid))
+            self.assertEqual([page for _,page in pages],[1,2,3,4,4,5,6])
+            self.assertEqual(len({term for term,_ in pages}),1)
+            self.assertTrue(queue.tick(tenant_id=tid,actor=uid))
+            sent=queue.page(uid,tid,destination_id=did,workflow='automated',state='simulated')['items']
+            self.assertEqual(len(sent),1)
+            self.assertEqual(sent[0]['snapshot']['url'],item['offerLink'])
+
     def test_six_schedules_three_cycles_and_scoped_queue_removal(self):
         self.pro()
         uid,tid=self.a['localId'],self.ta
