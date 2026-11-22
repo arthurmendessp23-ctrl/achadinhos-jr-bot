@@ -8,6 +8,7 @@ import {CommercialAdmin} from './commercial'
 import {Icon} from './ui'
 import {AffiliateProfile} from './welcome'
 import {OperationalLogs} from './operational_logs'
+import {OfferLab} from './offer_lab'
 
 type Plan = {id: string; name: string; monthly_cents: number | null; annual_cents: number | null; benefits: string[];
   description?:string;access_type?:string;
@@ -42,7 +43,7 @@ export function Admin() {
   const [plans, setPlans] = useState<Plan[]>([])
   const [selected, setSelected] = useState<Client | null>(null)
   const [plan, setPlan] = useState<Plan>(newPlan)
-  const [tab, setTab] = useState<'overview' | 'clients' | 'plans' | 'audit' | 'support' | 'billing'|'commercial'|'affiliate-profile'>('overview')
+  const [tab, setTab] = useState<'overview' | 'clients' | 'plans' | 'audit' | 'support' | 'billing'|'commercial'|'affiliate-profile'|'offer-lab'>('overview')
   const [audit, setAudit] = useState<{action: string; target: string; reason: string; at: string}[]>([])
   const [trial, setTrial] = useState<number | ''>('')
   const [overrideDays, setOverrideDays] = useState<number | ''>('')
@@ -82,8 +83,8 @@ export function Admin() {
   }
   return <div className="admin">
     <div className="tabs" role="tablist" aria-label="Administração">
-      {(['overview','clients', 'plans', 'billing','audit','support','commercial','affiliate-profile'] as const).map(key => <button role="tab" aria-selected={tab === key} key={key}
-        onClick={() => setTab(key)}>{key==='affiliate-profile'?'Perfil dos afiliados':key==='commercial'?'Configurações comerciais':key==='overview'?'Saúde e visão da plataforma':key === 'clients' ? 'Clientes' : key === 'plans' ? 'Planos e benefícios' : key==='support'?'Atendimento':key==='billing'?'Assinaturas e financeiro':'Auditoria'}</button>)}
+      {(['overview','clients', 'plans', 'billing','audit','support','commercial','affiliate-profile','offer-lab'] as const).map(key => <button role="tab" aria-selected={tab === key} key={key}
+        onClick={() => setTab(key)}>{key==='offer-lab'?'Laboratório de IA':key==='affiliate-profile'?'Perfil dos afiliados':key==='commercial'?'Configurações comerciais':key==='overview'?'Saúde e visão da plataforma':key === 'clients' ? 'Clientes' : key === 'plans' ? 'Planos e benefícios' : key==='support'?'Atendimento':key==='billing'?'Assinaturas e financeiro':'Auditoria'}</button>)}
     </div>
     {notice && <p role="status" className="feedback">{notice}</p>}
     {tab==='support'&&<SupportPanel admin/>}
@@ -91,6 +92,7 @@ export function Admin() {
     {tab==='overview'&&<><CockpitAdmin/><button type="button" className="secondary" aria-expanded={logsOpen} onClick={()=>setLogsOpen(!logsOpen)}>{logsOpen?'Ocultar logs operacionais':'Ver logs operacionais'}</button>{logsOpen&&<OperationalLogs root="/platform" admin/>}</>}
     {tab==='commercial'&&<CommercialAdmin/>}
     {tab==='affiliate-profile'&&<AffiliateProfile/>}
+    {tab==='offer-lab'&&<OfferLab/>}
     {tab === 'clients' && <div className="split-view"><section className="panel">
       <div className="section-heading"><h2>Operações cadastradas</h2><span>{clients.length} {clients.length === 1 ? 'cliente' : 'clientes'}</span></div>
       <div className="form-grid"><label>Buscar operação<input type="search" value={clientQuery} onChange={e=>{setClientQuery(e.target.value);setClientPage(1)}}/></label><label>Status<select value={clientStatus} onChange={e=>{setClientStatus(e.target.value);setClientPage(1)}}><option value="">Todos</option><option value="active">Ativos</option><option value="suspended">Suspensos</option></select></label><label>Ordenar<select value={clientOrder} onChange={e=>setClientOrder(e.target.value)}><option value="name">Nome</option><option value="status">Status</option></select></label></div>

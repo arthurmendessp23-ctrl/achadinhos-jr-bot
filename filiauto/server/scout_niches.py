@@ -39,8 +39,8 @@ NICHES=(
           r'smartphone|celular|notebook|computador|teclado|mouse|monitor gamer|monitor led|monitor para pc|fone de ouvido|headphone|headset|smartwatch|carregador|cabo usb|cabo hdmi|ssd|placa mae|placa de video|console|webcam|roteador|power bank|perifericos',
           r'(?:tenis|sapato|camiseta|vestido|shampoo|condicionador|colchao)(?: \w+){0,7} (?:com |de )?tecnologia|brinquedo infantil|miniatura (?:de |para )'),
     Niche(('cozinha','casa e cozinha','casa','utilidades domesticas','casa cozinha'),
-          ('panela cozinha','frigideira','kit talheres','potes hermeticos','air fryer','liquidificador','chaleira eletrica','organizador de cozinha','utensilios cozinha'),
-          r'panelas?|frigideiras?|talheres|utensilios (?:de cozinha|culinarios)|potes? hermeticos?|potes? (?:de vidro|para (?:alimentos|mantimentos))|organizador(?:es)? (?:de cozinha|para talheres)|chaleiras?|liquidificador|air fryer|batedeira|forno eletrico|cafeteira|escorredor|tabua de corte|formas? de silicone|espremedor',
+          ('panela cozinha','frigideira','kit talheres','potes hermeticos','air fryer','liquidificador','chaleira eletrica','organizador de cozinha','utensilios cozinha','limpeza domestica','escorredor de loucas'),
+          r'panelas?|frigideiras?|talheres|utensilios (?:de cozinha|culinarios)|potes? hermeticos?|potes? (?:de vidro|para (?:alimentos|mantimentos))|organizador(?:es)? (?:de cozinha|para talheres)|estante organizadora|chaleiras?|liquidificador|air fryer|batedeira|forno eletrico|cafeteira|escorredor|tabua de corte|formas? de silicone|espremedor|mop|desengordurante|limpeza domestica',
           r'(?:panela|aquecedor) (?:de|para) (?:cola|parafina|sabonete)|organizador (?:de|para) (?:maquiagem|sapatos)|papel de parede'),
     Niche(('beleza','moda e beleza','cosmeticos','beleza e cosmeticos','cuidados pessoais'),
           ('maquiagem','creme facial','shampoo cabelo','secador cabelo','escova cabelo','cuidados pessoais'),
@@ -112,6 +112,8 @@ def evidence(node):
     fields={'category':('categoryName','subCategoryName','categoryPath'),'type':('productType',),
             'purpose':('purpose',),'description':('description',),'attributes':('attributes',)}
     result={}
+    for target, source in [('categoryLabel','categoryName'),('subcategory','subCategoryName')]:
+        if isinstance(node.get(source),str):result[target]=node[source][:120]
     for target,sources in fields.items():
         values=[]
         for source in sources:

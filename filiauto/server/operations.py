@@ -161,7 +161,10 @@ class Operations:
             self.platform.require(uid,tid,'integrations',write=True,tx=tx)
             current=ref.get(transaction=tx).to_dict() or {}
             if current.get('encrypted')!=connection['encrypted']:raise ValueError('A credencial mudou durante a consulta. Tente novamente.')
-            tx.create(self.db.collection('tenants').document(tid).collection('productSnapshots').document(verified_id),item)
+            from .offer_prices import record
+            tenant=self.db.collection('tenants').document(tid)
+            record(tenant.collection('offerPrices'),item,item['verifiedAt'],tx)
+            tx.create(tenant.collection('productSnapshots').document(verified_id),item)
             tx.update(ref,{'status':'verified','updatedAt':now()})
         complete(self.db.transaction())
         item["verification_id"] = verified_id
@@ -192,6 +195,8 @@ class Operations:
                 value["verification_id"] = verification
                 value['verifiedAt'] = snapshot.get('verifiedAt',now())
                 value['maximum_price_cents']=snapshot.get('maximum_price_cents')
+                for field in ('product_key','price_scope','variant_key','equivalence_key','rating_count'):
+                    if snapshot.get(field) is not None:value[field]=snapshot[field]
                 if snapshot.get('nicheEvidence'):
                     value['nicheEvidence']=snapshot['nicheEvidence']
         supplied_message=value['message']

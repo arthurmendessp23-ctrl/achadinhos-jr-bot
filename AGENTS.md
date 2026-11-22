@@ -1,5 +1,8 @@
 ## Central de automações Pro
 
+- A seleção nativa em `offer_selection.py` é obrigatória no Garimpo automático canônico. Compare cada candidato com os anúncios recentes e pendentes do próprio grupo. A IA pode ajustar a classificação entre elegíveis, sem autorizar nicho incerto nem atestar dados comerciais. Preço anunciado e preço observado têm significados distintos. Preços Shopee por anúncio/variante ficam em `offerPrices` por operação, com amostras limitadas. Trate o mínimo de uma faixa como agregado e exija equivalência comprovada para comparar lojas.
+- Laboratório exclusivo do proprietário com MFA em `offer_lab.py`. Simulação e catálogo autorizado usam credenciais, resultados e histórico isolados. Provedores de IA são opcionais, com autorização, orçamento, cache, backoff e fallback nativo. O laboratório nunca importa o transporte nem escreve na fila.
+
 - Logs operacionais usam `operationalEvents` com códigos e campos permitidos em `operational_logs.py`. Correlacione preparo e despacho por tarefa/rodada, preserve MFA na visão global e membership na operação, e separe retenção do histórico comercial. Nunca registre payloads do WhatsApp, fotos, links afiliados, identificadores de conversas ou respostas brutas de fornecedor.
 - `whatsappProbe` é uma sondagem sem envio, vinculada ao grupo autorizado, à sessão/revisão, à versão da verificação e a um observado recente. O whatsapp-web.js 1.34.8 usa `announce` no `Chat.isReadOnly` de grupos. Confira a permissão da conta no modelo Web e aceite administrador confirmado quando o chat está gravável. Recusa real ou permissão não confirmada mantém tarefas pendentes. O aceite do aparelho não equivale a recebimento.
 

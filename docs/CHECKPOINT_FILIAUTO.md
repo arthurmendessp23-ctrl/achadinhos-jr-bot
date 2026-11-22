@@ -1,3 +1,9 @@
+## Motor nativo de ofertas e Laboratório de IA
+
+O Garimpo automático canônico usava ordenação comercial e deduplicação por anúncio. Anúncios diferentes da mesma família podiam ocupar a fila. A seleção nativa agora usa o contexto recente do grupo, famílias, similaridade, preço observado e critérios de qualidade antes da preparação. A verificação dos dados comerciais continua antes do enfileiramento. Consulte o README para configuração e interpretação.
+
+O Laboratório administrativo com MFA simula a seleção e pode comparar o motor nativo com Google Gemini, Groq, OpenAI e Ollama local. As consultas e os históricos do Laboratório ficam isolados da operação comercial. Os contratos dos provedores são exercitados com respostas simuladas. A consulta real depende de credenciais próprias e autorização.
+
 ## Latência do disparo de ofertas
 
 Uma amostra local anterior à alteração registrou de 110 a 162 segundos entre o horário previsto e o aceite em seis envios, enquanto o transporte levou de 1,4 a 3,5 segundos em oito envios. O ciclo de publicação passou a consultar a fila a cada dois segundos em uma thread própria, independente de importações, relatórios e manutenção, com até dois despachos e a alternância de prioridade existente. A reserva registra `queue_delay_seconds` para medir a espera após `dueAt`. As regras de publicação e o controle de concorrência por grupo continuam na transação.

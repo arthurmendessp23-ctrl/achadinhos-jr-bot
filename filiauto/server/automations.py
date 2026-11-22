@@ -14,6 +14,8 @@ from .operations import identifier
 from .repository import now,key,AccessDenied
 from .operational_logs import record
 from .scout_niches import policy as niche_policy
+from .offer_selection import evaluate as evaluate_offer, fingerprint, order as order_offers
+from .offer_prices import histories
 
 SEARCH_PAGES_PER_ROUND=3
 DETAIL_CHECKS_PER_ROUND=5
@@ -84,6 +86,33 @@ class Automations:
             query=query.start_after(cursor)
         rows=list(query.limit(21).stream())
         return {'items':[{'id':r.id,**r.to_dict()} for r in rows[:20]],'next_cursor':rows[19].id if len(rows)>20 else None}
+
+    def selection_context(self,tid,did):
+        from .distribution import automatic_order
+        instant=now()
+        live=list(self.active_jobs(tid,did).limit(QUEUE_CAP+2).stream())
+        recent=self.db.collection('distributionJobs').where(filter=firestore.FieldFilter('tenantId','==',tid)).where(
+            filter=firestore.FieldFilter('destinationId','==',did)).where(
+            filter=firestore.FieldFilter('state','in',['simulated','sent'])).where(
+            filter=firestore.FieldFilter('completedAt','>=',instant-timedelta(days=1))).order_by('completedAt',direction='DESCENDING').limit(8)
+        completed=list(recent.stream())
+        live.sort(key=lambda row:automatic_order(row.to_dict(),row.id,instant))
+        return [fingerprint(row.get('snapshot')) for row in [*reversed(completed),*live] if row.to_dict().get('snapshot')]
+
+    def diversify(self,rows,niche,context,history,rules,weights,hints):
+        remaining={row.id:row for row in rows}
+        items={identifier:row.to_dict() for identifier,row in remaining.items()}
+        ties={identifier:ranking(item,rules.order) for identifier,item in items.items()}
+        instant=now()
+        revision=-1
+        ranked=iter(())
+        while remaining:
+            if revision!=len(context):
+                revision=len(context)
+                ranked=iter(order_offers(((identifier,items[identifier]) for identifier in remaining),niche,context,history,instant,weights,hints,ties))
+            identifier, decision=next(ranked)
+            yield remaining.pop(identifier),decision
+
     def run(self,uid,tid,aid,scheduled=False):
         self.p.actor_active(uid)
         tenant=self.tenant(uid,tid,True,True)
@@ -205,7 +234,20 @@ class Automations:
                     position=next((i for i,row in enumerate(rows) if row.id==cursor.get('id')),None)
                     if position is not None:rows=rows[position+(0 if cursor.get('resume') or cursor.get('offset') else 1):]+rows[:position]
             model=models.Automation(**{k:config[k] for k in models.Automation.model_fields if k in config})
-            for row in rows:
+            context=[]; histories_by_id={}; weights=None
+            if managed and rows:
+                context=self.selection_context(tid,did)
+                histories_by_id=histories(self.db,tenant.collection('offerPrices'),[(row.id,row.to_dict()) for row in rows],now())
+                weights=(self.p.control.document('offerSelection').get().to_dict() or {}).get('weights')
+                from .selection_ai import automation_hints
+                try:
+                    hints=automation_hints(self.p,uid,tid,[(row.id,row.to_dict()) for row in rows],histories_by_id,context,profile['niche'],trace)
+                except (ValueError, AccessDenied):
+                    record(self.db,'scout_ai',**trace,reason='ai_fallback')
+                    hints={}
+                candidates=self.diversify(rows,profile['niche'],context,histories_by_id,rules,weights,hints)
+            else:candidates=((row,None) for row in rows)
+            for row, decision in candidates:
                 self.p.actor_active(uid)
                 consumed={'id':row.id,'offset':0};item=row.to_dict()
                 _,failed=explain(item,model)
@@ -252,6 +294,10 @@ class Automations:
                     if managed and item.get('lastSeenAt',now()-timedelta(days=2))<now()-timedelta(days=1):
                         note('Produto antigo fora desta varredura')
                         continue
+                    if decision and decision['status']!='elegível':
+                        result['rejected']+=1
+                        note('Seleção inteligente: '+decision['status'])
+                        continue
                     # Preparing a draft is allowed by this explicit automation consent;
                     # final simulation still waits for review when configured.
                     @firestore.transactional
@@ -279,6 +325,13 @@ class Automations:
                         note(PREPARATION_REASONS.get(approval.get('code'),'Produto não confirmado na preparação'))
                         continue
                     oid=approval['offer_id']
+                    if managed:
+                        verified=tenant.collection('offers').document(oid).get().to_dict() or {}
+                        verdict=evaluate_offer(verified,profile['niche'],context,histories_by_id.get(row.id,()),now(),weights)
+                        if verdict['status']!='elegível':
+                            result['rejected']+=1
+                            note('Confirmação comercial: '+verdict['status'])
+                            continue
                 else:oid=row.id
                 destination_ids=list(dict.fromkeys(config['destination_ids']))
                 offset=cursor.get('offset',0) if isinstance(cursor,dict) and cursor.get('id')==row.id else 0
@@ -303,7 +356,9 @@ class Automations:
                         if task.get('createdAt',now())<result['at']:
                             result['duplicates']+=1
                             note('Oferta já registrada na fila')
-                        else:result['queued']+=1
+                        else:
+                            result['queued']+=1
+                            if managed:context.append(fingerprint(verified))
                     except ValueError:
                         result['errors']+=1
                         note('Fila indisponível para este produto ou grupo')
@@ -361,7 +416,7 @@ class Automations:
         default={'page':1,'keyword_index':0}
         position=(schedule.get().to_dict() or {}).get('scan') or default
         if position.get('keyword_index',0)>=len(terms):position=default
-        considered=set();available=set()
+        considered=set();available=set();families=set()
         @firestore.transactional
         def progress(tx,phase,cursor):
             guard(tx)
@@ -410,7 +465,8 @@ class Automations:
                 previous=ledger.document(publication_key(candidate_offer)).get().to_dict()
                 if offer_id in queued or self.known_repeat(previous,item,target) or self.queue.dismissed(group,candidate_offer,now()):continue
                 available.add(product)
-            if len(available)>=desired:break
+                families.add(fingerprint(item)['family'])
+            if len(available)>=desired and len(families)>=min(3,desired):break
             if not found['next'] and position==default and len(terms)==1:break
 
     @staticmethod

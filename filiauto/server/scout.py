@@ -46,11 +46,20 @@ def candidate(node):
     rating=number(node.get('ratingStar'),5)
     sales=number(node.get('sales'),1000000000)
     discount=number(node.get('priceDiscountRate'),100)
+    maximum=number(node.get('priceMax'),1000000)
+    reviews=number(node.get('ratingCount'),1000000000)
+    variant=node.get('variantId')
+    from .offer_selection import comparable_key
     image=None
     try:
         if node.get('imageUrl'):shopee.image_url(node['imageUrl']);image=node['imageUrl']
     except ValueError:pass
     return {'product_key':shop+':'+item,'name':name,'price_cents':cents,'url':url,
+            'price_scope':'range_min' if maximum and maximum>price else 'single' if maximum==price else 'unknown',
+            'maximum_price_cents':int(maximum*100) if maximum and maximum>price else None,
+            'equivalence_key':comparable_key(node),
+            'variant_key':str(variant)[:80] if isinstance(variant,(str,int)) and not isinstance(variant,bool) else None,
+            'rating_count':int(reviews) if reviews is not None else None,
             'image_url':image,
             'rate_percent':float(rate*100) if rate is not None else None,
             'commission_cents':int((price*rate*100).to_integral_value(rounding=ROUND_DOWN)) if rate is not None else None,

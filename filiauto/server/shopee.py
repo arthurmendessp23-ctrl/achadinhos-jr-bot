@@ -78,7 +78,7 @@ def search(keyword, page, credentials):
     """
     query = '''query Search($keyword:String,$page:Int){productOfferV2(keyword:$keyword,
       sortType:2,page:$page,limit:20){nodes{productName productLink shopId itemId
-      priceMin sales ratingStar priceDiscountRate offerLink commissionRate imageUrl}
+      priceMin priceMax sales ratingStar priceDiscountRate offerLink commissionRate imageUrl}
       pageInfo{hasNextPage}}}'''
     body=json.dumps({'query':query,'variables':{'keyword':keyword or None,'page':page}},
                     ensure_ascii=False,separators=(',',':')).encode()
@@ -156,7 +156,12 @@ def lookup(url, credentials):
             maximum_cents = None
         from .scout import candidate
         metrics=candidate(node) or {}
-        return {**{k:metrics.get(k) for k in ('commission_cents','rate_percent','rating','sales','discount_percent','nicheEvidence')},
+        try:
+            single = Decimal(str(node.get('priceMax'))) == price
+        except InvalidOperation:
+            single = False
+        return {**{k:metrics.get(k) for k in ('commission_cents','rate_percent','rating','rating_count','sales','discount_percent','nicheEvidence','product_key','equivalence_key','variant_key')},
+                'price_scope':'range_min' if maximum_cents else 'single' if single else 'unknown',
                 "name": node["productName"], "price_cents": int(price * 100), "maximum_price_cents": maximum_cents,
                 "url": node.get("offerLink") or node["productLink"], "image_url": node.get("imageUrl"),
                 "source": "shopee"}

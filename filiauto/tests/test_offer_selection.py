@@ -1,0 +1,135 @@
+from datetime import timedelta
+import json
+from unittest import TestCase
+from unittest.mock import patch
+
+from google.cloud import firestore
+import httpx
+
+from server.offer_lab import LABELS, Lab, scenario
+from server.offer_prices import histories, record
+from server.offer_selection import assess_price, evaluate, fingerprint, observation, select
+from server.repository import now
+from server.selection_ai import Advice, AdvisorConfig, Limited, provider_result
+from tests import test_platform as harness
+
+
+class NativeSelectionTest(TestCase):
+    def test_nine_offers_without_ai(self):
+        items=[(item['product_key'],item) for item in scenario('Casa e Cozinha')]
+        self.assertEqual(tuple(item['name'] for _,item in items),LABELS)
+        choices,decisions=select(items,'Casa e Cozinha',[],{},now(),9)
+        families=[decisions[id]['family'] for id in choices]
+        self.assertEqual(sum(decision['family']=='panela de pressão' for decision in decisions.values()),3)
+        self.assertEqual(sum(decision['family']=='chaleira' for decision in decisions.values()),2)
+        self.assertEqual(len(set(families)),5)
+        self.assertTrue(all(a!=b for a,b in zip(families,families[1:])))
+        self.assertTrue(all(d['price']['status']=='insuficiente' and not d['exceptional'] for d in decisions.values()))
+
+    def test_variant_market_and_quality_evidence(self):
+        instant=now()
+        original={'product_key':'1:2','name':'Panela de pressão 4,5 L','price_cents':4000,'price_scope':'single',
+                  'verifiedAt':instant,'variant_key':'4.5L','equivalence_key':'gtin:12345678','discount_percent':65}
+        earlier=[observation({**original,'price_cents':price},instant-timedelta(days=i)) for i,price in enumerate((6000,5500),1)]
+        other=observation({**original,'variant_key':'7L','price_cents':2000},instant-timedelta(days=1))
+        peer=observation({**original,'product_key':'1:3','price_cents':5000},instant-timedelta(hours=2))
+        priced=assess_price(original,[*earlier,other,peer])
+        self.assertEqual((priced['samples'],priced['previous_cents'],priced['peer_count']),(2,6000,1))
+        decision=evaluate(original,'Cozinha',[fingerprint(original)]*3,earlier,instant)
+        self.assertTrue(decision['exceptional'])
+        self.assertEqual(decision['status'],'elegível')
+        self.assertIsNone(decision['factors']['quality'])
+        self.assertFalse(evaluate(original,'Cozinha',[],[],instant)['exceptional'])
+        self.assertEqual(evaluate({**original,'rating':1.5,'commission_cents':2000},'Cozinha',[],[],instant)['status'],'qualidade')
+        self.assertEqual(evaluate({'name':'Batom','price_cents':2000},'Cozinha',[],[],instant)['status'],'incompatível')
+
+    def test_structured_provider_contracts(self):
+        content=json.dumps({'decisions':[{'decision':'aprovar','reason':'relevante'}]})
+        responses={
+            'openai':{'status':'completed','output':[{'content':[{'type':'output_text','text':content}]}],'usage':{'input_tokens':10,'output_tokens':5}},
+            'gemini':{'status':'completed','steps':[{'type':'model_output','content':[{'type':'text','text':content}]}],'usage':{'input_tokens':10,'output_tokens':5}},
+            'groq':{'choices':[{'finish_reason':'stop','message':{'content':content}}],'usage':{'prompt_tokens':10,'completion_tokens':5}},
+            'ollama':{'done':True,'message':{'content':content},'prompt_eval_count':10,'eval_count':5},
+        }
+        with patch.dict('os.environ',{'FILIAUTO_OLLAMA_LOCAL':'1'}):
+            for provider,response in responses.items():
+                with self.subTest(provider=provider),patch('server.selection_ai.httpx.Client.post',
+                    return_value=httpx.Response(200,json=response,request=httpx.Request('POST','https://fixture.invalid'))) as post:
+                    result,tokens=provider_result(provider,'fixture-model','fake','produtos',700)
+                    self.assertEqual((result,tokens),(json.loads(content),[10,5]))
+                    self.assertIn('decisions',str(post.call_args.kwargs['json']))
+
+
+class OfferLabTest(TestCase):
+    setUpClass=classmethod(harness.PlatformTest.setUpClass.__func__)
+    setUp=harness.PlatformTest.setUp
+    tearDown=harness.PlatformTest.tearDown
+    bootstrap=harness.PlatformTest.bootstrap
+    account=harness.PlatformTest.account
+    login=harness.PlatformTest.login
+    call=harness.PlatformTest.call
+
+    def test_admin_mfa_simulates_without_writing_jobs(self):
+        base='/platform/offer-lab'
+        self.assertEqual(self.call(base,method='GET').status_code,404)
+        self.bootstrap()
+        before=self.repo.db.collection('distributionJobs').count().get()[0][0].value
+        self.assertEqual(self.call(base+'/runs',{'models':[{'provider':'openai','model':'fixture'}]}).status_code,400)
+        self.assertEqual(self.call(base+'/runs',{'source':'shopee'}).status_code,400)
+        result=self.call(base+'/runs',{})
+        self.assertEqual(result.status_code,200,result.text)
+        endpoint=base+'/runs/'+result.json()['id']
+        data=self.call(endpoint,method='GET').json()
+        self.assertEqual((data['status'],data['metrics']['encontrados'],data['metrics']['chamadas']),('concluído',9,0))
+        self.assertEqual(self.repo.db.collection('distributionJobs').count().get()[0][0].value,before)
+        self.repo.session_ref(self.token).update({'mfaUntil':now()-timedelta(seconds=1)})
+        self.assertEqual(self.call(endpoint,method='GET').status_code,404)
+        self.login(self.b)
+        self.assertEqual(self.call(endpoint,method='GET').status_code,404)
+        self.assertEqual(self.call('/workspaces/'+self.ta+'/offer-advisor',method='GET').status_code,404)
+
+    def test_price_history_isolation_and_provider_budget(self):
+        root=self.repo.db.collection('tenants')
+        price_log=root.document(self.ta).collection('offerPrices')
+        row={'name':'Panela de pressão','product_key':'1:1','price_cents':6000,'price_scope':'single'}
+        @firestore.transactional
+        def write(tx):
+            record(price_log,row,now()-timedelta(days=1),tx)
+        write(self.repo.db.transaction())
+        self.assertEqual(histories(self.repo.db,price_log,[('a',row)],now())['a'][0]['price'],6000)
+        self.assertEqual(histories(self.repo.db,root.document(self.tb).collection('offerPrices'),[('a',row)],now()),{'a':[]})
+        ref=Lab(self.repo,self.a['localId']).root.collection('providers').document('openai')
+        cfg=AdvisorConfig(provider='openai',model='test',requests_month=2)
+        advice=Advice(self.repo.db,ref,cfg,'fixture','revision')
+        rows=[('a',{'x':5})]
+        with patch('server.selection_ai.provider_result') as provider:
+            self.assertEqual(advice.run(rows)[1]['calls'],0)
+            provider.assert_not_called()
+            provider.return_value=({'decisions':[{'decision':'aprovar','reason':'inventado'}]},[3,2])
+            self.assertEqual(advice.run(rows,authorized=True)[0],{})
+            provider.side_effect=Limited('Provedor em espera (429).',60)
+            self.assertEqual(advice.run(rows,authorized=True)[1]['calls'],1)
+            self.assertEqual(advice.run(rows,authorized=True)[1]['calls'],0)
+            self.assertEqual(provider.call_count,2)
+
+    def test_lab_comparison_uses_the_same_snapshot_and_reports_usage(self):
+        self.bootstrap()
+        base='/platform/offer-lab'
+        for name in ('openai','groq'):
+            response=self.call(base+'/provider',{'config':{'provider':name,'model':'fixture-model'},'secret':'fixture-token'},'PUT')
+            self.assertEqual(response.status_code,200,response.text)
+        command={'models':[{'provider':name,'model':'fixture-model'} for name in ('openai','groq')],
+                 'authorize_paid':True,'mode':'inteligente','maximum_candidates':3}
+        def respond(_provider,_model,_secret,prompt,_cap):
+            self.assertNotIn('fixture-token',prompt)
+            count=len(json.loads(prompt.split('Dados: ',1)[1]))
+            return {'decisions':[{'decision':'aprovar','reason':'relevante'} for _ in range(count)]},[54,30]
+        with patch('server.selection_ai.provider_result',side_effect=respond) as provider:
+            result=self.call(base+'/runs',command)
+            self.assertEqual(result.status_code,200,result.text)
+            reports=self.call(base+'/runs/'+result.json()['id'],method='GET').json()['comparisons']
+            first,second=provider.call_args_list
+            self.assertEqual(first.args[3],second.args[3])
+            self.assertEqual([report['consistency'] for report in reports],[100,100])
+            self.assertEqual([report['stats']['input_tokens'] for report in reports],[54,54])
+            self.assertTrue(all(report['stats']['cost_usd'] is None for report in reports))

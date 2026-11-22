@@ -1,3 +1,9 @@
+## Motor de ofertas e Laboratório
+
+- O cenário com os nove títulos selecionou oito candidatos em cinco famílias, sem repetir uma família consecutivamente. A terceira panela ficou fora do limite da execução. Os preços do cenário são sintéticos e o motor informou histórico insuficiente para todos.
+- Os testes cobriram evidência de preço, variantes, oportunidade excepcional, qualidade insuficiente, isolamento do histórico, MFA, orçamento, espera 429 e três ciclos de automação simulada. Na comparação simulada, dois modelos receberam o mesmo conjunto de dados e retornaram uso e decisões estruturadas. Também foram validados os contratos de resposta de Gemini, Groq, OpenAI e Ollama.
+- Nenhum modelo externo real, catálogo real ou grupo comercial foi acionado durante os testes. O build TypeScript/Vite passou.
+
 ## Latência da publicação
 
 - Docker isolado: três testes passaram. O ciclo independente iniciou a segunda consulta enquanto a primeira estava ocupada. A regressão de seis automações em três ciclos registrou 16 publicações simuladas e preservou os intervalos e a deduplicação. O teste separado de resultado incerto confirmou que o envio não é repetido.

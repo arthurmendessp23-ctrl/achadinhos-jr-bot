@@ -21,6 +21,7 @@ EVENTS = {
     'scout_response': ('info', 'garimpo', 'Página do catálogo processada.'),
     'scout_finished': ('success', 'garimpo', 'Rodada de pesquisa concluída.'),
     'scout_wait': ('warning', 'garimpo', 'Pesquisa adiada ou sem ofertas novas.'),
+    'scout_ai': ('info', 'garimpo', 'Análise opcional de ofertas registrada. A seleção usa os critérios do motor nativo.'),
     'candidate_review': ('info', 'preparação', 'Confirmando os dados de um produto.'),
     'candidate_rejected': ('warning', 'preparação', 'O produto não passou na preparação.'),
     'queued': ('success', 'preparação', 'Oferta inserida na fila.'),
@@ -52,7 +53,8 @@ REASONS = {'no_group', 'lookup_failed', 'not_group', 'read_only', 'permission_un
            'shopee_busy', 'plan_quota', 'run_quota', 'empty', 'provider', 'catalogue_error', 'error',
            'candidate_invalid', 'product_not_returned', 'lookup_provider', 'lookup_redirect', 'lookup_credentials',
            'refilling', 'stocked', 'day_limit', 'publication_timing', 'unavailable', 'unknown',
-           'connected', 'reconnecting', 'auth_failure', 'timeout', 'capacity', 'connecting', 'syncing', 'qr'}
+           'connected', 'reconnecting', 'auth_failure', 'timeout', 'capacity', 'connecting', 'syncing', 'qr',
+           'ai_completed', 'ai_fallback', 'ai_native'}
 
 
 def record(db, code, *, tx=None, **data):

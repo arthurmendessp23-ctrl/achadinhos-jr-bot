@@ -192,10 +192,17 @@ class AutomationCenterTest(TestCase):
         scheduler.restore_missing_group_schedules(tenant_id=tid)
         self.assertTrue(agenda(destinations[4]).get().get('enabled'))
         feeds={}
+        products=[
+            ('Panela de inox','Frigideira','Kit talheres','Potes herméticos','Air fryer','Liquidificador','Chaleira elétrica','Organizador de cozinha','Escorredor'),
+            ('Teclado mecânico','Mouse','Fone de ouvido','Smartphone','Monitor gamer','Carregador','Notebook','Smartwatch','Console'),
+            ('Blusa de algodão','Camiseta','Vestido','Calça jeans','Tênis','Sandália','Bermuda','Saia','Jaqueta'),
+            ('Paleta de sombras','Protetor solar','Shampoo','Batom','Base facial','Creme facial','Condicionador','Secador de cabelo','Perfume'),
+            ('Comedouro de cachorro','Bebedouro gato','Coleira pet','Cama pet','Brinquedo pet','Tapete higiênico','Areia sanitária','Arranhador','Ração'),
+        ]
         for index,(niche,_,title) in enumerate(specs):
             if title is None:continue
             for term in terms(niche,[niche]):
-                feeds[term]=[node(100*index+j,productName=f'{title} modelo {j}') for j in range(1,10)]
+                feeds[term]=[node(100*index+j,productName=f'{product} modelo {j}') for j,product in enumerate(products[index],1)]
         by_url={item['offerLink']:item for feed in feeds.values() for item in feed}
         clock=now()+timedelta(seconds=2)
         phase=0
@@ -235,7 +242,8 @@ class AutomationCenterTest(TestCase):
             for index,(niche,interval,title) in enumerate(specs):
                 pending=items(index,'pending')
                 self.assertEqual(len(pending),3)
-                self.assertTrue(all(j['snapshot']['niche']==niche and (not title or title in j['snapshot']['name']) for j in pending))
+                self.assertTrue(all(j['snapshot']['niche']==niche and (not title or any(
+                    j['snapshot']['name'].startswith(product+' modelo') for product in products[index])) for j in pending))
                 slots=sorted(queue.schedule(uid,tid,destinations[index]['id'],'automated')['slots'].values())
                 self.assertEqual((slots[1]-slots[0]).total_seconds(),interval*60)
             flush(6)
