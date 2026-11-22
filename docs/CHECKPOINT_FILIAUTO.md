@@ -1,3 +1,7 @@
+## Vinculação do WhatsApp no mesmo celular
+
+O painel agora permite vinculação por telefone com código de oito caracteres e QR Code. O proprietário informa DDI e DDD, recebe o código na interface e confirma no próprio WhatsApp. O telefone solicitado e o código ficam cifrados, com expiração e proteção pela revisão da sessão. O worker consome cada pedido uma única vez.
+
 ## Limite mensal da IA para seleção de ofertas
 
 O teto configurável de tokens reserváveis passou a 24 milhões por mês. O formulário mostra os limites por análise, por chamadas e por mês. A reserva só é registrada conforme o uso autorizado e segue sujeita aos outros limites da configuração.

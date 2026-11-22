@@ -7,7 +7,7 @@ from unittest.mock import patch
 from PIL import Image
 from google.cloud import firestore
 from tests import test_platform as h
-from server.web_whatsapp import WebWhatsApp,Connect,Change
+from server.web_whatsapp import WebWhatsApp,WebRunner,Connect,Change
 from server.groups import Groups,GroupInput
 from server.repository import AccessDenied,now
 
@@ -47,6 +47,58 @@ class WebWhatsAppTest(unittest.TestCase):
         ref.update({'observedAt':now()-timedelta(seconds=60)})
         self.assertFalse(self.service().state(self.a['localId'],self.ta,conn['id'])['qr'])
         self.assertEqual(self.call('/workspaces/'+self.ta+'/whatsapp-web/'+conn['id']+'/qr',method='GET').status_code,404)
+
+    def test_phone_code_is_private_expires_and_binds_only_requested_number(self):
+        uid=self.a['localId']
+        request='/workspaces/'+self.ta+'/whatsapp-web/connect'
+        self.assertEqual(self.call(request,{'unofficial_accepted':True,'phone_number':'11912345678'}).status_code,400)
+        response=self.call(request,{'unofficial_accepted':True,'phone_number':'+55 (11) 91234-5678'})
+        self.assertEqual(response.status_code,200,response.text)
+        conn=response.json()
+        cid=conn['id']
+        path='/workspaces/'+self.ta+'/whatsapp-web/'+cid
+        self.assertEqual(conn['link_method'],'phone')
+        self.assertNotIn('91234',response.text)
+        self.assertEqual(self.call(request,{'unofficial_accepted':True,'phone_number':'+55 (11) 91234-5678'}).status_code,400)
+        control=self.repo.db.collection('webSessions').document(self.ta+':'+cid)
+        self.assertNotIn('5511912345678',str(control.get().to_dict()))
+        runner=WebRunner(self.operations)
+        self.assertEqual(runner.pairing_phone(control.get(),conn['revision']),'5511912345678')
+        self.assertIsNone(runner.pairing_phone(control.get(),conn['revision']))
+        self.assertEqual(self.call(path+'/pairing-code',method='GET').status_code,404)
+        self.event(conn,state='pairing',pairing_code='A1B2C3D4')
+        ref=self.service().ref(uid,self.ta,cid)
+        self.assertNotIn('A1B2C3D4',str(ref.get().to_dict()))
+        self.assertTrue(self.call(path,method='GET').json()['pairing_code_available'])
+        self.assertNotIn('A1B2C3D4',self.call(path,method='GET').text)
+        code=self.call(path+'/pairing-code',method='GET')
+        self.assertEqual(code.json()['code'],'A1B2C3D4')
+        self.assertEqual(code.headers['cache-control'],'no-store')
+        self.login(self.b)
+        self.assertEqual(self.call(path+'/pairing-code',method='GET').status_code,404)
+        self.login(self.a)
+        self.event(conn,state='connected',number='+5511912345677')
+        self.assertEqual(self.call(path,method='GET').json()['status'],'pairing')
+        self.event(conn,state='connected',number='+5511912345678')
+        self.assertEqual(self.call(path,method='GET').json()['status'],'connected')
+        self.assertNotIn('pairingEncrypted',control.get().to_dict())
+        self.assertEqual(self.call(path+'/pairing-code',method='GET').status_code,404)
+        self.event(conn,state='pairing',pairing_code='A1B2C3D4')
+        self.assertEqual(self.call(path,method='GET').json()['status'],'connected')
+
+    def test_pairing_timeout_never_discloses_code_or_replays_request(self):
+        uid=self.a['localId']
+        service=self.service()
+        conn=service.connect(uid,self.ta,Connect(unofficial_accepted=True,phone_number='+5511912345678'))
+        self.event(conn,state='pairing',pairing_code='A1B2C3D4')
+        future=now()+timedelta(minutes=4)
+        control=self.repo.db.collection('webSessions').document(self.ta+':'+conn['id'])
+        with patch('server.web_whatsapp.now',return_value=future):
+            self.assertEqual(service.state(uid,self.ta,conn['id'])['status'],'pairing_expired')
+            with self.assertRaises(AccessDenied):service.pairing_code(uid,self.ta,conn['id'])
+            self.assertIsNone(WebRunner(self.operations).pairing_phone(control.get(),conn['revision']))
+            self.event(conn,state='timeout')
+        self.assertNotIn('pairingEncrypted',control.get().to_dict())
 
     def test_real_group_binding_is_inventory_scoped_and_never_simulation(self):
         conn=self.connect();self.event(conn,state='connected',number='+5500000000000',groups=[{'id':'123456789@g.us','name':'Grupo de contrato'}])

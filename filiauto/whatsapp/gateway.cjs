@@ -5,6 +5,7 @@ const readline = require('node:readline');
 const {Client, LocalAuth, MessageMedia} = require('whatsapp-web.js');
 const {sendOffer,PreflightError,MediaUnconfirmed,checkGroup} = require('./sender.cjs');
 const QRCode = require('qrcode');
+const {phoneOptions,normalizeCode}=require('./pairing.cjs');
 const ROOT = '/data/whatsapp';
 process.umask(0o077);
 fs.mkdirSync(ROOT, {recursive:true, mode:0o700});
@@ -12,7 +13,9 @@ const clients = new Map();
 const maxClients = 2; // Technical local pilot capacity, never advertised as a plan quota.
 const emit = (key, revision, value) => process.stdout.write(JSON.stringify({key,revision,...value})+'\n');
 function valid(command) {
-  return command && /^[a-f0-9]{64}:[a-f0-9]{32}$/.test(command.key) && /^[a-f0-9]{32}$/.test(command.revision) && ['connect','disconnect','logout','refresh','send','check_groups'].includes(command.action);
+  return command && /^[a-f0-9]{64}:[a-f0-9]{32}$/.test(command.key) && /^[a-f0-9]{32}$/.test(command.revision)
+    && ['connect','disconnect','logout','refresh','send','check_groups'].includes(command.action)
+    && (command.phone_number===undefined || (command.action==='connect' && typeof command.phone_number==='string' && /^[1-9][0-9]{7,14}$/.test(command.phone_number)));
 }
 function profile(key) {
   const [tenant, id] = key.split(':');
@@ -85,22 +88,37 @@ async function connect(command) {
   if(previous && previous.revision!==command.previous_revision)return;
   if(previous) await close(command.key,previous.revision);
   if(clients.size>=maxClients) return emit(command.key,command.revision,{state:'capacity',groups:[],number:null});
+  const phone=command.phone_number;
   const client=new Client({authStrategy:new LocalAuth({dataPath:profile(command.key),clientId:'filiauto'}),
+    ...phoneOptions(phone),
     webVersionCache:{type:'none'},takeoverOnConflict:false,qrMaxRetries:8,
     puppeteer:{headless:true,executablePath:'/usr/bin/chromium',args:['--no-sandbox','--disable-setuid-sandbox','--disable-dev-shm-usage']}});
   const entry={client,key:command.key,revision:command.revision,groups:[],ready:false,stopped:false};
   clients.set(command.key,entry);
   entry.timeout=setTimeout(()=>{if(!entry.ready){void close(entry.key,entry.revision).then(()=>emit(entry.key,entry.revision,{state:'timeout',groups:[],number:null}));}},180000);
   client.on('qr',async qr=>{
-    if(entry.stopped)return;
+    if(entry.stopped||phone)return;
     try {const png=await QRCode.toDataURL(qr,{width:320,margin:2});if(!entry.stopped)state(entry,{state:'qr',qr:png});}
     catch {state(entry,{state:'error'});}
   });
-  client.on('authenticated',()=>state(entry,{state:'syncing'}));
-  client.on('loading_screen',()=>state(entry,{state:'syncing'}));
+  client.on('code',raw=>{
+    if(entry.stopped||entry.authenticated||!phone||entry.codeIssued)return;
+    const code=normalizeCode(raw);
+    if(code){entry.codeIssued=true;state(entry,{state:'pairing',pairing_code:code});}
+  });
+  client.on('authenticated',()=>{entry.authenticated=true;state(entry,{state:'syncing'});});
+  client.on('loading_screen',()=>{if(!phone||entry.authenticated)state(entry,{state:'syncing'});});
   client.on('ready',async()=>{
-    if(entry.stopped)return;entry.ready=true;clearTimeout(entry.timeout);
-    try {entry.number=await number(client);await inventory(entry);state(entry);}catch {state(entry,{state:'connected',inventory_error:true});}
+    if(entry.stopped||entry.ready||entry.verifying)return;
+    entry.verifying=true;
+    entry.number=await number(client).catch(()=>null);
+    if(entry.stopped)return;
+    if(phone&&entry.number!=='+'+phone){
+      await close(entry.key,entry.revision);
+      emit(entry.key,entry.revision,{state:'auth_failure',groups:[],number:null});return;
+    }
+    entry.ready=true;clearTimeout(entry.timeout);
+    try {await inventory(entry);state(entry);}catch {state(entry,{state:'connected',inventory_error:true});}
   });
   client.on('auth_failure',()=>{void close(entry.key,entry.revision).then(()=>emit(entry.key,entry.revision,{state:'auth_failure',groups:[],number:null}));});
   client.on('disconnected',()=>{if(!entry.stopped)void close(entry.key,entry.revision);});

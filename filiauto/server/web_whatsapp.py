@@ -31,12 +31,15 @@ REJECTIONS = {
     'invalid_media': 'A fotografia foi recusada antes do envio. Revise a imagem da oferta.',
     'invalid_request': 'A solicitação de envio foi recusada pelo serviço local.',
 }
+PAIRING_TTL = timedelta(minutes=3)
+PAIRING_FIELDS = ('pairingEncrypted','pairingUntil','pairingStartedAt')
 
 
 class Connect(Command):
     unofficial_accepted: bool = False
     connection_id: str | None = Field(default=None,pattern=r'^[a-f0-9]{32}$')
     expected_revision: str | None = Field(default=None,pattern=r'^[a-f0-9]{32}$')
+    phone_number: str | None = Field(default=None,max_length=35)
 
 class Change(Command):
     action: str = Field(pattern=r'^(disconnect|logout|refresh)$')
@@ -64,6 +67,8 @@ class WebWhatsApp:
         fresh=connection.get('observedAt',now()-timedelta(days=1))>now()-timedelta(seconds=40)
         status=connection['status']
         if status in {'connected','connecting','syncing','qr','reconnecting'} and not fresh:status='waiting_worker'
+        code_visible=bool(status=='pairing' and value.get('pairing_code') and value.get('pairing_until','')>now().isoformat())
+        if status=='pairing' and not code_visible:status='pairing_expired'
         result={'id':cid,'name':connection['name'],'provider':'whatsapp_web','status':status,'revision':connection['revision'],
             'number':value.get('number') if fresh else None,'sending_requires_group_consent':True,'official':False,
             'capabilities':{'real_private':False,'conventional_groups':fresh and status=='connected','simulated_private':False},
@@ -72,15 +77,23 @@ class WebWhatsApp:
             visible=bool(value.get('qr') and status=='qr' and value.get('qr_until','')>now().isoformat())
             groups=[{'id':group['id'],'name':group['name']} for group in value.get('groups',[])]
             result.update({'qr':visible,'qr_revision':hashlib.sha256(value['qr'].encode()).hexdigest()[:16] if visible else '',
+                'link_method':connection.get('linkMethod','qr'),'pairing_code_available':code_visible,
                 'groups':groups if fresh and status=='connected' else [],'truncated':value.get('truncated',False),'inventory_error':value.get('inventory_error',False)})
         return result
 
     def connect(self,uid,tid,data):
         if not data.unofficial_accepted:raise ValueError('Confirme o uso local da biblioteca não oficial, sem envios.')
+        phone=None
+        if data.phone_number is not None:
+            formatted=re.sub(r'[ ().-]','',data.phone_number)
+            if not re.fullmatch(r'\+[1-9][0-9]{7,14}',formatted):
+                raise ValueError('Informe o número com +, DDI e DDD. Exemplo: +55 (11) 99999-9999.')
+            phone=formatted[1:]
         self.p.actor_active(uid);tenant=self.tenant(uid,tid)
         cid=data.connection_id or secrets.token_hex(16)
         ref=tenant.collection('channelConnections').document(cid)
         control=self.db.collection('webSessions').document(tid+':'+cid)
+        throttle=tenant.collection('settings').document('webPairingThrottle')
         revision=secrets.token_hex(16)
         @firestore.transactional
         def save(tx):
@@ -88,11 +101,21 @@ class WebWhatsApp:
             previous=ref.get(transaction=tx).to_dict()
             if data.connection_id and (not previous or previous['revision']!=data.expected_revision):raise ValueError('A conexão mudou. Atualize antes de reconectar.')
             if previous and previous['provider'] not in {'simulation','whatsapp_web'}:raise ValueError('A Cloud API é independente. Crie outra conexão ou atualize seu limite.')
+            if previous and previous['provider']=='whatsapp_web' and self.view(tid,cid,previous)['status']=='connected':
+                raise ValueError('Este número já está conectado.')
             count=tenant.collection('channelConnections').count().get(transaction=tx)[0][0].value
             if not previous and count>=min(20,self.p.features(tid,tx)['limits'].get('channel_connections',5)):raise ValueError('Limite de números do plano atingido. Reutilize uma conexão do simulador ou confira seu plano.')
+            stamp=now()
+            pairing={}
+            if phone:
+                state=throttle.get(transaction=tx).to_dict() or {}
+                if state.get('nextAt',stamp)>stamp:raise ValueError('Aguarde 30 segundos antes de pedir outro código.')
+                pairing={'pairingEncrypted':self.p.vault.encrypt(tid+':pairing:'+cid+':'+revision,phone),
+                         'pairingUntil':stamp+PAIRING_TTL}
+                tx.set(throttle,{'nextAt':stamp+timedelta(seconds=30)})
             tx.set(ref,{'tenantId':tid,'name':'WhatsApp','provider':'whatsapp_web','status':'connecting','actor':uid,'revision':revision,
-                'localConsentAt':now(),'updatedAt':now(),'runtimeEncrypted':None,'observedAt':now()})
-            tx.set(control,{'tenantId':tid,'connectionId':cid,'actor':uid,'revision':revision,'previousRevision':(previous or {}).get('revision'),'desired':'connected','active':True,'refresh':0})
+                'localConsentAt':stamp,'updatedAt':stamp,'runtimeEncrypted':None,'observedAt':stamp,'linkMethod':'phone' if phone else 'qr'})
+            tx.set(control,{'tenantId':tid,'connectionId':cid,'actor':uid,'revision':revision,'previousRevision':(previous or {}).get('revision'),'desired':'connected','active':True,'refresh':0,**pairing})
             tx.create(tenant.collection('audit').document(),{'actor':uid,'action':'whatsapp.web.connect_requested','resource':cid,'at':firestore.SERVER_TIMESTAMP})
         save(self.db.transaction())
         return self.view(tid,cid,ref.get().to_dict(),include_qr=True)
@@ -101,6 +124,13 @@ class WebWhatsApp:
         ref=self.ref(uid,tid,cid);connection=ref.get().to_dict()
         if not connection or connection['provider']!='whatsapp_web':raise AccessDenied
         return self.view(tid,cid,connection,include_qr=True)
+
+    def pairing_code(self,uid,tid,cid):
+        connection=self.ref(uid,tid,cid).get().to_dict() or {}
+        if connection.get('provider')!='whatsapp_web' or not self.view(tid,cid,connection,include_qr=True)['pairing_code_available']:
+            raise AccessDenied
+        runtime=self.runtime(tid,cid,connection)
+        return {'code':runtime['pairing_code'],'expires_at':runtime['pairing_until']}
 
     def change(self,uid,tid,cid,data):
         ref=self.ref(uid,tid,cid);control=self.db.collection('webSessions').document(tid+':'+cid)
@@ -128,9 +158,9 @@ class WebWhatsApp:
         uid=value['actor'];self.p.actor_active(uid)
         ref=self.ref(uid,tid,cid)
         status=event.get('state')
-        if status not in {'qr','connecting','syncing','connected','reconnecting','disconnected','error','auth_failure','timeout','capacity'}:return
+        if status not in {'qr','pairing','connecting','syncing','connected','reconnecting','disconnected','error','auth_failure','timeout','capacity'}:return
         number=event.get('number')
-        if number is not None and not re.fullmatch(r'\+\d{5,20}',number):number=None
+        if not isinstance(number,str) or not re.fullmatch(r'\+\d{5,20}',number):number=None
         groups=[{'id':r['id'],'name':str(r.get('name','Grupo'))[:128]} for r in event.get('groups',[])[:500]
             if isinstance(r,dict) and re.fullmatch(r'[0-9-]{5,80}@g\.us',r.get('id',''))]
         from .group_photos import photo_url
@@ -145,7 +175,11 @@ class WebWhatsApp:
                 if len(group_photos)>=120:break
         qr=event.get('qr') if status=='qr' else None
         if qr and (not isinstance(qr,str) or len(qr)>250000 or not re.fullmatch(r'data:image/png;base64,[A-Za-z0-9+/=]+',qr)):return
-        runtime={'number':number,'groups':groups,'photos':group_photos,'truncated':bool(event.get('truncated')),'inventory_error':bool(event.get('inventory_error')),'qr':qr,'qr_until':(now()+timedelta(seconds=45)).isoformat() if qr else ''}
+        code=event.get('pairing_code') if status=='pairing' else None
+        until=value.get('pairingUntil')
+        if status=='pairing' and (not isinstance(code,str) or not re.fullmatch(r'[A-Z0-9]{8}',code) or not until or until<=now()):return
+        runtime={'number':number,'groups':groups,'photos':group_photos,'truncated':bool(event.get('truncated')),'inventory_error':bool(event.get('inventory_error')),'qr':qr,'qr_until':(now()+timedelta(seconds=45)).isoformat() if qr else '',
+                 'pairing_code':code,'pairing_until':until.isoformat() if code else ''}
         encrypted=self.p.vault.encrypt(tid+':wweb:'+cid,json.dumps(runtime))
         @firestore.transactional
         def update(tx):
@@ -154,8 +188,14 @@ class WebWhatsApp:
             if current.get('revision')!=revision or connection.get('revision')!=revision or connection.get('provider')!='whatsapp_web':return
             terminal=status in {'disconnected','error','auth_failure','timeout','capacity'}
             if current.get('desired')!='connected' and not terminal:return
+            if status=='pairing' and (current.get('pairingUntil',now())<=now() or connection.get('status') in {'syncing','connected'}):return
+            if status=='connected' and current.get('pairingEncrypted'):
+                expected=self.p.vault.decrypt(tid+':pairing:'+cid+':'+revision,current['pairingEncrypted'])
+                if number!='+'+expected:return
             tx.update(ref,{'status':status,'runtimeEncrypted':encrypted,'observedAt':now(),'updatedAt':now()})
-            if terminal:tx.update(control,{'active':False,'desired':'disconnected'})
+            state={k:firestore.DELETE_FIELD for k in PAIRING_FIELDS if k in current} if status=='connected' or terminal else {}
+            if terminal:state.update(active=False,desired='disconnected')
+            if state:tx.update(control,state)
             if connection.get('status')!=status:record(self.db,'connection_state',tx=tx,operation=tid,reason=status)
         update(self.db.transaction())
 
@@ -279,9 +319,27 @@ class WebRunner:
                 except (ValueError,queue.Full):pass
         threading.Thread(target=read,args=(self.process,),daemon=True).start()
 
-    def send(self,key,revision,action,previous_revision=None):
+    def send(self,key,revision,action,previous_revision=None,*,phone_number=None):
         self.start()
-        self.process.stdin.write(json.dumps({'key':key,'revision':revision,'previous_revision':previous_revision,'action':action})+'\n');self.process.stdin.flush()
+        command={'key':key,'revision':revision,'previous_revision':previous_revision,'action':action}
+        if phone_number:command['phone_number']=phone_number
+        self.process.stdin.write(json.dumps(command)+'\n');self.process.stdin.flush()
+
+    def pairing_phone(self, row, revision):
+        @firestore.transactional
+        def claim(tx):
+            current=row.reference.get(transaction=tx).to_dict() or {}
+            if (current.get('revision')!=revision or not current.get('active') or current.get('desired')!='connected'
+                    or current.get('pairingStartedAt') or current.get('pairingUntil',now())<=now()):
+                return None
+            tid,cid=row.id.split(':',1)
+            encrypted=current.get('pairingEncrypted')
+            if not encrypted:return None
+            phone=self.p.vault.decrypt(tid+':pairing:'+cid+':'+revision,encrypted)
+            if not re.fullmatch(r'[1-9][0-9]{7,14}',phone):return None
+            tx.update(row.reference,{'pairingStartedAt':now()})
+            return phone
+        return claim(self.db.transaction())
 
     def tick(self):
         for request,pending in list(self.receipts.items()):
@@ -345,7 +403,13 @@ class WebRunner:
                 continue
             action=value['desired']
             if action=='connected':action='refresh' if previous and previous[:2]==signature[:2] else 'connect'
-            self.send(session_key,value['revision'],action,value.get('previousRevision'))
+            phone=None
+            if action=='connect' and value.get('pairingEncrypted'):
+                phone=self.pairing_phone(row,value['revision'])
+                if not phone:
+                    self.service.event({'key':session_key,'revision':value['revision'],'state':'timeout'})
+                    continue
+            self.send(session_key,value['revision'],action,value.get('previousRevision'),phone_number=phone)
             self.sent[session_key]=signature
         self.dispatch_pending()
 
@@ -387,5 +451,8 @@ def install(app,current_session):
         s=service();connection=s.ref(session['uid'],tid,cid).get().to_dict() or {}
         if connection.get('provider')!='whatsapp_web' or not s.view(tid,cid,connection,include_qr=True)['qr']:raise AccessDenied
         return Response(base64.b64decode(s.runtime(tid,cid,connection)['qr'].split(',',1)[1],validate=True),media_type='image/png')
+    @app.get('/api/v1/workspaces/{tid}/whatsapp-web/{cid}/pairing-code')
+    def pairing_code(tid:str,cid:str,session=Depends(current_session)):
+        return service().pairing_code(session['uid'],tid,cid)
     @app.post('/api/v1/workspaces/{tid}/whatsapp-web/{cid}')
     def change(tid:str,cid:str,data:Change,session=Depends(current_session)):return service().change(session['uid'],tid,cid,data)

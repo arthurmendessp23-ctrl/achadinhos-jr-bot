@@ -1,3 +1,7 @@
+## Vinculação por telefone
+
+- Oito testes de API em Docker isolado cobriram QR, código cifrado e temporário, isolamento por operação, retomada e rejeição de um número diferente. Treze testes Node cobriram o contrato do adaptador e a regressão de envio. O painel compilou. Nenhum código ou notificação foi solicitado a um aparelho real durante a validação.
+
 ## Fotografia obrigatória
 
 - Testes de mídia cobriram URL expirada com alternativa do mesmo anúncio, erro temporário e retomada, URL não autorizada, arquivo inválido e mídia acima do limite. Na fila simulada, uma oferta sem foto ficou pendente, a oferta seguinte foi publicada e uma tarefa antiga teve fotografia recuperada sem alterar o link nem a mensagem. Após duas recusas antes do envio, a tarefa sem foto terminou com falha.

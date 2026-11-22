@@ -75,6 +75,8 @@ O usuário removeu a alternativa Meta da interface e autorizou implementar/testa
 
 ## WhatsApp Web local e Integrações
 
+Vinculação por telefone e QR compartilham a sessão local e as mesmas verificações. Proteja o código no endpoint do proprietário, com expiração, criptografia e revisão vigente. Consuma uma única vez a solicitação de pareamento no worker. Para telefone, confirme o número autenticado antes de publicar inventário. Nunca registre telefone solicitado, código, QR ou links de sessão.
+
 WhatsApp/Shopee/IA ficam em Integrações. Marca, mensagens e segurança ficam em Configurações. WhatsApp Web por QR é experimental e somente no desenvolvimento. A Cloud API não é oferecida na interface atual. O consentimento do proprietário não equivale à homologação pelo fornecedor. Referências históricas em docs/REFERENCIAS_DEFINITIVAS.md e docs/referencias-visuais/.
 
 Gateway Node via stdio privado do worker. A distribuição por aparelho só é elegível no desenvolvimento, com vínculo, grupo e consentimento revalidados. Testes continuam simulados sem autorização externa específica. Sessões ficam em volume whatsapp-state, separado do legado e fora dos backups. QR, número e inventário são cifrados no Firestore. Nunca registre o QR, as sessões ou dados dos grupos. Diferencie aceite pelo aparelho de confirmação de entrega. O bot privado permanece simulado.
