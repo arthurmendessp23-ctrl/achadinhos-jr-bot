@@ -17,6 +17,7 @@ export type Workspace = {tenant_id: string; display_name: string; role: string; 
 export type Account = {email: string; workspaces: Workspace[]}
 export const money = (cents: number) => (cents / 100).toLocaleString('pt-BR', {style: 'currency', currency: 'BRL'})
 export type Offer = {
+ maximum_price_cents?:number|null;
  description?:string|null;
  pending_id?:string|null;
   art_config?:ArtConfig;conditions?:{confirmed:boolean;previous_price_cents:number|null;coupon_code:string};art_template_id?:string|null;message_template_id?:string|null;

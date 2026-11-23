@@ -119,7 +119,7 @@ Compose define `FILIAUTO_CONTAINER`, `FILIAUTO_DATA`, `FIRESTORE_EMULATOR_HOST` 
 7. **Usar Garimpo.** Escolha nicho, faixa de preço e prioridade, depois clique em **Encontrar ofertas**. Adicione os itens desejados às ofertas manuais ou use-os para criar arte. **Ver produto** abre a página de produto. Confira o link que será divulgado na prévia da mensagem.
 8. **Configurar, iniciar e pausar Automações.** Com Pro ou trial ativo, abra **Automações → Adicionar automação**. Escolha um grupo disponível e configure nicho, preços, comissão, descontos, prioridade, frequência, horários, modelo de mensagem e fotografia. **Criar automação** salva a rotina pausada. Clique em **Iniciar automação** com o destino autorizado. Repita em outros grupos e acompanhe as rotinas na mesma tela. O menu de cada card abre preferências, fila, histórico e remoção.
 9. **Personalizar mensagens.** No Pro ou trial elegível, abra **Configurações → Modelo de mensagem** e selecione o padrão da operação ou um grupo. Insira as variáveis, mantenha o link obrigatório, confira a prévia e salve. A mudança vale para novas mensagens.
-10. **Criar arte.** Abra **Criar arte**, cole o link, busque o produto e revise os dados. Escolha o formato, gere e baixe o PNG após a conclusão.
+10. **Criar arte.** Abra **Criar arte** e escolha Oferta Imperdível, Premium, Promo Relâmpago ou Moderno. Importe um produto do Garimpo ou das Ofertas Manuais, busque pelo link ou preencha os dados. A prévia se atualiza enquanto você edita.
 11. **Experimentar o bot privado.** Em **Integrações → WhatsApp → Bot privado e números autorizados**, use o simulador e a lista autorizada se o recurso estiver habilitado. O menu de teste oferece **1** para mensagem e **2** para arte.
 12. **Acompanhar vendas.** Em **Resultados**, escolha Shopee ou importação CSV, selecione um período e confira indicadores e gráfico. Sub ID para rastreamento deve ser aplicado na geração do link na Shopee. O Filiauto preserva o link e ainda não adiciona Sub ID automaticamente.
 
@@ -190,6 +190,16 @@ O modo econômico usa sugestões apenas para casos inconclusivos. O inteligente 
 No painel **Administração → Laboratório de IA**, autentique-se com MFA, escolha o cenário e inicie no motor nativo. Para pesquisar via Shopee, cadastre uma credencial independente, marque a autorização da consulta e siga o histórico da execução. Para comparar modelos, configure os provedores, selecione os modelos e confira a estimativa. Cada comparação paga exige autorização na execução. Informe valores em USD por milhão de tokens para calcular estimativa de custo. Sem tarifa ou uso reportado suficiente, o custo fica indisponível. O relatório exportado omite fotos e URLs. Os eventos representam etapas executadas e as justificativas são códigos validados, sem raciocínio interno dos modelos.
 
 Os adaptadores foram verificados com respostas controladas. O acesso a um modelo específico depende da conta, disponibilidade e suporte à saída estruturada. Consulte a documentação de [Gemini](https://ai.google.dev/gemini-api/docs/structured-output), [Groq](https://console.groq.com/docs/structured-outputs), [OpenAI](https://developers.openai.com/api/docs/guides/structured-outputs) e [Ollama](https://docs.ollama.com/capabilities/structured-outputs).
+
+### Estúdio de artes
+
+Use PNG transparente para integrar a foto ao cenário. O editor também aceita JPG e WebP de até 5 MB. Os controles de enquadramento ajustam tamanho, posição e sombra. O recorte de branco pelas bordas é opcional e pede revisão na prévia. Informe os preços em reais e confirme o anterior para mostrar desconto.
+
+Escolha as oito cores com o seletor ou valores HEX. Em **Paletas salvas**, é possível criar, editar, excluir e escolher a combinação padrão da operação. Em **Meus modelos**, salve ou duplique o estilo com fonte, preços, enquadramento, marca, efeitos, CTA e opção de link. Os modelos reutilizáveis guardam a composição visual e o CTA padrão.
+
+Cole o **Link de afiliado** e escolha **CTA com link separado**, **Endereço visível** ou **QR Code**. A URL original permanece disponível em **Copiar link** e **Copiar mensagem**. Caso um endereço ultrapasse o espaço da arte, o painel sugere como divulgá-lo separadamente. O PNG funciona como imagem. Para colocar um link clicável no Story, use o adesivo de link no Instagram. O compartilhamento separado de link ou PNG aparece quando o navegador oferece suporte.
+
+Escolha Story/Status **1080 × 1920**, Feed vertical **1080 × 1350** ou Post quadrado **1080 × 1080**. No celular, alterne entre **Editar** e **Ver prévia**. Clique em **Preparar PNG** e baixe o arquivo. A prévia e o export usam o mesmo compositor Pillow, e o QR Code é montado localmente. O estúdio funciona com dados preenchidos à mão e sem IA.
 
 ### Fotografia nas ofertas automáticas
 

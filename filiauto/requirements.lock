@@ -28,6 +28,7 @@ pycparser==3.12
 pydantic==2.14.3
 pydantic_core==2.50.4
 pyotp==2.9.0
+qrcode==8.2
 requests==2.34.2
 starlette==1.10.0
 typing-inspection==0.4.5

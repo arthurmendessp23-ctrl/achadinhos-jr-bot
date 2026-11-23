@@ -103,6 +103,36 @@ class ProductLookup(Command):
     url: str = Field(min_length=10, max_length=2000)
 
 
+ArtColor = Annotated[str, StringConstraints(pattern=r'^#[0-9a-fA-F]{6}$')]
+
+
+class StudioColors(Command):
+    primary: ArtColor = '#8B37F7'
+    secondary: ArtColor = '#B846FD'
+    accent: ArtColor = '#FFD540'
+    background: ArtColor = '#11071D'
+    title: ArtColor = '#FFFFFF'
+    price: ArtColor = '#FFD540'
+    button: ArtColor = '#FFD540'
+    border: ArtColor = '#C26EFF'
+
+
+class StudioStyle(Command):
+    model: Literal['impacto', 'premium', 'relampago', 'moderno'] = 'impacto'
+    colors: StudioColors = Field(default_factory=StudioColors)
+    font: Literal['padrao','serif','condensada'] = 'padrao'
+    price_style: Literal['destaque','cartao'] = 'destaque'
+    cta: str = Field(default='Confira a oferta', min_length=1, max_length=42)
+    link_mode: Literal['cta','visible','qr'] = 'cta'
+    show_previous: bool = True
+    badge: bool = True
+    decoration: bool = True
+    shadow: bool = True
+    glow: bool = True
+    show_brand: bool = True
+    price_from: bool = False
+
+
 class ArtConfig(Command):
     family: Literal['vitrine_moderna','oferta_relampago','premium_minimalista','eletronicos','moda_beleza'] = 'vitrine_moderna'
     product_scale: float = Field(default=1,ge=.5,le=1,allow_inf_nan=False)
@@ -110,6 +140,7 @@ class ArtConfig(Command):
     product_y: float = Field(default=.5,ge=0,le=1,allow_inf_nan=False)
     price_position: Literal['auto','top','bottom','left','right'] = 'auto'
     background: Literal['adaptable','soft','contrast'] = 'adaptable'
+    studio: StudioStyle | None = None
 
 
 class PromotionalConditions(Command):

@@ -1,3 +1,13 @@
+## Estúdio de artes com prévia ao vivo
+
+Criar arte ganhou os modelos Oferta Imperdível, Premium, Promo Relâmpago e Moderno, oito cores editáveis, enquadramento de fotos, campos comerciais, marca, CTA e três formatos de publicação. O painel desktop mantém a prévia ao lado do editor. No celular, os botões **Editar** e **Ver prévia** alternam as áreas.
+
+Prévia e fila de exportação usam o mesmo compositor Pillow. O pacote `qrcode` é usado localmente para o PNG. A URL de afiliado é preservada e a prévia informa quando ela excede a área visual. Paletas são salvas com revisão por operação e os modelos reutilizam a biblioteca privativa. O Estúdio usa o upload validado e o lookup Shopee existente.
+
+A revisão visual cobriu 20 PNGs de panelas, fones, cosméticos, air fryer e moda. O decodificador independente leu oito QR Codes e confirmou o endereço original. Os testes dirigidos cobrem os três formatos, textos e preços longos, persistência e isolamento. A comparação em Docker confirmou que a prévia e o arquivo do worker têm os mesmos bytes.
+
+O build web passou. A aceitação no Chrome com `python filiauto/tools/check_studio_editor.py` confirmou edição desktop e celular, persistência, prévia e exportação byte a byte. Backend e worker usam o mesmo motor tipográfico explicitamente, inclusive quando a imagem Docker do worker disponibiliza RAQM.
+
 ## Ações em lote na Central de Automações
 
 Marque automações individualmente ou selecione todas para iniciar, pausar ou excluir as rotinas escolhidas. **Pausar todas** atua nas automações em andamento. Cada alteração usa a revisão do grupo e passa pelas verificações do mesmo endpoint usado nas ações individuais. Se uma rotina falhar, as demais continuam e a interface identifica a falha. A exclusão preserva o grupo, as ofertas e o histórico.

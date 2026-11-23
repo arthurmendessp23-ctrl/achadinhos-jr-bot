@@ -162,6 +162,8 @@ Antes de alterar código, leia integralmente docs/AUDITORIA_FILIAUTO.md, PLANEJA
 
 ## Arquitetura
 
+- O Estúdio envia o mesmo contrato para prévia e exportação. `studio_art.py` compõe com Pillow e QR Code local. Prévia privada sem escrita, exportação pela fila com cotas e idempotência, paletas com revisão por operação e modelos pela biblioteca existente. Estilos novos ficam em `ArtConfig.studio`. Preserve o renderizador legado para estilos antigos, a URL original e a validação de mídia por operação.
+
 - FastAPI/Pydantic em filiauto/server; React/TypeScript/Vite em filiauto/web. Uma origem pública via proxy do frontend. Nenhum serviço legado importado.
 - config.py fixa perfis/origem; container usa DNS emulators e portas internas comuns, com projetos e volumes distintos. Não relaxe guardas para aceitar projeto ou host arbitrário.
 - repository.py mantém identidade de operação, memberships e sessões opacas com hash. Cada requisição consulta Auth e verifica versão da senha, disabled e emailVerified. Cookie HttpOnly/SameSite Strict, Secure em HTTPS.

@@ -111,8 +111,11 @@ def extended_scene(fitted, size, position):
 def render(product, photo, format_name, remove_background=False):
     from .models import ArtConfig
     config=product.get('art_config') or ArtConfig().model_dump()
+    if config.get('studio'):
+        from .studio_art import render as compose
+        return compose(product,photo,format_name,remove_background)
     conditions=product.get('conditions') or {}
-    classic=config==ArtConfig().model_dump() and not conditions.get('previous_price_cents') and not conditions.get('coupon_code')
+    classic=ArtConfig.model_validate(config)==ArtConfig() and not conditions.get('previous_price_cents') and not conditions.get('coupon_code')
     if classic:from .art_v3 import render as compose
     else:from .art_families import render as compose
     return compose(product, photo, format_name, remove_background)

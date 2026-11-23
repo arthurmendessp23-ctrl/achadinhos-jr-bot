@@ -4,3 +4,4 @@ google-cloud-firestore==2.34.1
 httpx==0.28.1
 pyotp==2.9.0
 Pillow==12.1.1
+qrcode==8.2
