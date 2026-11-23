@@ -19,6 +19,7 @@ import {PrivateBotPanel} from './private_bot'
 const ResultsPanel=lazy(()=>import('./results').then(m=>({default:m.ResultsPanel})))
 import {ResultsSimple} from './results_simple'
 import {SupportContact} from './support_contact'
+import {TutorialLibrary} from './tutorials'
 import {BillingPanel2 as BillingPanel} from './billing2'
 import {Welcome,type WelcomeState} from './welcome'
 
@@ -182,7 +183,7 @@ export default function Application() {
         {workspace&&section==='scout'&&policy?.scout&&<ScoutPanel key={workspace.tenant_id} workspace={workspace} suggestedNiche={suggestedNiche} onArt={offer=>{setEditing(offer);setSection('studio')}}/>}
         {workspace&&section==='destinations'&&policy?.destinations&&<GroupsSimple key={workspace.tenant_id} workspace={workspace} suggestedNiche={suggestedNiche}/>}
         {workspace&&section==='private_bot'&&workspace.role==='owner'&&policy?.private_bot&&<PrivateBotPanel key={workspace.tenant_id} workspace={workspace}/>}
-        {section==='support'&&<section className="panel"><h2>Precisa de ajuda?</h2><SupportContact/></section>}
+        {section==='support'&&<><TutorialLibrary/><section className="panel"><h2>Precisa de ajuda?</h2><SupportContact/></section></>}
         {workspace&&section==='billing'&&workspace.role==='owner'&&<><nav className="tabs" aria-label="Minha conta"><a href="/conta/assinatura">Assinatura, plano e faturas</a><a href="/conta/cancelar">Cancelamento</a><a href="/conta/recuperar">Recuperar assinatura</a><button onClick={()=>navigate('security')}>Dados e segurança</button></nav><BillingPanel key={workspace.tenant_id} workspace={workspace} onContinue={async()=>{const entry=await api<{financial_access:boolean}>(root+'/acquisition');if(!entry.financial_access)throw new ApiError(400,'Confirme seu teste ou pagamento no backend antes de continuar.');const p=await api<{features:Record<string,boolean>}>(root+'/policy');setPolicy(p.features);setFinancialAccess(true);navigate('home')}}/></>}
         {workspace&&section==='results'&&workspace.role==='owner'&&policy?.offers&&(policy.imports||policy.reports)&&<ResultsSimple key={workspace.tenant_id} workspace={workspace} importsEnabled={policy.imports===true} reportsEnabled={policy.reports===true}/>}
         {workspace&&section==='studio'&&policy?.offers&&<StudioSimple key={workspace.tenant_id+(editing?.id||'')} workspace={workspace} initialOffer={editing}/>}

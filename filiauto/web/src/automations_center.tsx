@@ -5,6 +5,7 @@ import {OffersOperating} from './offers_operating'
 import {OperationalLogs} from './operational_logs'
 import {QueueForecast,type Schedule} from './queue_forecast'
 import {ScoutFilters,scoutOrderLabel,scoutPayload,type ScoutCriteria} from './scout_filters'
+import {TutorialButton} from './tutorials'
 import './automations_center.css'
 
 type Preferences = {
@@ -167,7 +168,7 @@ export function AutomationsCenter({workspace,enabled,customMessages,suggestedNic
   })
  }
  if(showLogs&&selected)return <><a href={address(selected)}>‹ Voltar à fila</a><OperationalLogs root={root} initialGroup={selected}/></>
- if(!access)return <section className="panel"><h2>Automações <span className="tag">Pro</span></h2><p>Encontre ofertas e abasteça a fila de cada grupo com filtros e horários próprios.</p>{owner&&<a className="primary inline" href="/conta/assinatura">Ver Filiauto Pro</a>}</section>
+ if(!access)return <><div className="tutorial-entry"><TutorialButton guide="automation"/></div><section className="panel"><h2>Automações <span className="tag">Pro</span></h2><p>Encontre ofertas e abasteça a fila de cada grupo com filtros e horários próprios.</p>{owner&&<a className="primary inline" href="/conta/assinatura">Ver Filiauto Pro</a>}</section></>
  if(selected&&!rows)return <p role="status">{notice||'Carregando automação…'}</p>
  if(selected&&!rows?.some(row=>row.id===selected&&row.registered))return <section className="panel"><p>Automação indisponível.</p><a href="/app?area=automations">Todas as automações</a></section>
  if(selected)return <><div className="row-actions"><a href="/app?area=automations">‹ Todas as automações</a><a href={address(selected,!history)}>{history?'Visualizar fila':'Visualizar histórico'}</a></div>
@@ -179,6 +180,7 @@ export function AutomationsCenter({workspace,enabled,customMessages,suggestedNic
  const allPicked=registered.length>0&&picked.length===registered.length
  const stats=[['Automações',registered.length],['Em andamento',active],['Pausadas',registered.length-active]] as const
  return <div className="automations-center">
+  <div className="tutorial-entry"><TutorialButton guide="automation"/></div>
   {notice&&<p className="feedback" role="status">{notice}</p>}
   {!!batchErrors.length&&<ul className="feedback automation-batch-errors" aria-label="Automações com erro">{batchErrors.map(error=><li key={error.id}>{error.message}</li>)}</ul>}
   {!rows?<p role="status">Carregando automações…</p>:<>

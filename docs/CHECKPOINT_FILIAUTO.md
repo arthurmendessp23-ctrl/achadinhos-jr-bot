@@ -1,3 +1,9 @@
+## Mini tutoriais no painel
+
+Integrações e Automações têm guias contextuais de três passos para conectar a Shopee, vincular o WhatsApp e configurar a automação de um grupo. Minha conta → Mini tutoriais reúne os guias na área de ajuda. As ilustrações são locais. Abrir ou navegar pelo tutorial não ativa integrações, consultas ou publicações.
+
+Build web validado no Docker. Chrome com conta sintética confirmou os nove passos, as ilustrações, Voltar, Concluir, Escape, retorno de foco e acesso pelo menu em desktop e celular.
+
 ## Estúdio de artes com prévia ao vivo
 
 Criar arte ganhou os modelos Oferta Imperdível, Premium, Promo Relâmpago e Moderno, oito cores editáveis, enquadramento de fotos, campos comerciais, marca, CTA e três formatos de publicação. O painel desktop mantém a prévia ao lado do editor. No celular, os botões **Editar** e **Ver prévia** alternam as áreas.
