@@ -1,3 +1,7 @@
+## Indicador da conexão Shopee
+
+Integrações relê o status após uma consulta de validação bem-sucedida. O painel inicial diferencia credencial salva aguardando validação de acesso verificado. O diagnóstico local encontrou a credencial verificada e uma rodada recente do Garimpo registrada no ambiente recuperado.
+
 ## Incidente local de CPU e prontidão do WhatsApp
 
 Em 24/11, o emulador Firestore atingiu 405% de CPU e 2,45 GiB de RAM mesmo com o worker parado. Os logs registraram `OutOfMemoryError: Java heap space` em consultas e falhas repetidas de exportação. O snapshot de 147 MiB indicava 22/11 às 22:28 (São Paulo), com marcador de exportação falha. O worker teve picos de 170% na inicialização e apresentou um único processo navegador Chromium, seus filhos e um gateway Node. Não houve reinícios automáticos detectados nos containers de emulador ou worker. O emulador foi suspenso preservando memória e volumes. Após a suspensão, a CPU dele caiu a 0%.
