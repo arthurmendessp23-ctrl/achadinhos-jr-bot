@@ -1,3 +1,13 @@
+## Incidente local de CPU e prontidão do WhatsApp
+
+Em 24/11, o emulador Firestore atingiu 405% de CPU e 2,45 GiB de RAM mesmo com o worker parado. Os logs registraram `OutOfMemoryError: Java heap space` em consultas e falhas repetidas de exportação. O snapshot de 147 MiB indicava 22/11 às 22:28 (São Paulo), com marcador de exportação falha. O worker teve picos de 170% na inicialização e apresentou um único processo navegador Chromium, seus filhos e um gateway Node. Não houve reinícios automáticos detectados nos containers de emulador ou worker. O emulador foi suspenso preservando memória e volumes. Após a suspensão, a CPU dele caiu a 0%.
+
+O Compose configura memória e paralelismo da JVM. O emulador, worker e gateway aumentam o intervalo de recuperação em caso de falha. A publicação e a leitura do painel distinguem sessão autenticada, transporte pronto, inventário indisponível e permissão por grupo. A atualização do inventário não impede o heartbeat, conserva a lista anterior por até dois minutos e não reutiliza dados expirados. Somente recusas comprovadamente anteriores ao envio podem voltar à fila. O painel evita sobrepor requisições de conexão e suspende essas consultas em abas ocultas.
+
+O build web e a configuração do Compose passaram. Passaram 14 testes Node do gateway, pareamento e envio simulado e três de saúde de volume no Linux. A regressão isolada em Firestore vazio teve 36 de 37 testes aprovados, incluindo o novo caso de espera por transporte ou inventário. O teste de prioridade do Garimpo encontrou um `StopIteration` na fixture de consulta. Em repouso, esse emulador temporário mediu 0,17% de CPU e 537,5 MiB.
+
+Não aplicar a recriação do emulador de desenvolvimento enquanto a única exportação verificada estiver desatualizada. A escolha de recuperação do estado local ainda está pendente. Sessão e volumes não foram removidos. Não houve envio de teste real.
+
 ## Mini tutoriais no painel
 
 Integrações e Automações têm guias contextuais de três passos para conectar a Shopee, vincular o WhatsApp e configurar a automação de um grupo. Minha conta → Mini tutoriais reúne os guias na área de ajuda. As ilustrações são locais. Abrir ou navegar pelo tutorial não ativa integrações, consultas ou publicações.

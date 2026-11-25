@@ -79,6 +79,8 @@ O usuário removeu a alternativa Meta da interface e autorizou implementar/testa
 
 ## WhatsApp Web local e Integrações
 
+Em diagnóstico, use o mesmo limite de frescor de `observed_status` no painel e na fila. Separe heartbeat do gateway e consulta de inventário. Falha de inventário não confirma desconexão nem permite publicar em um grupo ausente. Se o emulador estiver em falha de heap com snapshot atrasado, preserve os volumes e peça autorização antes de restaurar um ponto antigo.
+
 Vinculação por telefone e QR compartilham a sessão local e as mesmas verificações. Proteja o código no endpoint do proprietário, com expiração, criptografia e revisão vigente. Consuma uma única vez a solicitação de pareamento no worker. Para telefone, confirme o número autenticado antes de publicar inventário. Nunca registre telefone solicitado, código, QR ou links de sessão.
 
 WhatsApp/Shopee/IA ficam em Integrações. Marca, mensagens e segurança ficam em Configurações. WhatsApp Web por QR é experimental e somente no desenvolvimento. A Cloud API não é oferecida na interface atual. O consentimento do proprietário não equivale à homologação pelo fornecedor. Referências históricas em docs/REFERENCIAS_DEFINITIVAS.md e docs/referencias-visuais/.

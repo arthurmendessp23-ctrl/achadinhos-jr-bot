@@ -1,3 +1,7 @@
+## Recuperação do ambiente local
+
+O emulador de desenvolvimento foi suspenso após exaustão de heap e falha persistente de snapshot. O worker ficou parado. As alterações de prontidão do WhatsApp e de recuperação do Firestore serão aplicadas ao ambiente principal depois de resolver a preservação do estado. Consulte o [checkpoint](CHECKPOINT_FILIAUTO.md) para medições e validações.
+
 ## Incremento da central de automações Pro
 
 - **Entregas:** formulário por grupo, cards verticais, indicadores no Início, previsão, acesso direto às filas e históricos, remoção sem apagar ofertas, bloqueio Gratuito e cota administrativa.

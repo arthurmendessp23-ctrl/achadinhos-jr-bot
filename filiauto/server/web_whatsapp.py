@@ -34,6 +34,18 @@ REJECTIONS = {
 PAIRING_TTL = timedelta(minutes=3)
 PAIRING_FIELDS = ('pairingEncrypted','pairingUntil','pairingStartedAt')
 
+def observed_status(connection):
+    status=connection.get('status','disconnected')
+    observed=connection.get('observedAt')
+    if status in {'connected','connecting','syncing','qr','reconnecting'} and (
+            not observed or now()-observed>=timedelta(seconds=40)):
+        return 'waiting_worker'
+    return status
+
+def connection_runtime(platform,tid,cid,connection):
+    if not connection.get('runtimeEncrypted'):return {}
+    return json.loads(platform.vault.decrypt(tid+':wweb:'+cid,connection['runtimeEncrypted']))
+
 
 class Connect(Command):
     unofficial_accepted: bool = False
@@ -59,14 +71,12 @@ class WebWhatsApp:
         return self.tenant(uid,tid,tx).collection('channelConnections').document(identifier(cid))
 
     def runtime(self,tid,cid,connection):
-        if not connection.get('runtimeEncrypted'):return {}
-        return json.loads(self.p.vault.decrypt(tid+':wweb:'+cid,connection['runtimeEncrypted']))
+        return connection_runtime(self.p,tid,cid,connection)
 
     def view(self,tid,cid,connection,*,include_qr=False):
         value=self.runtime(tid,cid,connection)
         fresh=connection.get('observedAt',now()-timedelta(days=1))>now()-timedelta(seconds=40)
-        status=connection['status']
-        if status in {'connected','connecting','syncing','qr','reconnecting'} and not fresh:status='waiting_worker'
+        status=observed_status(connection)
         code_visible=bool(status=='pairing' and value.get('pairing_code') and value.get('pairing_until','')>now().isoformat())
         if status=='pairing' and not code_visible:status='pairing_expired'
         result={'id':cid,'name':connection['name'],'provider':'whatsapp_web','status':status,'revision':connection['revision'],
@@ -196,7 +206,7 @@ class WebWhatsApp:
             state={k:firestore.DELETE_FIELD for k in PAIRING_FIELDS if k in current} if status=='connected' or terminal else {}
             if terminal:state.update(active=False,desired='disconnected')
             if state:tx.update(control,state)
-            if connection.get('status')!=status:record(self.db,'connection_state',tx=tx,operation=tid,reason=status)
+            if connection.get('status')!=status:record(self.db,'connection_state',tx=tx,operation=tid,connection=cid,reason=status)
         update(self.db.transaction())
 
 
@@ -252,11 +262,17 @@ class WebRunner:
         update(self.db.transaction())
 
     def run(self,stopped):
+        delay=1
         try:
             while not stopped.is_set():
-                try:self.tick()
-                except (OSError,ValueError,GoogleAPICallError):self.stop_process()
-                stopped.wait(1)
+                try:
+                    self.tick()
+                    delay=1
+                except (OSError,ValueError,GoogleAPICallError) as error:
+                    print(f'WhatsApp: transporte em espera ({type(error).__name__}).',flush=True)
+                    self.stop_process()
+                    delay=min(60,max(5,delay*2))
+                stopped.wait(delay)
         finally:
             try:self.close()
             except GoogleAPICallError:self.stop_process()
@@ -282,6 +298,8 @@ class WebRunner:
         except queue.Empty:return
         if box.get('expired'):return
         try:
+            if not self.process or self.process.poll() is not None:
+                raise DispatchRejected('Aguardando o transporte WhatsApp ficar pronto.','transport_unavailable')
             from .local_delivery import prepare
             required=photo_required(job)
             photo=job.get('snapshot',{}).get('photo_asset')

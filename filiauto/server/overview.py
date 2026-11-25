@@ -2,6 +2,7 @@
 from google.cloud import firestore
 from .repository import now
 from .group_operation import automation_access, has_automation, mode
+from .web_whatsapp import observed_status
 def install(app,current_session):
     from fastapi import Depends
     @app.get('/api/v1/workspaces/{tid}/overview')
@@ -35,7 +36,9 @@ def install(app,current_session):
         result['groups']=sorted(groups,key=lambda row:row['name'].casefold())
         result['enabled_automations']=sum(row['active'] for row in groups)
         result['paused_automations']=len(groups)-result['enabled_automations']
-        result['channels']=[{'name':r.to_dict()['name'],'provider':r.to_dict()['provider'],'status':r.to_dict()['status']} for r in t.collection('channelConnections').limit(20).get()]
+        result['channels']=[{'name':row['name'],'provider':row['provider'],
+            'status':observed_status(row) if row['provider']=='whatsapp_web' else row['status']}
+            for row in (r.to_dict() for r in t.collection('channelConnections').limit(20).get())]
         result['financial']=None
         if p.tenant_context(session['uid'],tid).role=='owner' and p.features(tid)['features'].get('reports'):
             try:

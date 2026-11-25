@@ -49,7 +49,7 @@ EVENTS = {
     'access_denied': ('error', 'publicação', 'A operação perdeu autorização para processar a tarefa.'),
     'database_error': ('error', 'banco', 'Falha de armazenamento durante o processamento.'),
 }
-IDS = {'operation', 'group', 'automation', 'offer', 'job', 'correlation'}
+IDS = {'operation', 'group', 'automation', 'offer', 'job', 'correlation', 'connection'}
 NUMBERS = {'found', 'eligible', 'queued', 'duplicates', 'rejected', 'errors', 'interval', 'price_min',
            'price_max', 'commission_min', 'discount_min', 'page', 'provider_code', 'queue_delay_seconds'}
 FLAGS = {'photo', 'affiliate_link', 'message_ready', 'simulated', 'permitted', 'connected'}
@@ -60,7 +60,7 @@ REASONS = {'no_group', 'lookup_failed', 'not_group', 'read_only', 'permission_un
            'candidate_invalid', 'product_not_returned', 'lookup_provider', 'lookup_redirect', 'lookup_credentials',
            'searching', 'refilling', 'stocked', 'day_limit', 'publication_timing', 'unavailable', 'unknown',
            'connected', 'reconnecting', 'auth_failure', 'timeout', 'capacity', 'connecting', 'syncing', 'qr','pairing',
-           'ai_completed', 'ai_fallback', 'ai_native',
+           'ai_completed', 'ai_fallback', 'ai_native','transport_unavailable','inventory_unavailable','channel_unavailable',
            'photo_missing','photo_url_invalid','photo_expired','photo_temporary','photo_rate','photo_invalid',
            'photo_incompatible','photo_upload_failed','photo_storage_full','photo_recovery_exhausted','media_send_unconfirmed'}
 
@@ -125,7 +125,7 @@ def worker_health(name):
         age=max(0,round(time.time()-marker['at']))
         heartbeat=datetime.fromtimestamp(marker['at'],now().tzinfo)
     except (OSError,ValueError,TypeError,KeyError):return {'status':'unavailable','heartbeat':None}
-    status='unavailable' if age>=90 else 'stalled' if marker['phase']=='stalled' else 'busy' if marker['active'] else 'idle'
+    status='unavailable' if age>=90 else marker['phase'] if marker['phase'] in {'stalled','storage_error'} else 'busy' if marker['active'] else 'idle'
     return {'status':status,'heartbeat':heartbeat}
 
 
@@ -176,11 +176,19 @@ def diagnostics(platform,operation='',group=''):
             if group:
                 destination_ref=tenant.collection('destinations').document(group)
                 destination=destination_ref.get().to_dict() or {}
-                cid=destination.get('groupConfig',{}).get('connection_id')
+                config=destination.get('groupConfig') or {}
+                cid=config.get('connection_id')
                 connection=tenant.collection('channelConnections').document(cid).get().to_dict() or {} if cid else {}
-                observed=connection.get('observedAt')
-                result['whatsapp']='connected' if connection.get('status')=='connected' and observed and now()-observed<timedelta(seconds=90) else 'simulation' if destination.get('channel')=='simulation' else 'unavailable'
+                from .web_whatsapp import connection_runtime,observed_status
+                result['whatsapp']='simulation' if destination.get('channel')=='simulation' else observed_status(connection)
                 if result['whatsapp']=='connected':
+                    if not config.get('local_sending') or not config.get('consent'):
+                        result['whatsapp']='not_authorized'
+                        return result
+                    runtime=connection_runtime(platform,operation,cid,connection)
+                    if not any(row['id']==config.get('external_id')==destination.get('address') for row in runtime.get('groups',[])):
+                        result['whatsapp']='inventory_unavailable' if runtime.get('inventory_error') else 'no_group'
+                        return result
                     probe=destination_ref.collection('settings').document('whatsappProbe').get().to_dict() or {}
                     hold=recent_posting_hold(probe,connection.get('revision'))
                     if hold:result['whatsapp']=hold

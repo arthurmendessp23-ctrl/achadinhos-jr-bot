@@ -46,12 +46,14 @@ services:
     environment:
       FILIAUTO_PROJECT: ${FILIAUTO_PROJECT:-demo-filiauto-development}
       FILIAUTO_PUBLIC_AUTH_PORT: ${FILIAUTO_AUTH_PORT:-19099}
+      JAVA_TOOL_OPTIONS: ${FILIAUTO_FIRESTORE_JAVA_OPTIONS:--Xms256m -Xmx2560m -XX:ActiveProcessorCount=2}
     ports:
       - "127.0.0.1:${FILIAUTO_AUTH_PORT:-19099}:19099"
       - "127.0.0.1:${FILIAUTO_FIRESTORE_PORT:-18089}:18089"
       - "127.0.0.1:${FILIAUTO_CONSOLE_PORT:-14000}:14000"
     volumes:
       - sandbox-state:/state
+      - ./docker/emulators.cjs:/app/emulators.cjs:ro
     networks: [private, ingress]
     restart: unless-stopped
     stop_grace_period: 90s

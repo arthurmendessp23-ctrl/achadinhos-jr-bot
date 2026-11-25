@@ -6,8 +6,8 @@ type LinkMethod='phone'|'qr'
 type PairingCode={code:string;expires_at:string}
 type Connection={id:string;name:string;provider:string;status:string;revision:string;number?:string;qr?:boolean;qr_revision?:string;link_method?:LinkMethod;pairing_code_available?:boolean;groups?:{id:string;name:string}[];truncated?:boolean;inventory_error?:boolean}
 const status:Record<string,string>={
-  connecting:'Abrindo WhatsApp',waiting_worker:'Aguardando conexão',qr:'Escaneie o QR Code',pairing:'Confirme no WhatsApp',
-  pairing_expired:'Código expirado',syncing:'Sincronizando',connected:'Conectado',disconnected:'Desconectado',
+  connecting:'Abrindo WhatsApp',waiting_worker:'Transporte sem resposta',qr:'Escaneie o QR Code',pairing:'Confirme no WhatsApp',
+  pairing_expired:'Código expirado',syncing:'Autenticado · inicializando',connected:'Conectado e pronto',disconnected:'Desconectado',
   disconnecting:'Desconectando',reconnecting:'Reconectando',error:'Não foi possível conectar',
   auth_failure:'Vinculação não concluída',timeout:'Tempo de vinculação encerrado',capacity:'Limite local de dois números ativos atingido',
 }
@@ -31,21 +31,31 @@ export function WhatsAppWebTab({workspace}:{workspace:Workspace}){
   const code=codeAvailable&&pairing&&pairing.id===currentId&&pairing.revision===currentRevision?pairing:null
   async function load(){setRows(await api<Connection[]>(root+'/channels'))}
   useEffect(()=>{
-    let active=true
-    const update=async()=>{try{const data=await api<Connection[]>(root+'/channels');if(active)setRows(data)}catch(e){if(active)setNotice(errorMessage(e))}}
+    let active=true,pending=false
+    const update=async()=>{
+      if(pending||document.hidden)return
+      const stamp=epoch.current
+      pending=true
+      try{const data=await api<Connection[]>(root+'/channels');if(active&&stamp===epoch.current)setRows(data)}
+      catch(e){if(active&&stamp===epoch.current)setNotice(errorMessage(e))}
+      finally{pending=false}
+    }
     void update()
     const timer=window.setInterval(update,4000)
     return ()=>{active=false;window.clearInterval(timer)}
   },[root])
   useEffect(()=>{
     if(!currentId)return
-    let active=true
+    let active=true,pending=false
     const update=async()=>{
+      if(pending||document.hidden)return
+      pending=true
       const stamp=epoch.current
       try{
         const data=await api<Connection>(root+'/whatsapp-web/'+currentId)
         if(active&&stamp===epoch.current)setCurrent(data)
-      }catch(e){if(active)setNotice(errorMessage(e))}
+      }catch(e){if(active&&stamp===epoch.current)setNotice(errorMessage(e))}
+      finally{pending=false}
     }
     void update()
     const timer=window.setInterval(update,2000)

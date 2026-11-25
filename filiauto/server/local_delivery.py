@@ -51,8 +51,12 @@ def authorize(op, uid, tid, destination, tx=None, *, group_id=None):
     if connection.get('provider') != 'whatsapp_web':raise AccessDenied
     state = service.view(tid, cid, connection, include_qr=True)
     address = destination.get('address')
-    if state['status'] != 'connected' or not any(g['id'] == address for g in state['groups']):
-        raise ValueError('Reconecte o WhatsApp e atualize os grupos antes de enviar.')
+    if state['status'] != 'connected':
+        raise DispatchRejected('Aguardando o transporte WhatsApp ficar pronto.','transport_unavailable')
+    if not any(g['id'] == address for g in state['groups']):
+        if state['inventory_error']:
+            raise DispatchRejected('A lista de grupos do WhatsApp ainda não está disponível.','inventory_unavailable')
+        raise DispatchRejected('O grupo não está disponível nesta conexão WhatsApp.','no_group')
     if config.get('external_id') != address:raise AccessDenied
     if group_id:
         probe=op.db.collection('tenants').document(tid).collection('destinations').document(group_id).collection(

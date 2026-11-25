@@ -430,6 +430,21 @@ class LocalDeliveryTest(unittest.TestCase):
         # No schedule from this synthetic operation remains enabled.
         self.repo.db.collection('automationSchedules').document(key(self.ta+':'+aid)).update({'enabled':False})
 
+    def test_stale_transport_and_inventory_failures_hold_without_sending(self):
+        uid,connection,group,offer=self.fixture()
+        transport=Mock(return_value={'state':'sent','transport_accepted':True})
+        distribution,job=self.queue(group,offer,transport)
+        ref=self.service().ref(uid,self.ta,connection['id'])
+        job_ref=self.repo.db.collection('distributionJobs').document(job['id'])
+        ref.update({'observedAt':now()-timedelta(seconds=45)})
+        self.assertFalse(distribution.tick(tenant_id=self.ta,actor=uid))
+        self.assertEqual(job_ref.get().to_dict()['blocked'],'transport_unavailable')
+        self.event(connection,state='connected',inventory_error=True)
+        job_ref.update({'dueAt':now()})
+        self.assertFalse(distribution.tick(tenant_id=self.ta,actor=uid))
+        self.assertEqual(job_ref.get().to_dict()['blocked'],'inventory_unavailable')
+        transport.assert_not_called()
+
     def test_read_only_group_holds_task_without_trying_transport(self):
         uid,connection,group,offer=self.fixture()
         transport=Mock(return_value={'state':'sent','transport_accepted':True})

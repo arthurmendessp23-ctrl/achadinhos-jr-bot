@@ -88,3 +88,7 @@ docker compose -f compose.yaml up -d --wait
 O restore verifica o manifesto e preserva o estado anterior dentro dos volumes. Reserve espaço para arquivo, extração e estado anterior. Em caso de falha, confira o diagnóstico antes de retomar. Evite `down -v` e `prune` com dados de trabalho.
 
 Se um snapshot importado manualmente ficou pertencendo a root, pare o ambiente afetado e ajuste somente seu volume com `docker compose -f compose.yaml run --rm --no-deps --user 0 --cap-add CHOWN --entrypoint chown emulators -R 10001:10001 /state`. Aplique também `-p filiauto-staging --env-file docker/staging.env` antes de `-f` se o ambiente for staging. Em caso de snapshot incompleto, use um backup válido.
+
+Se o emulador registrar `Java heap space` junto de falhas de snapshot, pare primeiro o worker para reduzir novas escritas. Confira a idade do último snapshot e o marcador `/state/snapshot.failed` antes de reiniciar o emulador. Se o snapshot estiver desatualizado, suspenda o container com `docker pause` para aliviar a CPU e preservar o estado em memória até decidir como recuperá-lo. Evite desligar o Docker Desktop enquanto esse estado for necessário.
+
+O Compose limita o paralelismo da JVM do Firestore a dois processadores e configura heap inicial de 256 MiB e máximo de 2,5 GiB. `FILIAUTO_FIRESTORE_JAVA_OPTIONS` permite ajustar esses valores com base na memória disponível. O snapshot periódico mantém a cadência de 30 segundos após sucesso. Falhas consecutivas aumentam a espera até cinco minutos e mantêm o healthcheck em falha.

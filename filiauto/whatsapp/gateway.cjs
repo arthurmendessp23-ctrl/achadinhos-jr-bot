@@ -30,17 +30,21 @@ function profile(key) {
 async function inventory(entry) {
   if(!entry.ready || entry.stopped || entry.refreshing) return;
   entry.refreshing=true;
-  let chats;
   try {
-    for(let attempt=0;attempt<5;attempt++){
-      try{chats=await entry.client.getChats();break;}
-      catch{if(attempt===4)throw new Error('groups_unavailable');await new Promise(resolve=>setTimeout(resolve,1500));}
-    }
-  const groups = chats.filter(c=>c.isGroup && /^[0-9-]{5,80}@g\.us$/.test(c.id?._serialized||''))
-    .map(c=>({id:c.id._serialized,name:String(c.name||'Grupo sem nome').slice(0,128)}));
+    const chats=await entry.client.getChats();
+    if(entry.stopped)return;
+    const groups = chats.filter(c=>c.isGroup && /^[0-9-]{5,80}@g\.us$/.test(c.id?._serialized||''))
+      .map(c=>({id:c.id._serialized,name:String(c.name||'Grupo sem nome').slice(0,128)}));
     entry.groups=groups.slice(0,500);entry.truncated=groups.length>500;entry.groupsAt=Date.now();entry.inventoryError=false;
+    entry.nextInventory=Date.now()+60000;
     void portraits(entry);
-  }catch(error){entry.inventoryError=true;entry.groups=[];entry.groupsAt=0;throw error;}finally{entry.refreshing=false;}
+  }catch{
+    entry.inventoryError=true;
+    entry.nextInventory=Date.now()+30000;
+  }finally{
+    entry.refreshing=false;
+    state(entry);
+  }
 }
 async function portraits(entry) {
   if(entry.portraitsBusy || !entry.groups.length || entry.stopped) return;
@@ -67,14 +71,33 @@ async function number(client) {
 function state(entry,value={}) {
   if(entry.stopped)return;
   const photos=Object.fromEntries([...(entry.portraits || [])].filter(([,photo])=>photo.url && photo.until>Date.now()).map(([id,photo])=>[id,photo.url]));
-  emit(entry.key,entry.revision,{state:entry.ready?'connected':'connecting',number:entry.number||null,groups:Date.now()-(entry.groupsAt||0)<120000?entry.groups||[]:[],photos,truncated:entry.truncated||false,inventory_error:!!entry.inventoryError,...value});
+  const status=entry.ready&&Date.now()-(entry.transportAt||0)>=25000?'reconnecting':entry.transportState||'connecting';
+  const inventoryFresh=Date.now()-(entry.groupsAt||0)<120000;
+  emit(entry.key,entry.revision,{state:status,number:entry.number||null,groups:inventoryFresh?entry.groups:[],photos,truncated:entry.truncated||false,inventory_error:!!entry.inventoryError||!inventoryFresh,...value});
+}
+async function heartbeat(entry) {
+  if(!entry.ready||entry.stopped||entry.pulsing)return;
+  entry.pulsing=true;
+  try{
+    const current=await entry.client.getState().catch(()=>null);
+    entry.transportState=current==='CONNECTED'?'connected':'reconnecting';
+    entry.transportAt=Date.now();
+    state(entry);
+    if(current==='CONNECTED'&&Date.now()>=(entry.nextInventory||0))void inventory(entry);
+  }finally{entry.pulsing=false;}
 }
 async function close(key,revision,logout=false) {
   const entry=clients.get(key);
   if(entry) {
-    entry.stopped=true;clearTimeout(entry.timeout);clients.delete(key);
-    if(logout) await entry.client.logout().catch(()=>{});
-    await entry.client.destroy().catch(()=>{});
+    if(!entry.closing){
+      entry.stopped=true;clearTimeout(entry.timeout);
+      entry.closing=(async()=>{
+        if(logout) await entry.client.logout().catch(()=>{});
+        await entry.client.destroy().catch(()=>{});
+      })();
+    }
+    await entry.closing;
+    if(clients.get(key)===entry)clients.delete(key);
   }
   if(logout) {
     const directory=profile(key); // Validated own profile only; never resolves a legacy path.
@@ -118,7 +141,7 @@ async function connect(command) {
       emit(entry.key,entry.revision,{state:'auth_failure',groups:[],number:null});return;
     }
     entry.ready=true;clearTimeout(entry.timeout);
-    try {await inventory(entry);state(entry);}catch {state(entry,{state:'connected',inventory_error:true});}
+    await heartbeat(entry);
   });
   client.on('auth_failure',()=>{void close(entry.key,entry.revision).then(()=>emit(entry.key,entry.revision,{state:'auth_failure',groups:[],number:null}));});
   client.on('disconnected',()=>{if(!entry.stopped)void close(entry.key,entry.revision);});
@@ -130,7 +153,7 @@ async function command(value) {
   if(!valid(value))return;
   if(value.action==='check_groups'){
     const entry=clients.get(value.key);
-    if(!entry?.ready||entry.stopped||entry.probing||entry.revision!==value.revision||!Array.isArray(value.groups))return;
+    if(entry?.transportState!=='connected'||entry.stopped||entry.probing||entry.revision!==value.revision||!Array.isArray(value.groups))return;
     entry.probing=true;
     try{
       for(const recipient of value.groups.slice(0,10)){
@@ -162,7 +185,7 @@ async function command(value) {
     return close(value.key,value.revision,value.action==='logout');
   }
   const entry=clients.get(value.key);
-  if(entry && entry.revision===value.revision){try{await inventory(entry);state(entry);}catch{state(entry,{inventory_error:true});}}
+  if(entry && entry.revision===value.revision && entry.transportState==='connected')void inventory(entry);
 }
 readline.createInterface({input:process.stdin,terminal:false}).on('line',line=>{
   if(line.length>7_000_000)return;
@@ -172,14 +195,7 @@ readline.createInterface({input:process.stdin,terminal:false}).on('line',line=>{
   const next=(pending.get(value.key)||Promise.resolve()).then(()=>command(value)).catch(()=>emit(value.key,value.revision,{state:'error',groups:[],number:null}));
   pending.set(value.key,next);void next.finally(()=>{if(pending.get(value.key)===next)pending.delete(value.key);});
 });
-setInterval(()=>{for(const entry of clients.values()){
-  if(!entry.ready||entry.stopped||entry.pulsing)continue;
-  entry.pulsing=true;
-  void entry.client.getState().then(async s=>{
-    if(s==='CONNECTED'&&Date.now()-(entry.groupsAt||0)>60000)await inventory(entry).catch(()=>{});
-    state(entry,{state:s==='CONNECTED'?'connected':'reconnecting'});
-  }).catch(()=>state(entry,{state:'reconnecting'})).finally(()=>{entry.pulsing=false;});
-}},10000).unref();
+setInterval(()=>{for(const entry of clients.values())void heartbeat(entry);},10000).unref();
 async function shutdown(){await Promise.all([...clients.values()].map(e=>close(e.key,e.revision)));process.exit(0);}
 process.on('SIGTERM',()=>void shutdown());process.on('SIGINT',()=>void shutdown());
 process.stdin.on('end',()=>void shutdown());

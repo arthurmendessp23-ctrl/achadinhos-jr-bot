@@ -32,19 +32,24 @@ def publish_pending(distribution, stopped):
     last_dispatch = 0
     prefer_manual = True
     next_telemetry = 0
+    next_attempt = 0
+    storage_failures = 0
 
     def dispatch(recent_manual):
-        nonlocal last_dispatch
+        nonlocal last_dispatch, next_attempt, storage_failures
         try:
             if distribution.tick(recent_manual=recent_manual):
                 last_dispatch = time.monotonic()
+            if time.monotonic()>=next_attempt:storage_failures=0
         except (GoogleAPICallError, sqlite3.Error):
+            storage_failures+=1
+            next_attempt=time.monotonic()+min(60,2**min(storage_failures+1,6))
             print('Fila aguardando recuperação do armazenamento.', flush=True)
 
     while not stopped.is_set():
         instant = time.monotonic()
         dispatches = [(thread, started) for thread, started in dispatches if thread.is_alive()]
-        if len(dispatches) < 2:
+        if len(dispatches) < 2 and instant>=next_attempt:
             thread = threading.Thread(target=dispatch, args=(prefer_manual,), daemon=True)
             thread.start()
             dispatches.append((thread, instant))
@@ -52,7 +57,7 @@ def publish_pending(distribution, stopped):
         if instant >= next_telemetry:
             age = max((instant - started for thread, started in dispatches if thread.is_alive()), default=0)
             worker_status('dispatch', instant - last_dispatch < 10 or age > 5,
-                          'stalled' if age > 120 else 'running')
+                          'storage_error' if instant<next_attempt else 'stalled' if age > 120 else 'running')
             next_telemetry = instant + 5
         stopped.wait(2)
     for thread, _ in dispatches:
@@ -84,6 +89,8 @@ def main():
     automations = Automations(operations)
     distribution = Distribution(operations, transport=web_runner.dispatch if web_runner else None)
     schedules_ready = False
+    storage_failures = 0
+    print('Worker Filiauto iniciado.',flush=True)
     def run_links():
         try:
             Links(operations).tick()
@@ -155,15 +162,18 @@ def main():
                 cleanup_logs(platform)
                 next_log_cleanup=monotonic+60
             (data_directory() / "worker.heartbeat").touch()
+            storage_failures=0
         except GoogleAPICallError:
+            storage_failures+=1
             print("Worker aguardando recuperação do emulador.", flush=True)
-        stopped.wait(2)
+        stopped.wait(min(60,2**min(storage_failures+1,6)))
     if web_thread:web_thread.join()
     if links_thread:links_thread.join(timeout=3)
     if publication_thread:publication_thread.join(timeout=5)
     for thread in [*(thread for thread,_ in automation_threads.values()),*([scout_thread] if scout_thread else [])]:
         thread.join(timeout=2)
     platform.db.close()
+    print('Worker Filiauto encerrado.',flush=True)
 
 
 if __name__ == "__main__":

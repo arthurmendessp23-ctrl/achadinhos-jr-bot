@@ -1270,7 +1270,8 @@ class Distribution:
                     tx.update(lane_ref,{'jobId':firestore.DELETE_FIELD,'fence':firestore.DELETE_FIELD,'leaseUntil':firestore.DELETE_FIELD})
                     if ledger.get('previous'):tx.set(publication,ledger['previous'])
                     else:tx.delete(publication)
-                    deferred=isinstance(error,DispatchWindowClosed) or error.code in POSTING_HOLDS
+                    reconnecting=error.code in {'disconnected','transport_unavailable','inventory_unavailable'}
+                    deferred=isinstance(error,DispatchWindowClosed) or reconnecting or error.code in POSTING_HOLDS
                     changes={'dispatchAttemptedAt':firestore.DELETE_FIELD}
                     if isinstance(error,PhotoDispatchRejected):
                         count=current.get('photoRecoveryAttempts',0)+1
@@ -1282,7 +1283,8 @@ class Distribution:
                         job_event(self.db,'offer_photo_failure',{'id':row.id,**current},tx,
                                   reason=error.code if can_retry else 'photo_recovery_exhausted')
                     elif deferred:
-                        changes.update(state='pending',dueAt=now()+timedelta(seconds=60 if error.code in POSTING_HOLDS else 0),
+                        wait=60 if error.code in POSTING_HOLDS else 15 if reconnecting else 0
+                        changes.update(state='pending',dueAt=now()+timedelta(seconds=wait),
                                        blocked=error.code,attempts=max(0,current.get('attempts',1)-1))
                     else:
                         changes.update(state='review',error=reason)
