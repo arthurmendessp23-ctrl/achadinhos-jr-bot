@@ -1,3 +1,7 @@
+## Resultados por intervalo de datas
+
+Resultados aceita data inicial e final inclusivas no fuso do dispositivo, em intervalos de até 30 dias. A fonte Shopee mostra a estimativa dos pedidos concluídos, as comissões pendentes e a soma dos valores informados na consulta. O CSV apresenta comissões confirmadas e valor de vendas quando os campos estão presentes. O gráfico agrupa os dados por dia UTC.
+
 ## Indicador da conexão Shopee
 
 Integrações relê o status após uma consulta de validação bem-sucedida. O painel inicial diferencia credencial salva aguardando validação de acesso verificado. O diagnóstico local encontrou a credencial verificada e uma rodada recente do Garimpo registrada no ambiente recuperado.

@@ -93,7 +93,7 @@ def fetch(credentials, start, end):
             cursor = next_cursor
     return {
         'coverage': 'shopee_partial' if partial else 'shopee',
-        'totals': {'orders': len(orders)},
+        'totals': {'orders': len(orders), 'commission_cents': sum(map(sum, statuses.values())) if statuses else None},
         'breakdowns': {
             'commission_status': [{'label': label, 'commission_cents': sum(statuses[status]), 'orders': 0}
                                   for status, label in [('PENDING', 'pending'), ('COMPLETED', 'estimated')] if statuses[status]],

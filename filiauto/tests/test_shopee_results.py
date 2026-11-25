@@ -24,6 +24,8 @@ class ShopeeResultsTest(unittest.TestCase):
             return httpx.Response(200, json={'data': {'conversionReport': {
                 'nodes': [{'purchaseTime': int(start.timestamp()), 'orders': [
                     order, {**order, 'orderId': 'unpaid', 'orderStatus': 'UNPAID'},
+                ]}, {'purchaseTime': int((start + timedelta(days=1)).timestamp()), 'orders': [
+                    {**order, 'orderId': 'outside-period'},
                 ]}],
                 'pageInfo': {'hasNextPage': len(calls) == 1, 'scrollId': 'next'},
             }}})
@@ -33,6 +35,7 @@ class ShopeeResultsTest(unittest.TestCase):
             result = fetch({'app_id': 'test', 'secret': 'test-secret'}, start, start + timedelta(days=1))
         self.assertEqual(calls, ['', 'next'])
         self.assertEqual(result['totals']['orders'], 1)
+        self.assertEqual(result['totals']['commission_cents'], 125)
         self.assertEqual(result['daily_utc'][0]['commission_cents'], 125)
         self.assertEqual(result['breakdowns']['commission_status'][0]['label'], 'estimated')
         self.assertEqual(result['breakdowns']['name'][0]['orders'], 1)
