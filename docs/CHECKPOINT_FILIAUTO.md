@@ -4,9 +4,11 @@ Em 24/11, o emulador Firestore atingiu 405% de CPU e 2,45 GiB de RAM mesmo com o
 
 O Compose configura memória e paralelismo da JVM. O emulador, worker e gateway aumentam o intervalo de recuperação em caso de falha. A publicação e a leitura do painel distinguem sessão autenticada, transporte pronto, inventário indisponível e permissão por grupo. A atualização do inventário não impede o heartbeat, conserva a lista anterior por até dois minutos e não reutiliza dados expirados. Somente recusas comprovadamente anteriores ao envio podem voltar à fila. O painel evita sobrepor requisições de conexão e suspende essas consultas em abas ocultas.
 
-O build web e a configuração do Compose passaram. Passaram 14 testes Node do gateway, pareamento e envio simulado e três de saúde de volume no Linux. A regressão isolada em Firestore vazio teve 36 de 37 testes aprovados, incluindo o novo caso de espera por transporte ou inventário. O teste de prioridade do Garimpo encontrou um `StopIteration` na fixture de consulta. Em repouso, esse emulador temporário mediu 0,17% de CPU e 537,5 MiB.
+O build web e a configuração do Compose passaram. Passaram 14 testes Node do gateway, pareamento e envio simulado e três de saúde de volume no Linux. A regressão isolada em Firestore vazio teve 36 de 37 testes aprovados, incluindo o novo caso de espera por transporte ou inventário. O teste de prioridade do Garimpo encontrou um `StopIteration` na fixture de consulta, reproduzido também no commit anterior. Em repouso, esse emulador temporário mediu 0,17% de CPU e 537,5 MiB.
 
-Não aplicar a recriação do emulador de desenvolvimento enquanto a única exportação verificada estiver desatualizada. A escolha de recuperação do estado local ainda está pendente. Sessão e volumes não foram removidos. Não houve envio de teste real.
+Em 25/11, o container voltou a iniciar e repetiu a falha de heap. Foi suspenso de novo, com o worker parado. Uma cópia isolada do snapshot não ficou saudável com o heap padrão de 2,5 GiB. Com 3,5 GiB e dois processadores para a JVM, a cópia respondeu a uma consulta Firestore e gerou uma nova exportação. Na amostra após a exportação, o container usava 0,41% de CPU e 4,10 GiB de RAM. Esses valores não medem a carga de automações em uso.
+
+A retomada local a partir do snapshot de 22/11 às 22:28 depende de autorização devido ao risco de perder alterações posteriores. Sessão e volumes originais não foram removidos. Não houve envio de teste real.
 
 ## Mini tutoriais no painel
 
