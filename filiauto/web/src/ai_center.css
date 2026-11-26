@@ -9,3 +9,7 @@
 .ai-center-history { display: grid; gap: 6px; list-style: none; padding: 0; }
 .ai-center-history li { display: grid; grid-template-columns: auto 1fr 4ch; gap: 10px; align-items: center; }
 .ai-center-history meter { width: 100%; }
+.ai-center details > summary { cursor: pointer; color: var(--accent); padding-block: 10px; font-weight: 600; }
+.ai-center .ai-model-field { grid-column: 1 / -1; min-width: 0; }
+.ai-center .ai-model-field select { width: 100%; min-width: 0; }
+.ai-center .feedback { overflow-wrap: anywhere; }

@@ -498,6 +498,8 @@ def install(app,current_session):
             'simulated':jobs.where(filter=firestore.FieldFilter('state','==','simulated')).count().get()[0][0].value,
             'review':jobs.where(filter=firestore.FieldFilter('state','==','review')).count().get()[0][0].value,
             'last_at':recent.get('at'),
+            'matched':recent.get('matched') if recent else None,
+            'prepared':recent.get('prepared'),
             'last_search':schedule.get('lastSearch'),
             'last_sent':last_sent.get('completedAt') if last_sent else None,
             'next_search':schedule.get('dueAt') if schedule.get('enabled') else None,

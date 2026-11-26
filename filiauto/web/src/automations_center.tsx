@@ -6,6 +6,7 @@ import {OperationalLogs} from './operational_logs'
 import {QueueForecast,type Schedule} from './queue_forecast'
 import {ScoutFilters,scoutOrderLabel,scoutPayload,type ScoutCriteria} from './scout_filters'
 import {TutorialButton} from './tutorials'
+import {SmartFlowGroup} from './smartflow'
 import './automations_center.css'
 
 type Preferences = {
@@ -74,6 +75,7 @@ function RoutineCard({row,root,owner,busy,checked,onSelect,edit,toggle,remove}:{
    <details className="operation-menu"><summary aria-label={'Ações de '+name}>⋯</summary><div className="row-actions">
     <a href={address(row.id)}>Visualizar fila</a><a href={address(row.id,true)}>Visualizar histórico</a>
     <a href={address(row.id)+'&view=logs'}>Ver logs</a>
+    <a href={address(row.id)+'&view=smartflow'}>Ver SmartFlow</a>
     {owner&&<><button type="button" className="text-button" disabled={busy} onClick={edit}>Editar preferências</button>
      <button type="button" className="text-button" disabled={busy} onClick={remove}>Remover automação</button></>}
    </div></details>
@@ -106,6 +108,7 @@ export function AutomationsCenter({workspace,enabled,customMessages,suggestedNic
  const query=new URLSearchParams(location.search)
  const selected=query.get('group'),history=query.get('view')==='history'
  const showLogs=Boolean(selected&&query.get('view')==='logs')
+ const showSmartFlow=query.get('view')==='smartflow'
  const access=enabled&&!restricted
  async function load(){
   const sequence=++loadSequence.current
@@ -126,11 +129,11 @@ export function AutomationsCenter({workspace,enabled,customMessages,suggestedNic
   let alive=true,timer:number
   async function refresh(){
    try{if(!busyRef.current)await load()}catch(e){if(alive&&!busyRef.current)setNotice(errorMessage(e))}
-   finally{if(alive)timer=window.setTimeout(refresh,10000)}
+   finally{if(alive&&!showSmartFlow)timer=window.setTimeout(refresh,10000)}
   }
   void refresh()
   return()=>{alive=false;window.clearTimeout(timer)}
- },[root,access,selected,showLogs])
+ },[root,access,selected,showLogs,showSmartFlow])
  async function run(action:()=>Promise<unknown>){
   if(busyRef.current)return
   busyRef.current=true
@@ -171,6 +174,9 @@ export function AutomationsCenter({workspace,enabled,customMessages,suggestedNic
  if(!access)return <><div className="tutorial-entry"><TutorialButton guide="automation"/></div><section className="panel"><h2>Automações <span className="tag">Pro</span></h2><p>Encontre ofertas e abasteça a fila de cada grupo com filtros e horários próprios.</p>{owner&&<a className="primary inline" href="/conta/assinatura">Ver Filiauto Pro</a>}</section></>
  if(selected&&!rows)return <p role="status">{notice||'Carregando automação…'}</p>
  if(selected&&!rows?.some(row=>row.id===selected&&row.registered))return <section className="panel"><p>Automação indisponível.</p><a href="/app?area=automations">Todas as automações</a></section>
+ const smartGroup=showSmartFlow?rows?.find(row=>row.id===selected&&row.registered):undefined
+ if(smartGroup)return <><div className="row-actions"><a href="/app?area=automations">‹ Automações</a><a href={address(smartGroup.id)}>Ver fila</a></div>
+  <SmartFlowGroup key={root+smartGroup.id} root={root} group={{id:smartGroup.id,name:smartGroup.name,active:smartGroup.mode==='automated'}}/></>
  if(selected)return <><div className="row-actions"><a href="/app?area=automations">‹ Todas as automações</a><a href={address(selected,!history)}>{history?'Visualizar fila':'Visualizar histórico'}</a></div>
   <OffersOperating key={selected+history} workspace={workspace} initialTab="queue" automation fixedGroup={selected} initialHistory={history}/></>
  const registered=rows?.filter(row=>row.registered)||[]

@@ -23,7 +23,9 @@ EVENTS = {
     'scout_wait': ('warning', 'garimpo', 'Pesquisa adiada ou sem ofertas novas.'),
     'scout_ai': ('info', 'garimpo', 'Análise opcional de ofertas registrada. A seleção usa os critérios do motor nativo.'),
     'candidate_review': ('info', 'preparação', 'Confirmando os dados de um produto.'),
+    'candidate_prepared': ('success', 'preparação', 'Oferta preparada com dados comerciais e fotografia validados.'),
     'candidate_rejected': ('warning', 'preparação', 'O produto não passou na preparação.'),
+    'candidate_enqueue_failed': ('error', 'preparação', 'A oferta preparada não pôde entrar na fila.'),
     'offer_photo_found': ('info', 'preparação', 'Fonte de imagem encontrada para o anúncio.'),
     'offer_photo_url_valid': ('info', 'preparação', 'URL da imagem validada.'),
     'offer_photo_download': ('info', 'preparação', 'Download da imagem iniciado.'),
@@ -50,7 +52,8 @@ EVENTS = {
     'database_error': ('error', 'banco', 'Falha de armazenamento durante o processamento.'),
 }
 IDS = {'operation', 'group', 'automation', 'offer', 'job', 'correlation', 'connection'}
-NUMBERS = {'found', 'eligible', 'queued', 'duplicates', 'rejected', 'errors', 'interval', 'price_min',
+NUMBERS = {'found', 'matched', 'eligible', 'prepared', 'queued', 'duplicates', 'rejected', 'errors', 'interval', 'price_min',
+           'diversity_score', 'price_samples', 'price_change_percent',
            'price_max', 'commission_min', 'discount_min', 'page', 'provider_code', 'queue_delay_seconds'}
 FLAGS = {'photo', 'affiliate_link', 'message_ready', 'simulated', 'permitted', 'connected'}
 DATES = {'due_at', 'confirmed_at', 'lease_until', 'next_search', 'server_time'}
@@ -62,7 +65,8 @@ REASONS = {'no_group', 'lookup_failed', 'not_group', 'read_only', 'permission_un
            'connected', 'reconnecting', 'auth_failure', 'timeout', 'capacity', 'connecting', 'syncing', 'qr','pairing',
            'ai_completed', 'ai_reserve', 'ai_fallback', 'ai_native','transport_unavailable','inventory_unavailable','channel_unavailable',
            'photo_missing','photo_url_invalid','photo_expired','photo_temporary','photo_rate','photo_invalid',
-           'photo_incompatible','photo_upload_failed','photo_storage_full','photo_recovery_exhausted','media_send_unconfirmed'}
+           'photo_incompatible','photo_upload_failed','photo_storage_full','photo_recovery_exhausted','media_send_unconfirmed',
+           'product_quality','product_repetition','product_niche','queue_rejected','product_unconfirmed'}
 
 
 def record(db, code, *, tx=None, **data):

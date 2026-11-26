@@ -222,10 +222,26 @@ class AutomationCenterTest(TestCase):
             self.assertTrue(Automations(self.operations).tick(tenant_id=tid))
             self.assertEqual([page for _,page in pages],[1,2,3,4,4,5,6])
             self.assertEqual(len({term for term,_ in pages}),1)
+            root='/workspaces/'+tid
+            activity=self.call(root+'/groups/'+did+'/activity',method='GET').json()
+            self.assertEqual((activity['eligible'],activity['prepared'],activity['last']['queued']),(1,1,1))
+            prediction=self.call(root+'/distribution/schedule?destination_id='+did+'&workflow=automated',method='GET').json()
+            self.assertIsNotNone(prediction['next_id'])
+            self.assertIn(prediction['next_id'],prediction['slots'])
             self.assertTrue(queue.tick(tenant_id=tid,actor=uid))
             sent=queue.page(uid,tid,destination_id=did,workflow='automated',state='simulated')['items']
             self.assertEqual(len(sent),1)
             self.assertEqual(sent[0]['snapshot']['url'],item['offerLink'])
+            events=self.call(root+'/operational-logs?group='+did,method='GET').json()['items']
+            chain={event['code']:event for event in events if event.get('correlation')==sent[0]['correlation']}
+            self.assertEqual(chain['candidate_prepared']['offer'],sent[0]['offerId'])
+            self.assertEqual(chain['scout_finished']['details']['prepared'],1)
+            self.assertTrue(chain['candidate_prepared']['details']['photo'])
+            self.assertIn('simulated',chain)
+            self.assertNotIn('sent',chain)
+            self.assertNotIn(item['offerLink'],str(chain))
+            self.login(self.b)
+            self.assertEqual(self.call(root+'/groups/'+did+'/activity',method='GET').status_code,404)
 
     def test_six_schedules_three_cycles_and_scoped_queue_removal(self):
         self.pro()

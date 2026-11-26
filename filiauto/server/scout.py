@@ -348,6 +348,7 @@ class Scout:
             if managed and existing:
                 try:stored_photo(self.op,uid,tid,existing.get('photo_asset'))
                 except PhotoUnavailable:existing_photo=False
+                existing_photo=existing_photo and existing.get('product_key')==item['product_key'] and existing.get('url')==item['url']
             if existing and existing_photo and (not refresh or (
                 existing.get('verifiedAt',now()-timedelta(days=1)) > now()-timedelta(minutes=10)
                 and existing.get('price_cents') == item['price_cents']

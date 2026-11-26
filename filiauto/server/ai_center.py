@@ -41,6 +41,10 @@ class Sample(Command):
     authorized: bool = False
 
 
+class CatalogueRequest(Command):
+    secret: str = Field('', max_length=1024)
+
+
 def publication_capacity(group, day):
     """Scheduled slots, independent of whether an eligible product is found."""
     interval = max(1, group.get('interval_minutes', 30))
@@ -141,7 +145,7 @@ def install(app, current_session):
         return item,secret
 
     def public(item,secret):
-        return {k:v for k,v in item.items() if k in {'config','revision','models','checked','sample','catalog_status'}} | {'configured':bool(secret)}
+        return {k:v for k,v in item.items() if k in {'config','revision','models','billing','checked','sample','catalog_status'}} | {'configured':bool(secret)}
 
     @app.get(base)
     def dashboard(tid:str,budget_usd:float|None=Query(None,gt=0,le=10000),session=Depends(current_session)):
@@ -182,30 +186,38 @@ def install(app, current_session):
         secret=data.secret.strip() or secret
         if provider!='ollama' and not secret:raise ValueError('Cadastre uma chave para este provedor.')
         if provider=='ollama' and not local_allowed(provider,data.config.model):raise ValueError('Habilite um modelo local no Ollama.')
-        saved={k:item[k] for k in ('models','checked','catalog_status') if k in item and not data.secret.strip()}
+        saved={k:item[k] for k in ('models','billing','checked','catalog_status') if k in item and not data.secret.strip()}
         saved.update(config=data.config.model_dump(),revision=secrets.token_hex(16),own_key=bool(secret))
         if secret:saved['encrypted']=p.vault.encrypt(tid+':ai-center:'+provider,secret)
         ref.collection('providers').document(provider).set(saved)
         return public(saved,secret)
 
     @app.post(base+'/providers/{provider}/discover')
-    def catalogue(tid:str,provider:Provider,session=Depends(current_session)):
+    def catalogue(tid:str,provider:Provider,data:CatalogueRequest,session=Depends(current_session)):
         uid=session['uid'];p,t,ref=context(uid,tid,True)
         p.limit_auth(uid,'ai.connection')
         item,secret=selected(p,t,ref,provider)
+        temporary=data.secret.strip()
+        secret=temporary or secret
         if provider!='ollama' and not secret:raise ValueError('Cadastre a chave antes de consultar os modelos.')
-        try:models=discover(provider,secret)
+        try:models,billing=discover(provider,secret,with_billing=True)
+        except httpx.HTTPStatusError as error:
+            code=error.response.status_code
+            if code in {401,403}:raise ValueError('O provedor recusou o acesso. Confira a chave e suas permissões.') from None
+            if code==429:raise ValueError('O provedor limitou as consultas. Tente novamente mais tarde.') from None
+            raise ValueError('O provedor não respondeu com um catálogo disponível.') from None
         except (ValueError,httpx.HTTPError,TypeError,KeyError,AttributeError):
             raise ValueError('O catálogo deste provedor está indisponível. Você pode informar o modelo manualmente.') from None
+        if temporary:return {'models':models,'billing':billing}
         target=ref.collection('providers').document(provider)
         @firestore.transactional
         def store(tx):
             current=target.get(transaction=tx).to_dict() or {}
             if not current:return
             if current.get('revision')!=item.get('revision'):raise ValueError('A configuração mudou durante a consulta.')
-            tx.update(target,{'models':models,'checked':now(),'catalog_status':'listed'})
+            tx.update(target,{'models':models,'billing':billing,'checked':now(),'catalog_status':'listed'})
         store(p.db.transaction())
-        return {'models':models}
+        return {'models':models,'billing':billing}
 
     @app.post(base+'/providers/{provider}/sample')
     def sample(tid:str,provider:Provider,data:Sample,session=Depends(current_session)):

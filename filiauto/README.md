@@ -7,7 +7,7 @@
 
 > **Ambiente de desenvolvimento.** Pagamentos são simulados. Produção permanece bloqueada no código.
 
-[Funcionalidades](#funcionalidades) · [Tecnologias](#tecnologias) · [Arquitetura](#arquitetura) · [Instalação](#instalação) · [Configuração](#configuração) · [Como usar](#como-usar) · [Automação](#automação) · [Planos](#planos) · [Solução de problemas](#solução-de-problemas) · [Segurança](#segurança)
+[Funcionalidades](#funcionalidades) · [Tecnologias](#tecnologias) · [Arquitetura](#arquitetura) · [Instalação](#instalação) · [Configuração](#configuração) · [Como usar](#como-usar) · [Automação](#automação) · [SmartFlow e Central de IA](#smartflow-e-central-de-ia) · [Planos](#planos) · [Solução de problemas](#solução-de-problemas) · [Segurança](#segurança)
 
 ## Sobre o projeto
 
@@ -20,6 +20,7 @@ O Filiauto é uma plataforma de automação para afiliados da Shopee. A operaç�
 | Ofertas manuais | Leitura de múltiplos links, correção de dados, foto quando disponível, prévia de mensagem, fila e histórico por grupo. |
 | Garimpo | Pesquisa via Shopee, preço e comissão estimada, filtros, paginação, cache identificado e classificação por finalidade. Depende de acesso de afiliado autorizado. |
 | Automação | Varredura progressiva e reabastecimento preventivo. Publicação separada da busca, com intervalo, janela, pausa e autorizações. |
+| SmartFlow | Atividade, decisões registradas, diagnóstico e previsão de publicações por grupo. |
 | Fila manual | Ordem persistente, previsão e contagem regressiva, **Embaralhar** e **Enviar agora**. Antecipação reserva a oferta para o próximo horário permitido. |
 | Shopee e WhatsApp | API de Afiliados com credencial própria. WhatsApp Web local experimental por QR, com lista de grupos elegíveis. |
 | Mensagens | Modelo padrão no Gratuito. Editor e prévia com variáveis, formatação e modelo por grupo no Pro e no trial elegível. |
@@ -214,3 +215,11 @@ O Garimpo exige uma fotografia válida do próprio anúncio. A preparação test
 A publicação usa a fotografia e a legenda com o modelo salvo. Se faltarem campos essenciais, o Filiauto acrescenta o nome, o preço verificado, o link de afiliado ou o aviso de preço. A partir de 901 unidades de texto UTF-16, o gateway usa uma legenda curta e envia a mensagem completa como resposta à fotografia. Esse é um limite conservador do gateway. Uma falha após chamar o WhatsApp fica incerta para evitar duplicação. A prévia do link depende do WhatsApp e é dispensável quando a fotografia foi anexada.
 
 No **Laboratório de IA**, a análise mostra as etapas observadas de download e validação, uma miniatura derivada da fotografia validada e a prévia do modelo padrão de mensagem. Um produto sem mídia aparece como indisponível para publicação. O cenário fictício pode simular o ranking mesmo quando não tem fotografia. O relatório exportado omite imagens e mensagens com links.
+## SmartFlow e Central de IA
+
+- **Início → SmartFlow.** Escolha um grupo e abra **Ver SmartFlow**. A visão mostra os resultados da última rodada, o que está pendente e o horário estimado pelo agendador no fuso do grupo.
+- **Última rodada e motivos.** Elegíveis são os candidatos encaminhados para conferência. As ofertas preparadas passaram pela validação comercial e da foto. A inclusão depende das regras da fila e é registrada em evento próprio. O total pendente representa a fila atual e pode incluir rodadas anteriores.
+- **Linha do tempo e diagnóstico.** A linha do tempo exibe eventos correlacionados das últimas 24 horas. Consulte os sinais do garimpo, da publicação e do transporte para distinguir espera, indisponibilidade e resultado incerto. Aceite pelo aparelho não comprova entrega. Simulações aparecem separadamente.
+- **Por que esta oferta?** Abra a explicação abaixo do produto. Ela usa a foto validada, a compatibilidade com o nicho, a pontuação de diversidade e o histórico comparável quando registrados. O preço anterior anunciado e o preço observado pertencem a fontes distintas. A consulta de afiliados não comprova estoque.
+- **Configurações → Inteligência artificial.** Escolha o provedor e pressione **Testar API** para consultar o catálogo. Você pode testar uma chave antes de salvar. Os modelos exibem o preço quando há informação verificável. Teste de inferência, orçamento e ativação estão nos ajustes avançados. O motor nativo funciona sem provedor.
+- **Demonstração na landing.** Selecione um nicho e use os quatro controles para acompanhar uma oferta fictícia. A página pública usa os planos publicados pelo administrador. A demonstração também pode ser aberta sem conta em `/demo`.

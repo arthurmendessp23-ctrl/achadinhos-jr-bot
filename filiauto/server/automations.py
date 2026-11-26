@@ -180,7 +180,7 @@ class Automations:
             state=schedule.get(transaction=tx).to_dict() or {}
             control=tenant.collection('settings').document('distribution').get(transaction=tx).to_dict() or {'paused':True}
             if not current['enabled'] or current['revision']!=config['revision'] or state.get('fence')!=fence or control.get('paused',True):raise ValueError('Automação pausada ou alterada durante a execução.')
-        result={'at':now(),'automationId':aid,'actor':uid,'matched':0,'eligible':0,'queued':0,'duplicates':0,'rejected':0,'errors':0,'attempted':0,'simulated':True,'real_delivery':False,'reasons':{}}
+        result={'at':now(),'automationId':aid,'actor':uid,'matched':0,'eligible':0,'prepared':0,'queued':0,'duplicates':0,'rejected':0,'errors':0,'attempted':0,'simulated':True,'real_delivery':False,'reasons':{}}
         def note(reason):
             result['reasons'][reason]=result['reasons'].get(reason,0)+1
         attempt_limit=config['max_per_run']
@@ -339,7 +339,8 @@ class Automations:
                     approval=Scout(self.op).approve(uid,tid,[row.id],guard=guard,refresh=config.get('rankedSelection',False),**kwargs)['results'][0]
                     if approval['status']=='error':
                         result['errors']+=1
-                        record(self.db,'candidate_rejected',**trace,reason=approval.get('reason') or approval.get('code'))
+                        record(self.db,'candidate_rejected',**trace,offer=oid if ranked and len(config['destination_ids'])==1 else None,
+                               reason=approval.get('reason') or approval.get('code'))
                         if approval.get('code')=='photo_unavailable':
                             note(MEDIA_STORAGE_WAIT if approval.get('reason')=='photo_storage_full' else MEDIA_WAIT)
                             continue
@@ -352,12 +353,28 @@ class Automations:
                     oid=approval['offer_id']
                     if managed:
                         verified=tenant.collection('offers').document(oid).get().to_dict() or {}
+                        if (verified.get('source')!='shopee' or verified.get('product_key')!=item['product_key']
+                                or verified.get('url')!=item['url'] or not verified.get('verifiedAt')
+                                or not verified.get('photo_asset') or not verified.get('name') or not verified.get('price_cents')):
+                            defer_candidate(self.db.transaction(),row.reference)
+                            result['rejected']+=1
+                            note('Identidade, link ou dados comerciais não confirmados')
+                            record(self.db,'candidate_rejected',**trace,offer=oid,reason='product_unconfirmed')
+                            continue
                         verdict=evaluate_offer(verified,profile['niche'],context,histories_by_id.get(row.id,()),now(),weights)
                         if verdict['status']!='elegível':
                             defer_candidate(self.db.transaction(),row.reference)
                             result['rejected']+=1
                             note('Confirmação comercial: '+verdict['status'])
+                            reason={'qualidade':'product_quality','repetição':'product_repetition',
+                                    'incompatível':'product_niche'}.get(verdict['status'],'product_unconfirmed')
+                            record(self.db,'candidate_rejected',**trace,offer=oid,reason=reason)
                             continue
+                        price=verdict['price']
+                        record(self.db,'candidate_prepared',**trace,offer=oid,photo=bool(verified.get('photo_asset')),
+                               affiliate_link=True,diversity_score=verdict['diversity'],price_samples=price['samples'],
+                               price_change_percent=price['change_percent'])
+                        result['prepared']+=1
                 else:oid=row.id
                 destination_ids=list(dict.fromkeys(config['destination_ids']))
                 offset=cursor.get('offset',0) if isinstance(cursor,dict) and cursor.get('id')==row.id else 0
@@ -388,7 +405,9 @@ class Automations:
                     except ValueError:
                         result['errors']+=1
                         note('Fila indisponível para este produto ou grupo')
-                        if managed:defer_candidate(self.db.transaction(),row.reference)
+                        if managed:
+                            record(self.db,'candidate_enqueue_failed',**trace,offer=oid,reason='queue_rejected')
+                            defer_candidate(self.db.transaction(),row.reference)
                     if result['attempted']>=attempt_limit:
                         consumed={'id':row.id,'offset':index+1 if index+1<len(destination_ids) else 0};break
                 if exhausted or result['attempted']>=attempt_limit:break
@@ -423,7 +442,8 @@ class Automations:
                                **({'lastSearch':result['last_search']} if result.get('last_search') else {})})
             tx.create(tenant.collection('automationRuns').document(secrets.token_hex(16)),result)
             record(self.db,'scout_finished' if result['queued'] else 'scout_wait',tx=tx,**trace,
-                   found=result.get('found',result['matched']),eligible=result['eligible'],queued=result['queued'],
+                   found=result.get('found',result['matched']),matched=result['matched'],eligible=result['eligible'],
+                   prepared=result['prepared'] if managed else None,queued=result['queued'],
                    errors=result['errors'],duplicates=result['duplicates'],rejected=result['rejected'],
                    reason=result.get('status'),provider_code=(result.get('catalogue_error') or {}).get('code'),next_search=next_run)
         finish(self.db.transaction())

@@ -83,17 +83,53 @@ def endpoint(provider):
     return value
 
 
-def discover(provider,secret):
+GROQ_FREE_QUOTA = frozenset({
+    'openai/gpt-oss-20b', 'openai/gpt-oss-120b', 'openai/gpt-oss-safeguard-20b',
+    'qwen/qwen3.8-27b', 'whisper-large-v3', 'whisper-large-v3-turbo',
+    'canopylabs/orpheus-arabic-saudi', 'canopylabs/orpheus-v1-english',
+    'meta-llama/llama-prompt-guard-2-22m', 'meta-llama/llama-prompt-guard-2-86m',
+})
+
+
+def model_billing(provider,model,row):
+    if provider=='ollama':return 'local'
+    if provider=='groq' and model in GROQ_FREE_QUOTA:return 'quota'
+    if provider=='openrouter':
+        if model.endswith(':free'):return 'free'
+        prices=row.get('pricing')
+        if isinstance(prices,dict) and any(
+            re.fullmatch(r'(?:0*\.[0-9]*[1-9][0-9]*|[1-9][0-9]*(?:\.[0-9]+)?)',str(prices.get(field,'')))
+            for field in ('prompt','completion','request')
+        ):return 'paid'
+    if provider in {'openai','anthropic','deepseek'}:return 'paid'
+    return 'unknown'
+
+
+def discover(provider,secret,*,with_billing=False):
     if not local_allowed(provider,''):raise Limited('Ollama local indisponível.')
-    path='/api/tags' if provider=='ollama' else '/models'
+    path={'ollama':'/api/tags','openrouter':'/models/user'}.get(provider,'/models')
+    catalogue={}
+    params={'pageSize':100} if provider=='gemini' else {'limit':100} if provider=='anthropic' else {}
     with httpx.Client(timeout=6,trust_env=False,follow_redirects=False) as client:
-        response=client.get(endpoint(provider)+path,headers=headers(provider,secret))
-        response.raise_for_status()
-        data=response.json()
-    rows=data.get('models' if provider in {'gemini','ollama'} else 'data',[])
-    return sorted({model.removeprefix('models/') for row in rows[:500] if isinstance(row,dict)
-                   and isinstance(model:=row.get('name' if provider in {'gemini','ollama'} else 'id'),str)
-                   and re.fullmatch(r'[a-zA-Z0-9_./:-]{1,100}',model) and local_allowed(provider,model)})
+        for _ in range(5):
+            response=client.get(endpoint(provider)+path,headers=headers(provider,secret),**({'params':params} if params else {}))
+            response.raise_for_status()
+            data=response.json()
+            rows=data.get('models' if provider in {'gemini','ollama'} else 'data')
+            if not isinstance(rows,list):raise Limited('O provedor não retornou um catálogo de modelos.')
+            for row in rows[:2000]:
+                if not isinstance(row,dict):continue
+                model=row.get('name' if provider in {'gemini','ollama'} else 'id')
+                if isinstance(model,str) and re.fullmatch(r'[a-zA-Z0-9_./:-]{1,100}',model) and local_allowed(provider,model):
+                    model=model.removeprefix('models/')
+                    catalogue[model]=model_billing(provider,model,row)
+            if provider=='gemini' and data.get('nextPageToken'):
+                params={'pageSize':100,'pageToken':data['nextPageToken']}
+            elif provider=='anthropic' and data.get('has_more') and data.get('last_id'):
+                params={'limit':100,'after_id':data['last_id']}
+            else:break
+    models=sorted(catalogue)[:2000]
+    return (models,{model:catalogue[model] for model in models}) if with_billing else models
 
 
 def availability(provider, model, secret):

@@ -52,9 +52,30 @@ class AiCenterTest(TestCase):
                 with patch('server.selection_ai.httpx.Client') as session:
                     session.return_value.__enter__.return_value=client
                     self.assertEqual(discover(provider,'test-only'),['fixture'])
-                    self.assertTrue(client.get.call_args.args[0].endswith('/api/tags' if provider=='ollama' else '/models'))
+                    path={'ollama':'/api/tags','openrouter':'/models/user'}.get(provider,'/models')
+                    self.assertTrue(client.get.call_args.args[0].endswith(path))
         with patch.dict('os.environ',{'FILIAUTO_AI_COMPATIBLE_URL':'http://169.254.169.254'}):
             with self.assertRaises(ValueError):endpoint('compatible')
+
+    def test_catalogue_labels_and_pagination_are_based_on_provider_evidence(self):
+        client=Mock()
+        with patch('server.selection_ai.httpx.Client') as session:
+            session.return_value.__enter__.return_value=client
+            client.get.return_value.json.return_value={'data':[
+                {'id':'test/example:free'},{'id':'test/paid','pricing':{'prompt':'0.00001'}},
+                {'id':'test/unspecified','pricing':{'prompt':'0'}},
+            ]}
+            self.assertEqual(discover('openrouter','fixture',with_billing=True)[1],
+                             {'test/example:free':'free','test/paid':'paid','test/unspecified':'unknown'})
+            client.get.return_value.json.return_value={'data':[{'id':'openai/gpt-oss-20b'},{'id':'future-model'}]}
+            self.assertEqual(discover('groq','fixture',with_billing=True)[1],
+                             {'openai/gpt-oss-20b':'quota','future-model':'unknown'})
+            client.get.return_value.json.side_effect=[
+                {'models':[{'name':'models/first'}],'nextPageToken':'next-page'},
+                {'models':[{'name':'models/second'}]},
+            ]
+            self.assertEqual(discover('gemini','fixture'),['first','second'])
+            self.assertEqual(client.get.call_args.kwargs['params']['pageToken'],'next-page')
 
     def test_adapters_parse_reported_tokens_and_structured_decisions(self):
         expected={'decisions':[{'decision':'aprovar','reason':'relevante'}]}

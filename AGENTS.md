@@ -1,5 +1,8 @@
 ## Central de automações Pro
 
+- SmartFlow lê atividade do grupo, diagnósticos, previsão e eventos existentes. Consulte um grupo por vez, sob as permissões do backend. Correlacione a oferta preparada com a tarefa realmente incluída usando a execução e o ID da tarefa. Mantenha contagens do catálogo, candidatos conferidos, preparação, inclusão e fila atual distintas. O Garimpo canônico exige foto, identidade Shopee, link original e confirmação comercial antes de enfileirar.
+- Na Central de IA, **Testar API** consulta o catálogo autenticado, sem geração. Chave temporária de teste não é persistida. Rótulos de preço são informativos e não substituem as guardas de autorização, estratégia, tarifa e orçamento. A landing usa o catálogo comercial publicado e a demo interativa guarda o estado somente no navegador.
+
 - O Garimpo automático só prepara ofertas com fotografia válida do próprio anúncio. Use `offer_media.py` para validar fontes oficiais e PNG compatível. O despacho revalida a mídia do snapshot, inclusive de filas antigas. Uma falha anterior ao IPC pode adiar a oferta com limite de recuperação. Uma falha após chamar o SDK fica incerta e jamais deve ser repetida automaticamente ou convertida em texto avulso.
 
 - A seleção nativa em `offer_selection.py` é obrigatória no Garimpo automático canônico. Compare cada candidato com os anúncios recentes e pendentes do próprio grupo. A IA pode ajustar a classificação entre elegíveis, sem autorizar nicho incerto nem atestar dados comerciais. Preço anunciado e preço observado têm significados distintos. Preços Shopee por anúncio/variante ficam em `offerPrices` por operação, com amostras limitadas. Trate o mínimo de uma faixa como agregado e exija equivalência comprovada para comparar lojas.

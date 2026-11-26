@@ -152,8 +152,16 @@ class OfferLabTest(TestCase):
         with patch('server.selection_ai.provider_result') as model:
             self.assertEqual(self.call(base+'/providers/groq/sample',{'authorized':False}).status_code,400)
             model.assert_not_called()
+        with patch('server.ai_center.discover',return_value=(['fixture'],{'fixture':'unknown'})) as catalogue:
+            temporary=self.call(base+'/providers/groq/discover',{'secret':'test-only-alternate'})
+            self.assertEqual(temporary.json(),{'models':['fixture'],'billing':{'fixture':'unknown'}})
+            self.assertNotIn('test-only-alternate',temporary.text)
+            self.assertNotIn('models',self.call(base,method='GET').json()['providers']['groq'])
+            self.assertEqual(self.call(base+'/providers/groq/discover',{}).status_code,200)
+            self.assertEqual(catalogue.call_args.args,('groq',secret))
         self.login(self.b)
         self.assertEqual(self.call(base,method='GET').status_code,404)
+        self.assertEqual(self.call(base+'/providers/groq/discover',{'secret':'fixture'}).status_code,404)
 
     def test_selection_minute_day_month_and_cost_caps(self):
         valid={'decisions':[{'decision':'aprovar','reason':'relevante'}]}
