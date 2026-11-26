@@ -79,6 +79,8 @@ O usuário removeu a alternativa Meta da interface e autorizou implementar/testa
 
 ## WhatsApp Web local e Integrações
 
+Configurações → Inteligência artificial usa `ai_center.py` e preserva o runtime legado de `offerAdvisor`. Configuração, orçamento, cache, medições e histórico pertencem à operação. Descoberta e recomendação não geram conteúdo. A amostra exige autorização por execução e usa produtos fictícios. Endpoints compatíveis são configurações HTTPS do administrador. A estratégia gratuita só aplica Ollama local ou variantes `:free` listadas no OpenRouter, com teto zero na rota. Laboratório conserva MFA e credenciais isoladas. A configuração legada de mensagens e nichos tem orçamento próprio.
+
 Em diagnóstico, use o mesmo limite de frescor de `observed_status` no painel e na fila. Separe heartbeat do gateway e consulta de inventário. Falha de inventário não confirma desconexão nem permite publicar em um grupo ausente. Se o emulador estiver em falha de heap com snapshot atrasado, preserve os volumes e peça autorização antes de restaurar um ponto antigo.
 
 Vinculação por telefone e QR compartilham a sessão local e as mesmas verificações. Proteja o código no endpoint do proprietário, com expiração, criptografia e revisão vigente. Consuma uma única vez a solicitação de pareamento no worker. Para telefone, confirme o número autenticado antes de publicar inventário. Nunca registre telefone solicitado, código, QR ou links de sessão.

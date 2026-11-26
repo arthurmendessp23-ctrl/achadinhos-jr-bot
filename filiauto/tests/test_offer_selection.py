@@ -120,7 +120,7 @@ class OfferLabTest(TestCase):
             self.assertEqual(response.status_code,200,response.text)
         command={'models':[{'provider':name,'model':'fixture-model'} for name in ('openai','groq')],
                  'authorize_paid':True,'mode':'inteligente','maximum_candidates':3}
-        def respond(_provider,_model,_secret,prompt,_cap):
+        def respond(_provider,_model,_secret,prompt,_cap,**_):
             self.assertNotIn('fixture-token',prompt)
             count=len(json.loads(prompt.split('Dados: ',1)[1]))
             return {'decisions':[{'decision':'aprovar','reason':'relevante'} for _ in range(count)]},[54,30]
@@ -133,3 +133,44 @@ class OfferLabTest(TestCase):
             self.assertEqual([report['consistency'] for report in reports],[100,100])
             self.assertEqual([report['stats']['input_tokens'] for report in reports],[54,54])
             self.assertTrue(all(report['stats']['cost_usd'] is None for report in reports))
+
+    def test_ai_center_reuses_legacy_key_without_returning_it_and_protects_apply(self):
+        base='/workspaces/'+self.ta+'/ai-center'
+        secret='fixture-private-key'
+        old='/workspaces/'+self.ta+'/offer-advisor'
+        self.assertEqual(self.call(old,{'config':{'provider':'groq','model':'fixture'},'secret':secret},'PUT').status_code,200)
+        view=self.call(base,method='GET')
+        self.assertNotIn(secret,view.text)
+        self.assertTrue(view.json()['providers']['groq']['configured'])
+        data={'config':{'provider':'groq','model':'fixture','allow_paid':True,'input_price_million':1,'output_price_million':1}}
+        saved=self.call(base+'/providers/groq',data,'PUT')
+        self.assertEqual(saved.status_code,200,saved.text)
+        self.assertNotIn(secret,saved.text)
+        choice={'provider':'groq','strategy':'free','revision':saved.json()['revision'],'budget_usd':1}
+        self.assertEqual(self.call(base+'/apply',choice).status_code,400)
+        self.assertEqual(self.call(base+'/apply',{**choice,'strategy':'balanced'}).status_code,200)
+        with patch('server.selection_ai.provider_result') as model:
+            self.assertEqual(self.call(base+'/providers/groq/sample',{'authorized':False}).status_code,400)
+            model.assert_not_called()
+        self.login(self.b)
+        self.assertEqual(self.call(base,method='GET').status_code,404)
+
+    def test_selection_minute_day_month_and_cost_caps(self):
+        valid={'decisions':[{'decision':'aprovar','reason':'relevante'}]}
+        for limits in ({'requests_minute':1},{'requests_day':1},{'requests_month':1}):
+            with self.subTest(limits=limits):
+                ref=Lab(self.repo,self.a['localId']).root.collection('verifiedLimits').document(next(iter(limits)))
+                config=AdvisorConfig(provider='groq',model='fixture',**limits)
+                advice=Advice(self.repo.db,ref,config,'fixture','first')
+                with patch('server.selection_ai.provider_result',return_value=(valid,[30,20])) as model:
+                    self.assertEqual(advice.run([('a',{'title':'Primeiro'})],authorized=True)[1]['calls'],1)
+                    self.assertEqual(advice.run([('a',{'title':'Primeiro'})],authorized=True)[1]['cached'],1)
+                    restarted=Advice(self.repo.db,ref,config,'fixture','after-restart')
+                    self.assertEqual(restarted.run([('b',{'title':'Segundo'})],authorized=True)[1]['calls'],0)
+                    model.assert_called_once()
+        ref=Lab(self.repo,self.a['localId']).root.collection('verifiedLimits').document('budget')
+        config=AdvisorConfig(provider='groq',model='fixture',input_price_million=100,output_price_million=100)
+        with patch('server.selection_ai.provider_result') as model:
+            advice=Advice(self.repo.db,ref,config,'fixture','first')
+            self.assertEqual(advice.run([('a',{'title':'Primeiro'})],authorized=True,budget_usd=.01)[1]['calls'],0)
+            model.assert_not_called()

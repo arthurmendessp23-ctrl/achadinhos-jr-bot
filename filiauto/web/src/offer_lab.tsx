@@ -3,7 +3,8 @@ import {api,errorMessage,money} from './api'
 import {NicheSelect} from './niche_select'
 
 const base='/platform/offer-lab'
-const providers={none:'Motor nativo — sem IA',openai:'OpenAI',gemini:'Google Gemini',groq:'Groq',ollama:'Ollama local'}
+const providers={none:'Motor nativo — sem IA',openai:'OpenAI',gemini:'Google Gemini',groq:'Groq',ollama:'Ollama local',
+  anthropic:'Anthropic Claude',mistral:'Mistral',deepseek:'DeepSeek',openrouter:'OpenRouter',compatible:'Endpoint compatível com OpenAI'}
 const modes=['econômico','inteligente','aprofundado']
 type Provider=keyof typeof providers
 type Config={provider:Provider;model:string;mode:string;requests_month:number;tokens_run:number;tokens_month:number;allow_paid:boolean;input_price_million:number|null;output_price_million:number|null}

@@ -1,0 +1,11 @@
+.ai-center { display: grid; gap: 16px; }
+.ai-center > .panel { margin: 0; }
+.ai-center-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr)); gap: 10px; margin-block: 14px; }
+.ai-center-metrics > div { display: grid; gap: 5px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--elevated); }
+.ai-center-metrics span { color: var(--muted); }
+.ai-center-metrics strong { color: var(--accent); font-size: 1.1rem; }
+.ai-center .form-grid { margin-bottom: 12px; }
+.ai-center button { min-height: 44px; }
+.ai-center-history { display: grid; gap: 6px; list-style: none; padding: 0; }
+.ai-center-history li { display: grid; grid-template-columns: auto 1fr 4ch; gap: 10px; align-items: center; }
+.ai-center-history meter { width: 100%; }

@@ -21,7 +21,7 @@ from .offer_selection import VERSION, WEIGHTS, evaluate, fingerprint, select, su
 from .repository import AccessDenied, key, now
 from .scout import candidate
 from .scout_niches import classify, guidance, known, terms
-from .selection_ai import Advice, AdvisorConfig, PROVIDERS, availability, estimate, hints, payload
+from .selection_ai import Advice, AdvisorConfig, PROVIDERS, Provider, availability, estimate, hints, payload
 
 
 LABELS = ('Escorredor de louças','Frigideira panquequeira','Panela de pressão antiaderente',
@@ -43,7 +43,7 @@ class CatalogueInput(Command):
 
 
 class ModelChoice(Command):
-    provider: Literal['openai','gemini','groq','ollama']
+    provider: Provider
     model: str = Field('',max_length=100,pattern=r'^[a-zA-Z0-9_./:-]*$')
 
 

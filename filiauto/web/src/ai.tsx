@@ -1,6 +1,5 @@
 import {useEffect,useState} from 'react'
 import {api,errorMessage,type Workspace} from './api'
-import {OfferAdvisor} from './offer_lab'
 type Settings={enabled:boolean;scout_classification:boolean;provider:string;model:string;daily_requests:number;daily_tokens:number;max_output_tokens:number;timeout_seconds:number}
 type State={settings:Settings;models:Record<string,string[]>;configured:boolean;usage:{requests?:number;reserved_tokens?:number;reported_tokens?:number;unreported_responses?:number}}
 export function AISettingsPanel({workspace}:{workspace:Workspace}) {
@@ -13,7 +12,7 @@ export function AISettingsPanel({workspace}:{workspace:Workspace}) {
   if(!state)return <section className="panel">{notice||'Carregando configuração de IA…'}</section>
   const s=state.settings
   const change=(data:Partial<Settings>)=>setState({...state,settings:{...s,...data}})
-  return <><OfferAdvisor root={root}/><section className="panel"><p className="eyebrow">INTELIGÊNCIA OPCIONAL</p><h2>Seu provedor, seus limites.</h2><p className="muted">Funciona sem IA. Ao ativar, as gerações usam sua chave e podem consumir saldo do provedor. Preços e condições são montados pelo Filiauto, fora da resposta da IA.</p>
+  return <section className="panel"><h2>Mensagens e classificação de nichos</h2><p className="muted">Configuração de mensagens e sugestões de nicho. Ao ativar, as gerações usam sua chave e podem consumir saldo do provedor. O Filiauto mantém o controle de preços e condições.</p>
     <form onSubmit={async e=>{e.preventDefault();setBusy(true);try{await api(root+'/ai/settings','PUT',s);await load();setNotice('Configuração de IA salva.')}catch(error){setNotice(errorMessage(error))}finally{setBusy(false)}}}>
       <div className="form-grid"><label>Provedor de IA<select aria-label="Provedor de IA" value={s.provider} onChange={e=>change({provider:e.target.value,model:state.models[e.target.value][0]})}>{Object.keys(state.models).map(name=><option key={name} value={name}>{name==='openai'?'OpenAI':'Google Gemini'}</option>)}</select></label>
       <label>Modelo de IA<select aria-label="Modelo de IA" value={s.model} onChange={e=>change({model:e.target.value})}>{state.models[s.provider].map(model=><option key={model}>{model}</option>)}</select></label></div>
@@ -25,5 +24,5 @@ export function AISettingsPanel({workspace}:{workspace:Workspace}) {
       <button type="button" className="secondary" disabled={busy||!state.configured} onClick={async()=>{setBusy(true);try{await api(root+'/ai/test','POST',{});setNotice('O provedor confirmou acesso ao modelo salvo. Nenhuma geração foi executada pelo teste.')}catch(error){setNotice(errorMessage(error))}finally{setBusy(false)}}}>Testar acesso ao modelo salvo</button>
       <p className="hint">Cadastre a chave correspondente no formulário de credenciais. Salve o provedor e o modelo antes de testar. A reserva é conservadora e inclui tentativas; não representa cobrança em reais.</p>
     </form><p className="hint">Hoje: {state.usage.requests||0} tentativa(s) · {state.usage.reserved_tokens||0} tokens reservados · {state.usage.reported_tokens??'indisponível'} tokens informados pelo provedor{state.usage.unreported_responses?' · Há respostas sem informação de consumo.':''}</p>
-    {notice&&<p className="feedback" role="status">{notice}</p>}</section></>
+    {notice&&<p className="feedback" role="status">{notice}</p>}</section>
 }

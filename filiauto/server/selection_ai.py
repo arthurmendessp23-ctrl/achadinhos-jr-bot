@@ -5,7 +5,7 @@ import os
 import re
 import time
 from typing import Literal
-from urllib.parse import quote
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 from google.cloud import firestore
@@ -17,7 +17,8 @@ from .offer_selection import VERSION, evaluate
 from .repository import key, now
 
 
-PROVIDERS = ('openai','gemini','groq','ollama')
+Provider = Literal['openai','gemini','groq','ollama','anthropic','mistral','deepseek','openrouter','compatible']
+PROVIDERS = tuple(Provider.__args__)
 MODES = {'econômico': 6, 'inteligente': 8, 'aprofundado': 12}
 RUBRIC = {
     'econômico':'Priorize casos ambíguos. Informe quando a evidência não resolve o nicho.',
@@ -25,7 +26,9 @@ RUBRIC = {
     'aprofundado':'Compare os candidatos entre si. Considere consistência do histórico, evidência de qualidade, variedade e lacunas dos dados.',
 }
 BASES = {'openai':'https://api.openai.com/v1','groq':'https://api.groq.com/openai/v1',
-         'gemini':'https://generativelanguage.googleapis.com/v1beta','ollama':'http://host.docker.internal:11434'}
+         'gemini':'https://generativelanguage.googleapis.com/v1beta','ollama':'http://host.docker.internal:11434',
+         'anthropic':'https://api.anthropic.com/v1','mistral':'https://api.mistral.ai/v1',
+         'deepseek':'https://api.deepseek.com','openrouter':'https://openrouter.ai/api/v1'}
 REASONS = ('relevante','repetitivo','preço_sem_evidência','dados_insuficientes','fora_do_nicho')
 SCHEMA = {'type':'object','additionalProperties':False,'required':['decisions'],'properties':{
     'decisions':{'type':'array','items':{'type':'object','additionalProperties':False,
@@ -35,7 +38,7 @@ SCHEMA = {'type':'object','additionalProperties':False,'required':['decisions'],
 
 
 class AdvisorConfig(Command):
-    provider: Literal['none','openai','gemini','groq','ollama'] = 'none'
+    provider: Provider | Literal['none'] = 'none'
     model: str = Field('',max_length=100,pattern=r'^[a-zA-Z0-9_./:-]*$')
     mode: Literal['econômico','inteligente','aprofundado'] = 'econômico'
     requests_month: int = Field(30,ge=1,le=1000)
@@ -44,6 +47,10 @@ class AdvisorConfig(Command):
     allow_paid: bool = False
     input_price_million: float | None = Field(None,ge=0,le=1000)
     output_price_million: float | None = Field(None,ge=0,le=1000)
+    requests_day: int | None = Field(None,ge=1,le=1000000)
+    requests_minute: int | None = Field(None,ge=1,le=100000)
+    tokens_day: int | None = Field(None,ge=1,le=1000000000)
+    tokens_minute: int | None = Field(None,ge=1,le=100000000)
 
 
 class Limited(ValueError):
@@ -55,6 +62,7 @@ class Limited(ValueError):
 def headers(provider,secret):
     if provider=='gemini':return {'x-goog-api-key':secret,'Api-Revision':'2026-05-20'}
     if provider=='ollama':return {}
+    if provider=='anthropic':return {'x-api-key':secret,'anthropic-version':'2023-06-01'}
     return {'Authorization':'Bearer '+secret}
 
 
@@ -62,19 +70,37 @@ def local_allowed(provider, model):
     return provider!='ollama' or (os.environ.get('FILIAUTO_OLLAMA_LOCAL')=='1' and 'cloud' not in model.lower())
 
 
-def availability(provider, model, secret):
-    if not local_allowed(provider,model):raise Limited('Ollama local indisponível.')
-    if not model or any(part in {'','.','..'} for part in model.split('/')):return False
-    path='/api/tags' if provider=='ollama' else '/models/'+quote(model,safe='/')
+def free_model(provider,model):
+    return provider=='ollama' or (provider=='openrouter' and model.endswith(':free'))
+
+
+def endpoint(provider):
+    if provider!='compatible':return BASES[provider]
+    value=os.environ.get('FILIAUTO_AI_COMPATIBLE_URL','').rstrip('/')
+    parsed=urlsplit(value)
+    if parsed.scheme!='https' or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
+        raise Limited('Endpoint compatível indisponível. O administrador precisa configurá-lo.')
+    return value
+
+
+def discover(provider,secret):
+    if not local_allowed(provider,''):raise Limited('Ollama local indisponível.')
+    path='/api/tags' if provider=='ollama' else '/models'
     with httpx.Client(timeout=6,trust_env=False,follow_redirects=False) as client:
-        response=client.get(BASES[provider]+path,headers=headers(provider,secret))
+        response=client.get(endpoint(provider)+path,headers=headers(provider,secret))
         response.raise_for_status()
         data=response.json()
-    if provider=='ollama':return any(row.get('name')==model for row in data.get('models',[]))
-    return data.get('name' if provider=='gemini' else 'id')==('models/'+model if provider=='gemini' else model)
+    rows=data.get('models' if provider in {'gemini','ollama'} else 'data',[])
+    return sorted({model.removeprefix('models/') for row in rows[:500] if isinstance(row,dict)
+                   and isinstance(model:=row.get('name' if provider in {'gemini','ollama'} else 'id'),str)
+                   and re.fullmatch(r'[a-zA-Z0-9_./:-]{1,100}',model) and local_allowed(provider,model)})
 
 
-def provider_result(provider, model, secret, prompt, cap):
+def availability(provider, model, secret):
+    return bool(model and model in discover(provider,secret))
+
+
+def provider_result(provider, model, secret, prompt, cap, *, observed=None):
     if not local_allowed(provider,model):raise Limited('Ollama local indisponível.')
     structured={'name':'offer_selection','schema':SCHEMA,'strict':True}
     messages=[{'role':'user','content':prompt}]
@@ -86,16 +112,30 @@ def provider_result(provider, model, secret, prompt, cap):
         path='/interactions'
         body={'model':model,'input':prompt,'store':False,'generation_config':{'max_output_tokens':cap},
               'response_format':{'type':'text','mime_type':'application/json','schema':SCHEMA}}
+    elif provider=='anthropic':
+        path='/messages'
+        body={'model':model,'messages':messages,'max_tokens':cap,'output_config':{'format':{'type':'json_schema','schema':SCHEMA}}}
     elif provider=='groq':
         path='/chat/completions'
         body={'model':model,'messages':messages,'max_completion_tokens':cap,
               'response_format':{'type':'json_schema','json_schema':structured}}
-    else:
+    elif provider=='ollama':
         path='/api/chat'
         body={'model':model,'messages':messages,'stream':False,'format':SCHEMA,
               'options':{'temperature':0,'num_predict':cap}}
+    else:
+        path='/chat/completions'
+        messages[0]['content']+=' Responda em JSON conforme este esquema: '+json.dumps(SCHEMA,ensure_ascii=False)
+        body={'model':model,'messages':messages,'max_tokens':cap,'response_format':{'type':'json_object'}}
+        if provider=='openrouter' and free_model(provider,model):
+            body['provider']={'max_price':{'prompt':0,'completion':0},'require_parameters':True}
     with httpx.Client(timeout=10,trust_env=False,follow_redirects=False) as client:
-        response=client.post(BASES[provider]+path,headers=headers(provider,secret),json=body)
+        response=client.post(endpoint(provider)+path,headers=headers(provider,secret),json=body)
+        if provider=='groq' and observed is not None:
+            for suffix,name in (('limit-requests','requests_day'),('limit-tokens','tokens_minute'),
+                                ('remaining-requests','remaining_requests_day'),('remaining-tokens','remaining_tokens_minute')):
+                raw=response.headers.get('x-ratelimit-'+suffix,'')
+                if isinstance(raw,str) and re.fullmatch(r'[0-9]{1,12}',raw):observed[name]=int(raw)
         if response.status_code==429:
             raw=response.headers.get('Retry-After','60')
             raise Limited('Provedor em espera (429).',min(86400,max(30,int(raw))) if raw.isdecimal() and len(raw)<8 else 60)
@@ -109,7 +149,10 @@ def provider_result(provider, model, secret, prompt, cap):
         if data.get('status') not in {None,'completed'}:raise Limited('Resposta incompleta.')
         result=''.join(part['text'] for step in data.get('steps',[]) if step.get('type')=='model_output'
                        for part in step.get('content',[]) if part.get('type')=='text')
-    elif provider=='groq':
+    elif provider=='anthropic':
+        if data.get('stop_reason')!='end_turn':raise Limited('Resposta incompleta.')
+        result=''.join(part['text'] for part in data['content'] if part.get('type')=='text')
+    elif provider!='ollama':
         if data['choices'][0].get('finish_reason')!='stop':raise Limited('Resposta incompleta.')
         result=data['choices'][0]['message']['content']
     else:
@@ -129,6 +172,7 @@ def payload(item, assessment):
 
 def cost(config, input_tokens, output_tokens):
     if config.provider=='ollama':return None
+    if free_model(config.provider,config.model):return 0
     if None in (config.input_price_million,config.output_price_million,input_tokens,output_tokens):return None
     return round((config.input_price_million*input_tokens+config.output_price_million*output_tokens)/1_000_000,8)
 
@@ -145,7 +189,7 @@ class Advice:
         self.secret=secret
         self.revision=revision
 
-    def run(self, items, *, authorized=False, count_limit=None, run_budget=None, progress=lambda *_:None, active=lambda:True, niche_guide=''):
+    def run(self, items, *, authorized=False, count_limit=None, run_budget=None, progress=lambda *_:None, active=lambda:True, niche_guide='', budget_usd=None, task='selection'):
         cfg=self.config
         if cfg.provider=='none' or not items:return {},{'status':'motor nativo','calls':0,'cached':0}
         if not local_allowed(cfg.provider,cfg.model) or (cfg.provider!='ollama' and not (authorized and self.secret)):
@@ -170,22 +214,46 @@ class Advice:
                 +RUBRIC[cfg.mode]+' '+niche_guide+' Dados: '+json.dumps([d for _,d in missing],ensure_ascii=False))
         output=700
         input_bound=len(prompt.encode())+600
+        if cfg.provider in {'mistral','deepseek','openrouter','compatible'}:input_bound+=len(json.dumps(SCHEMA).encode())
         reservation=input_bound+output
-        usage=self.store.collection('usage').document('monthly-'+now().strftime('%Y-%m'))
-        lock=self.store.collection('usage').document('lease')
-        cooldown=self.store.collection('usage').document('429-'+cfg.provider+'-'+self.revision[:24])
+        instant=now()
+        counters=self.store.collection('usage')
+        usage=counters.document('monthly-'+instant.strftime('%Y-%m'))
+        credential_scope=key(cfg.provider+':'+self.secret)[:24]
+        usage_scope=key(credential_scope+':'+cfg.model)[:24]
+        day=counters.document('day-'+instant.strftime('%Y-%m-%d')+'-'+usage_scope)
+        minute=instant.strftime('%Y%m%d%H%M')
+        burst_ref=counters.document('burst-'+usage_scope)
+        lock=counters.document('lease')
+        cooldown=counters.document('429-'+cfg.provider+'-'+credential_scope)
+        reserved_cost=cost(cfg,input_bound,output)
         fence=uuid4().hex
         @firestore.transactional
         def reserve(tx):
             state=usage.get(transaction=tx).to_dict() or {}
             running=lock.get(transaction=tx).to_dict() or {}
             backoff=cooldown.get(transaction=tx).to_dict() or {}
+            daily=day.get(transaction=tx).to_dict() or {}
+            burst=burst_ref.get(transaction=tx).to_dict() or {} if cfg.requests_minute or cfg.tokens_minute else {}
+            if burst.get('period')!=minute:burst={}
             if running.get('until',now())>now() or backoff.get('until',now())>now():
                 raise Limited('Há outra análise em curso ou espera do provedor.')
             ceiling=cfg.tokens_run if run_budget is None else min(cfg.tokens_run,run_budget)
             if reservation>ceiling or reservation+state.get('reserved',0)>cfg.tokens_month or state.get('calls',0)>=cfg.requests_month:
                 raise Limited('Orçamento de IA atingido.')
-            tx.set(usage,{'reserved':firestore.Increment(reservation),'calls':firestore.Increment(1)},merge=True)
+            if budget_usd is not None and cfg.provider!='ollama' and (
+                    reserved_cost is None or state.get('reserved_usd',0)+reserved_cost>budget_usd):
+                raise Limited('Orçamento financeiro de IA atingido.')
+            for bucket,calls,tokens in ((daily,cfg.requests_day,cfg.tokens_day),(burst,cfg.requests_minute,cfg.tokens_minute)):
+                if (calls is not None and bucket.get('calls',0)>=calls) or (tokens is not None and bucket.get('reserved',0)+reservation>tokens):
+                    raise Limited('Limite diário ou por minuto atingido.')
+            reserved={'reserved':firestore.Increment(reservation),'calls':firestore.Increment(1)}
+            tx.set(usage,reserved|({'reserved_usd':firestore.Increment(reserved_cost)} if reserved_cost is not None else {}),merge=True)
+            tx.set(day,{**reserved,'at':instant.replace(hour=0,minute=0,second=0,microsecond=0),'provider':cfg.provider,'model':cfg.model,
+                        'benchmarks':firestore.Increment(int(task=='sample'))},merge=True)
+            if cfg.requests_minute or cfg.tokens_minute:
+                update={'period':minute,'reserved':burst.get('reserved',0)+reservation,'calls':burst.get('calls',0)+1}
+                tx.set(burst_ref,update)
             tx.set(lock,{'until':now()+timedelta(seconds=40),'fence':fence})
         @firestore.transactional
         def release(tx):
@@ -198,14 +266,21 @@ class Advice:
             if not active():return decisions,{**stats,'status':'cancelado'}
             progress('ia_lote',len(missing))
             stats.update(calls=1,estimated_input_tokens=input_bound,estimated_output_tokens=output)
-            raw,tokens=provider_result(cfg.provider,cfg.model,self.secret,prompt,output)
+            observed={}
+            raw,tokens=provider_result(cfg.provider,cfg.model,self.secret,prompt,output,observed=observed)
+            if observed:
+                metadata={'limits':observed,'at':now(),'provider':cfg.provider,'model':cfg.model}
+                counters.document('provider-'+usage_scope).set(metadata)
+                stats['observed_limits']=metadata
             stats.update(input_tokens=tokens[0],output_tokens=tokens[1],cost_usd=cost(cfg,*tokens))
             if all(x is not None for x in tokens):
-                usage.set({'reported':firestore.Increment(sum(tokens))},merge=True)
+                batch=self.db.batch()
+                batch.set(usage,{'reported':firestore.Increment(sum(tokens))},merge=True)
+                batch.set(day,{'input':firestore.Increment(tokens[0]),'output':firestore.Increment(tokens[1]),
+                               'measured':firestore.Increment(1)},merge=True)
+                batch.commit()
             values=raw.get('decisions')
-            if set(raw)!={'decisions'} or not isinstance(values,list) or len(values)!=len(missing) or any(
-                not isinstance(value,dict) or set(value)!={'decision','reason'} or
-                value['decision'] not in ('aprovar','rejeitar','incerto') or value['reason'] not in REASONS for value in values):
+            if not valid_decisions(raw,len(missing)):
                 raise Limited('Resposta estruturada inválida.')
             if not active():return decisions,{**stats,'status':'cancelado'}
             batch=self.db.batch()
@@ -219,6 +294,7 @@ class Advice:
             if error.retry:cooldown.set({'until':now()+timedelta(seconds=error.retry)})
         except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
             stats['status']='Provedor indisponível ou resposta incompatível.'
+            cooldown.set({'until':now()+timedelta(seconds=30)})
         finally:
             release(self.db.transaction())
         return decisions,{**stats,'elapsed_ms':round((time.monotonic()-start)*1000)}
@@ -247,10 +323,30 @@ def automation_hints(platform, uid, tid, rows, histories, context, niche, trace)
         current=ref.get().to_dict() or {}
         return current.get('revision')==settings['revision'] and platform.features(tid)['features'].get('ai',False)
     result,stats=Advice(platform.db,ref,config,secret,settings['revision']).run(
-        items,authorized=config.allow_paid and platform.profile.name=='development',active=active,niche_guide=guidance(niche))
-    record(platform.db,'scout_ai',**trace,eligible=len(result),found=len(items),reason='ai_completed' if result else 'ai_fallback')
+        items,authorized=config.allow_paid and platform.profile.name=='development',active=active,niche_guide=guidance(niche),budget_usd=settings.get('budget_usd'))
+    reserve=settings.get('reserve')
+    fallback=False
+    if not result and items and reserve:
+        saved=ref.collection('providers').document(reserve).get().to_dict() or {}
+        if saved.get('revision')==settings.get('reserve_revision') and saved.get('config'):
+            backup=AdvisorConfig(**saved['config'])
+            if free_model(backup.provider,backup.model) or (backup.allow_paid and settings.get('strategy') in {'balanced','quality'} and settings.get('budget_usd') is not None):
+                other=platform.vault.decrypt(tid+':ai-center:'+reserve,saved['encrypted']) if saved.get('encrypted') else ''
+                result,_=Advice(platform.db,ref,backup,other,saved['revision']).run(
+                    items,authorized=backup.allow_paid and platform.profile.name=='development',
+                    active=lambda:active() and ref.collection('providers').document(reserve).get().get('revision')==saved['revision'],
+                    niche_guide=guidance(niche),budget_usd=settings.get('budget_usd'))
+                fallback=bool(result)
+    record(platform.db,'scout_ai',**trace,eligible=len(result),found=len(items),
+           reason='ai_reserve' if fallback else 'ai_completed' if result else 'ai_fallback')
     return hints(result)
 
 
 def hints(results):
     return {identifier:{'aprovar':4,'rejeitar':-4,'incerto':0}[value['decision']] for identifier,value in results.items()}
+
+
+def valid_decisions(raw, count):
+    return isinstance(raw,dict) and set(raw)=={'decisions'} and isinstance(raw['decisions'],list) and len(raw['decisions'])==count and all(
+        isinstance(value,dict) and set(value)=={'decision','reason'}
+        and value['decision'] in ('aprovar','rejeitar','incerto') and value['reason'] in REASONS for value in raw['decisions'])

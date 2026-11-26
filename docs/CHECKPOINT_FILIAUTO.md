@@ -1,3 +1,11 @@
+## Central de inteligência artificial
+
+Configurações ganhou uma central para a seleção de ofertas. Ela reaproveita credenciais, lista modelos, testa o contrato estruturado com autorização, mostra consumo e calcula projeções com horários dos grupos e uso medido. Aplicação explícita com revisão, orçamento local e opção de provedor reserva. O motor nativo permanece disponível. O Laboratório reaproveita os adaptadores com MFA e credenciais separadas. O editor de mensagens e a classificação legada continuam com configuração própria.
+
+No cenário de dois grupos entre 09h e 21h com dez minutos de intervalo, a capacidade é de 144 horários por dia e 4.320 em um mês de 30 dias, independente da demanda de IA. A operação consultada tinha três grupos ativos, 216 horários por dia e Groq `openai/gpt-oss-20b` salvo. Não havia contadores mensais de seleção nessa verificação e não foi efetuada inferência com as chaves do cliente. A cota real, o saldo e a melhor opção para a conta do cliente dependem de dados do provedor e de amostras autorizadas.
+
+A regressão isolada sem rede externa passou em 19 testes. O Chrome móvel confirmou a recomendação sem escrita, o teste bloqueado até autorização e a confirmação antes da aplicação. A rota da central respondeu com autenticação obrigatória no ambiente local. O worker em operação não foi reiniciado para esta verificação.
+
 ## Resultados por intervalo de datas
 
 Resultados aceita data inicial e final inclusivas no fuso do dispositivo, em intervalos de até 30 dias. A fonte Shopee mostra a estimativa dos pedidos concluídos, as comissões pendentes e a soma dos valores informados na consulta. O CSV apresenta comissões confirmadas e valor de vendas quando os campos estão presentes. O gráfico agrupa os dados por dia UTC.

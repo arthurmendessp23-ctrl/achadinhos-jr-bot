@@ -60,7 +60,7 @@ REASONS = {'no_group', 'lookup_failed', 'not_group', 'read_only', 'permission_un
            'candidate_invalid', 'product_not_returned', 'lookup_provider', 'lookup_redirect', 'lookup_credentials',
            'searching', 'refilling', 'stocked', 'day_limit', 'publication_timing', 'unavailable', 'unknown',
            'connected', 'reconnecting', 'auth_failure', 'timeout', 'capacity', 'connecting', 'syncing', 'qr','pairing',
-           'ai_completed', 'ai_fallback', 'ai_native','transport_unavailable','inventory_unavailable','channel_unavailable',
+           'ai_completed', 'ai_reserve', 'ai_fallback', 'ai_native','transport_unavailable','inventory_unavailable','channel_unavailable',
            'photo_missing','photo_url_invalid','photo_expired','photo_temporary','photo_rate','photo_invalid',
            'photo_incompatible','photo_upload_failed','photo_storage_full','photo_recovery_exhausted','media_send_unconfirmed'}
 
