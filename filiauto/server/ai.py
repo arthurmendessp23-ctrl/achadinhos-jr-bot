@@ -88,6 +88,17 @@ class AI:
     def niche_hints(self,uid,tid,items,*,niche=''):
         """One optional request per page of ambiguous products. Hints are never commercial evidence."""
         from .scout_niches import CATEGORY_RULES,guidance
+        ref=self.db.collection('tenants').document(tid).collection('settings').document('offerAdvisor')
+        central=ref.get().to_dict() or {}
+        if 'uses' in central:
+            if not items or not central['uses'].get('selection'):return {}
+            self.p.require(uid,tid,'scout',write=True)
+            decisions,_=self.central_advice(uid,tid,ref,central,[
+                (item['product_key'],{'produto':item['name'],'evidência':item.get('nicheEvidence') or {}})
+                for item in items
+            ],niche_guide=guidance(niche))
+            return {item:'outro' for item,value in decisions.items()
+                    if value['decision']=='rejeitar' and value['reason']=='fora_do_nicho'}
         labels=[*CATEGORY_RULES,'incerto']
         guide=guidance(niche)
         settings=self.settings(tid)
@@ -195,7 +206,21 @@ class AI:
             raise ValueError('O provedor não confirmou acesso ao modelo. Confira chave, permissões e disponibilidade.') from None
         return {'status':'model_access_confirmed','provider':settings.provider,'model':settings.model,'generation_tested':False}
 
-    def generate(self,uid,tid,request):
+    def central_advice(self,uid,tid,ref,state,items,**options):
+        from .selection_ai import Advice, AdvisorConfig
+        features=self.p.features(tid)
+        if self.p.profile.name!='development' or not features['features'].get('ai'):
+            return {},{'status':'motor nativo'}
+        self.p.require(uid,tid,'ai',write=True)
+        config=AdvisorConfig(**state['config'])
+        secret=self.p.vault.decrypt(tid+':offerAdvisor',state['encrypted']) if state.get('encrypted') else ''
+        revision=state['revision']
+        def active():
+            return (ref.get().to_dict() or {}).get('revision')==revision and self.p.features(tid)['features'].get('ai',False)
+        return Advice(self.db,ref,config,secret,revision).run(items,authorized=config.allow_paid,
+            active=active,budget_usd=state.get('budget_usd'),limits=features['limits'],**options)
+
+    def generate(self,uid,tid,request,*,preview=False):
         self.p.require(uid,tid,'offers',write=True)
         data=request.product.model_dump()
         preferences=MessagePreferences(self.p)
@@ -204,6 +229,16 @@ class AI:
             return headline+'\n\n'+message if headline and headline not in message else message
         fallback={'mode':'deterministic','headline':' '.join(data['name'].split()[:7]),'message':copy(),
                   'category':'Outros','niche':data.get('niche') or 'Outros','reason':'IA desativada ou não configurada.'}
+        ref=self.db.collection('tenants').document(tid).collection('settings').document('offerAdvisor')
+        central=ref.get().to_dict() or {}
+        if 'uses' in central:
+            if not central['uses'].get('messages'):return fallback
+            results,stats=self.central_advice(uid,tid,ref,central,[('copy',data['name'])],
+                copy_tone=request.tone,task='sample' if preview else 'copy')
+            result=results.get('copy')
+            if not result:return {**fallback,'reason':stats['status']}
+            return {**result,'mode':'ai' if stats.get('calls') else 'ai_cache','message':copy(result['headline'])}
+        if preview:return fallback
         settings=self.settings(tid)
         if not settings.enabled or not self.p.features(tid)['features'].get('ai'):return fallback
         secret,version=self.credential(tid,settings.provider)

@@ -163,6 +163,44 @@ class OfferLabTest(TestCase):
         self.assertEqual(self.call(base,method='GET').status_code,404)
         self.assertEqual(self.call(base+'/providers/groq/discover',{'secret':'fixture'}).status_code,404)
 
+    def test_workspace_ai_persists_both_uses_and_generates_safe_copy(self):
+        base='/workspaces/'+self.ta+'/ai-center/workspace'
+        config={'provider':'groq','model':'example','allow_paid':True,'input_price_million':1,'output_price_million':1}
+        body={'config':config,'secret':'fixture-key','messages':True,'selection':False,'budget_usd':2}
+        self.assertEqual(self.call(base,{**body,'budget_usd':None},'PUT').status_code,400)
+        saved=self.call(base,body,'PUT')
+        self.assertEqual(saved.status_code,200,saved.text)
+        state=self.call(base,method='GET')
+        self.assertNotIn('fixture-key',state.text)
+        self.assertEqual(state.json()['uses'],{'messages':True,'selection':False})
+        self.assertTrue(state.json()['providers']['groq']['configured'])
+        self.assertEqual(self.call(base,body,'PUT').status_code,400)
+        result={'headline':'Confira escorredor de louças','category':'Casa','niche':'Casa'}
+        with patch('server.selection_ai.provider_result',return_value=(result,[120,35])) as provider:
+            self.assertEqual(self.call(base+'/preview',{'authorized':False}).status_code,400)
+            provider.assert_not_called()
+            preview=self.call(base+'/preview',{'authorized':True})
+            self.assertEqual(preview.status_code,200,preview.text)
+            self.assertEqual(preview.json()['mode'],'ai')
+            self.assertIn('76,80',preview.json()['message'])
+            self.assertIn('https://shopee.com.br/product/1/1',preview.json()['message'])
+            self.assertEqual(provider.call_args.args[:3],('groq','example','fixture-key'))
+        paused=self.call(base,{**body,'secret':'','messages':False,'selection':True,
+                               'expected_revision':saved.json()['revision']},'PUT')
+        self.assertEqual(paused.status_code,200,paused.text)
+        self.assertEqual(self.call(base+'/preview',{'authorized':True}).status_code,400)
+        self.assertEqual(self.call(base,method='GET').json()['uses'],{'messages':False,'selection':True})
+        from server.ai import AI
+        with patch('server.selection_ai.provider_result',return_value=(
+                {'decisions':[{'decision':'rejeitar','reason':'fora_do_nicho'}]},[100,30])) as provider:
+            result=AI(self.repo).niche_hints(self.a['localId'],self.ta,
+                [{'name':'Suporte articulado','product_key':'1:2'}],niche='Casa e cozinha')
+            self.assertEqual(result,{'1:2':'outro'})
+            provider.assert_called_once()
+        self.login(self.b)
+        self.assertEqual(self.call(base,method='GET').status_code,404)
+        self.assertEqual(self.call(base,body,'PUT').status_code,404)
+
     def test_selection_minute_day_month_and_cost_caps(self):
         valid={'decisions':[{'decision':'aprovar','reason':'relevante'}]}
         for limits in ({'requests_minute':1},{'requests_day':1},{'requests_month':1}):

@@ -1,3 +1,11 @@
+## Aba dedicada de inteligência artificial
+
+A aba lateral **Inteligência artificial** concentra provedor, modelo, chave, catálogo, dois controles de uso e a prévia de mensagem. A interface tem dois painéis no desktop e uma coluna no celular. O endereço anterior em Configurações continua abrindo a nova tela. **Testar IA** consulta o catálogo, aceita uma chave temporária e exibe os rótulos de tarifa conhecidos. Inferência da prévia usa o modelo salvo, produto fictício e confirmação explícita. Tarifas e orçamento ficam em **Opções avançadas**.
+
+A configuração unificada é cifrada, transacional e revisionada. Geração no editor de ofertas e sugestões no Garimpo respeitam os controles independentes. Avaliação nativa, preços, links e elegibilidade continuam sob controle do Filiauto. Configurações anteriores são reaproveitadas até salvar a aba. O worker local não foi reiniciado e lerá o código novo na próxima inicialização.
+
+O Chrome validou a rota antiga, a nova navegação, as larguras de 360 a 1.536 px e o fluxo da tela com respostas de teste. A regressão de IA passou em 15 testes com emuladores isolados e provedores simulados. Nenhuma chave de cliente foi usada.
+
 ## SmartFlow, landing pública e Central de IA
 
 O SmartFlow fica no Início e nos detalhes da automação. Usa atividade, diagnósticos, previsões do agendador, fila e eventos correlacionados do backend. Consulta um grupo por vez, sob as permissões existentes e sem polling próprio. As novas rodadas registram ofertas preparadas, decisão após validação, notas de diversidade e variações observadas quando comparáveis. Rejeições e falhas de inclusão ficam distintas dos candidatos elegíveis. A validação canônica confere identidade Shopee, link original, confirmação comercial e foto. O catálogo de afiliados não comprova estoque. Registros anteriores podem não conter detalhes de seleção.

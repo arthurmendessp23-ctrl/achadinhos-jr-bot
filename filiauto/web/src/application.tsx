@@ -1,3 +1,4 @@
+import {AICenter} from './ai_center'
 import {SettingsSimple} from './settings_simple'
 import {Dashboard2} from './dashboard_simple'
 import {Brand} from './ui'
@@ -37,16 +38,23 @@ const sections: Record<string, string> = {
   billing:'Minha assinatura',
   support:'Ajuda e suporte',notifications:'Notificações',
   results:'Resultados',
-  home: 'Visão geral', offers: 'Ofertas manuais', composer: 'Nova oferta', integrations: 'Integrações',
+  ai: 'Inteligência artificial', home: 'Visão geral', offers: 'Ofertas manuais', composer: 'Nova oferta', integrations: 'Integrações',
   brand: 'Minha marca', team: 'Minha equipe', security: 'Segurança', admin: 'Administração',
   storage:'Arquivos e limites',scout:'Garimpo',destinations:'Meus grupos',distribution:'Fila de publicação',private_bot:'Atendimento privado e whitelist',automations:'Automações',calendar:'Calendário',templates:'Modelos de arte e mensagem',
 }
+function currentSection(){
+  const params=new URLSearchParams(location.search)
+  const area=params.get('area')
+  if(area==='brand'&&params.get('panel')==='ai')return 'ai'
+  return area||(location.pathname.startsWith('/conta')?'billing':'home')
+}
+
 export default function Application() {
   const demo = location.pathname === '/demo'
   const [account, setAccount] = useState<Account | null>(null)
   const [loading, setLoading] = useState(!demo)
   const [error, setError] = useState('')
-  const [section, setSection] = useState(new URLSearchParams(location.search).get('area')|| (location.pathname.startsWith('/conta')?'billing':'home'))
+  const [section, setSection] = useState(currentSection)
   const [financialAccess,setFinancialAccess]=useState<boolean|null>(null)
   const [checkedAcquisition,setCheckedAcquisition]=useState('')
   const [selected, setSelected] = useState('')
@@ -73,7 +81,7 @@ export default function Application() {
   const welcomeState=welcome?.root===root?welcome.value:null
   const welcomeAnswers=welcomeState?.answers
   const suggestedNiche=welcomeAnswers?.primary==='Outros'?'':welcomeAnswers?.primary||''
-  useEffect(()=>{const back=()=>setSection(new URLSearchParams(location.search).get('area')||(location.pathname.startsWith('/conta')?'billing':'home'));addEventListener('popstate',back);return()=>removeEventListener('popstate',back)},[])
+  useEffect(()=>{const back=()=>setSection(currentSection());addEventListener('popstate',back);return()=>removeEventListener('popstate',back)},[])
 
   async function refresh() {
     const user = await api<Account>('/me')
@@ -120,6 +128,7 @@ export default function Application() {
   const navigate = (key: string) => {
     if(key==='admin'){location.assign('/admin');return}
     const url=new URL(location.href);url.searchParams.set('area',key)
+    if(url.searchParams.get('panel')==='ai')url.searchParams.delete('panel')
     if(key==='automations'){url.searchParams.delete('group');url.searchParams.delete('view')}
     window.history.pushState(null,'',url)
     setFocusResource({module:'',id:''})
@@ -137,6 +146,7 @@ export default function Application() {
   if(workspace?.role==='owner'&&policy?.offers&&(policy.imports||policy.reports))navigation.splice(navigation.indexOf('security'),0,'results')
   if(policy?.offers)navigation.push('studio','favorites')
   if(workspace?.role==='owner'&&policy?.offers&&policy.imports)navigation.push('import_products')
+  if(workspace?.role==='owner'&&policy?.ai)navigation.push('ai')
   navigation.push('preferences')
   const areas=areasFor(navigation,canWrite)
   if(location.pathname==='/admin'&&loading)return <main className="loading" role="status">Carregando administração…</main>
@@ -172,14 +182,15 @@ export default function Application() {
             catch (e) {setError(errorMessage(e))}
           }}>Aceitar convite</button></div>}
         {error && <p role="alert" className="error page-notice">{error}</p>}
-        <div className="page-heading"><div><p className="eyebrow">{section === 'admin' ? 'CONTROLE DA PLATAFORMA' : workspace?.display_name || 'FILIAUTO'}</p>
+        {section!=='ai'&&<div className="page-heading"><div><p className="eyebrow">{section === 'admin' ? 'CONTROLE DA PLATAFORMA' : workspace?.display_name || 'FILIAUTO'}</p>
           <h1>{section === 'home' ? 'Visão geral' : sections[section]}</h1>
           <p className="muted">{section === 'home' ? 'Desempenho da sua operação de afiliados.' : ''}</p></div>
-          {workspace && section==='home' && canWrite && <button className="primary" onClick={() => navigate('composer')}>+ Nova oferta</button>}</div>
+          {workspace && section==='home' && canWrite && <button className="primary" onClick={() => navigate('composer')}>+ Nova oferta</button>}</div>}
+        {section==='ai'&&(workspace?.role==='owner'&&policy?.ai?<AICenter key={workspace.tenant_id} workspace={workspace}/>:<section className="panel"><h1>Inteligência artificial</h1><p>{policy?'Recurso indisponível nesta operação.':'Carregando permissões…'}</p></section>)}
         {section === 'security' && <><p className="muted">Sua conta: {account.email}</p><Security key={workspace?.tenant_id} workspace={workspace} status={platform} refresh={() => refresh().catch(e => setError(errorMessage(e)))}/></>}
         {section === 'admin' && <section className="panel"><h2>Administração global</h2><p>Clientes, planos e configurações da plataforma ficam em um ambiente próprio.</p><a className="primary inline" href="/admin">Abrir administração</a></section>}
         {workspace && section === 'integrations' && <SettingsSimple key={workspace.tenant_id+'integrations'} workspace={workspace} status={platform} refresh={refresh}/>}
-        {workspace && section === 'brand' && <SettingsSimple key={workspace.tenant_id+'settings'} workspace={workspace} status={platform} refresh={refresh} scope="settings" onWelcome={welcomeState?()=>setEditWelcome(true):undefined} initial={['messages','ai'].includes(new URLSearchParams(location.search).get('panel')||'')?new URLSearchParams(location.search).get('panel')!:'brand'}/>}
+        {workspace && section === 'brand' && <SettingsSimple key={workspace.tenant_id+'settings'} workspace={workspace} status={platform} refresh={refresh} scope="settings" onWelcome={welcomeState?()=>setEditWelcome(true):undefined} initial={new URLSearchParams(location.search).get('panel')==='messages'?'messages':'brand'}/>}
         {workspace&&section==='scout'&&policy?.scout&&<ScoutPanel key={workspace.tenant_id} workspace={workspace} suggestedNiche={suggestedNiche} onArt={offer=>{setEditing(offer);setSection('studio')}}/>}
         {workspace&&section==='destinations'&&policy?.destinations&&<GroupsSimple key={workspace.tenant_id} workspace={workspace} suggestedNiche={suggestedNiche}/>}
         {workspace&&section==='private_bot'&&workspace.role==='owner'&&policy?.private_bot&&<PrivateBotPanel key={workspace.tenant_id} workspace={workspace}/>}

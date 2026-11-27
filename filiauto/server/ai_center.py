@@ -12,7 +12,7 @@ import httpx
 from pydantic import Field
 
 from .group_operation import automation_access, mode
-from .models import Command
+from .models import AIRequest, AISettings, Command, Draft
 from .repository import key, now
 from .selection_ai import Advice, AdvisorConfig, PROVIDERS, Provider, cost, discover, free_model, local_allowed
 
@@ -43,6 +43,14 @@ class Sample(Command):
 
 class CatalogueRequest(Command):
     secret: str = Field('', max_length=1024)
+
+
+class WorkspaceAI(Profile):
+    messages: bool = False
+    selection: bool = False
+    expected_revision: str | None = None
+    budget_usd: float | None = Field(None, gt=0, le=10000, allow_inf_nan=False)
+
 
 
 def publication_capacity(group, day):
@@ -127,10 +135,10 @@ def install(app, current_session):
         t=p.db.collection('tenants').document(tid)
         return p,t,t.collection('settings').document('offerAdvisor')
 
-    def selected(p,t,ref,provider):
+    def selected(p,t,ref,provider,tx=None):
         if provider not in PROVIDERS:raise ValueError('Selecione um provedor válido.')
-        item=ref.collection('providers').document(provider).get().to_dict() or {}
-        old=ref.get().to_dict() or {}
+        item=ref.collection('providers').document(provider).get(transaction=tx).to_dict() or {}
+        old=ref.get(transaction=tx).to_dict() or {}
         same=old.get('config',{}).get('provider')==provider
         if not item and same:
             item={k:old[k] for k in ('config','revision') if k in old}
@@ -140,12 +148,94 @@ def install(app, current_session):
         elif same and old.get('encrypted') and not item.get('own_key'):
             secret=p.vault.decrypt(t.id+':offerAdvisor',old['encrypted'])
         elif provider in {'openai','gemini'}:
-            connection=t.collection('connections').document(provider).get().to_dict() or {}
+            connection=t.collection('connections').document(provider).get(transaction=tx).to_dict() or {}
             if connection.get('encrypted'):secret=json.loads(p.vault.decrypt(t.id+':'+provider,connection['encrypted']))['secret']
         return item,secret
 
     def public(item,secret):
         return {k:v for k,v in item.items() if k in {'config','revision','models','billing','checked','sample','catalog_status'}} | {'configured':bool(secret)}
+
+    @app.get(base+'/workspace')
+    def workspace(tid:str,session=Depends(current_session)):
+        p,t,ref=context(session['uid'],tid)
+        current=ref.get().to_dict() or {}
+        legacy=AISettings(**(t.collection('settings').document('ai').get().to_dict() or {}))
+        legacy_provider=legacy.provider if legacy.enabled else None
+        active=current.get('config',{})
+        uses=current.get('uses',{'messages':legacy.enabled,
+                                 'selection':legacy.enabled and legacy.scout_classification or active.get('provider','none')!='none'})
+        providers={provider:public(*selected(p,t,ref,provider)) for provider in PROVIDERS}
+        if legacy_provider and not providers[legacy_provider].get('config'):
+            providers[legacy_provider]['config']=AdvisorConfig(provider=legacy_provider,model=legacy.model,
+                allow_paid=True,requests_day=legacy.daily_requests,tokens_day=legacy.daily_tokens).model_dump()
+        return {'names':LABELS,'providers':providers,'active':active,'revision':current.get('revision'),
+                'uses':uses,'legacy_provider':legacy_provider if 'uses' not in current else None,'budget_usd':current.get('budget_usd')}
+
+    @app.put(base+'/workspace')
+    def save_workspace(tid:str,data:WorkspaceAI,session=Depends(current_session)):
+        uid=session['uid'];p,t,ref=context(uid,tid,True)
+        config=data.config
+        provider=config.provider
+        if provider not in PROVIDERS:raise ValueError('Escolha um provedor.')
+        if not config.model:raise ValueError('Escolha um modelo.')
+        enabled=data.messages or data.selection
+        _,saved_secret=selected(p,t,ref,provider)
+        secret=data.secret.strip() or saved_secret
+        if provider!='ollama' and not secret:raise ValueError('Informe a chave de API.')
+        if not local_allowed(provider,config.model):raise ValueError('Ollama local indisponível.')
+        if enabled and provider!='ollama' and not config.allow_paid:
+            raise ValueError('Autorize o uso da chave antes de ativar a IA.')
+        free=free_model(provider,config.model)
+        if enabled and not free and (data.budget_usd is None or config.input_price_million is None or config.output_price_million is None):
+            raise ValueError('Informe as tarifas e o orçamento mensal em Opções avançadas.')
+        target=ref.collection('providers').document(provider)
+        revision=secrets.token_hex(16)
+        @firestore.transactional
+        def update(tx):
+            p.require(uid,tid,'integrations',owner=True,write=True,tx=tx)
+            p.require(uid,tid,'ai',write=True,tx=tx)
+            current=ref.get(transaction=tx).to_dict() or {}
+            if current.get('revision')!=data.expected_revision:
+                raise ValueError('A configuração mudou. Recarregue a página.')
+            previous=target.get(transaction=tx).to_dict() or {}
+            old_provider=current.get('config',{}).get('provider')
+            old_ref=ref.collection('providers').document(old_provider) if old_provider in PROVIDERS and old_provider!=provider else None
+            old_profile=old_ref.get(transaction=tx).exists if old_ref else False
+            # A chave reutilizada deve vir da mesma versão observada antes da transação.
+            _,original=selected(p,t,ref,provider,tx)
+            if not data.secret.strip() and original!=saved_secret:
+                raise ValueError('A chave mudou. Recarregue a página.')
+            catalog={k:previous[k] for k in ('models','billing','checked','catalog_status') if k in previous and not data.secret.strip()}
+            if enabled and provider=='openrouter' and free and config.model not in catalog.get('models',[]):
+                raise ValueError('Salve a chave com os usos desligados e use Testar IA para confirmar a variante gratuita.')
+            if old_ref and not old_profile and current.get('encrypted'):
+                old_secret=p.vault.decrypt(tid+':offerAdvisor',current['encrypted'])
+                tx.set(old_ref,{'config':current['config'],'revision':secrets.token_hex(16),'own_key':True,
+                                'encrypted':p.vault.encrypt(tid+':ai-center:'+old_provider,old_secret)})
+            saved={**catalog,'config':config.model_dump(),'revision':revision,'own_key':bool(secret)}
+            if secret:saved['encrypted']=p.vault.encrypt(tid+':ai-center:'+provider,secret)
+            tx.set(target,saved)
+            runtime={'config':config.model_dump(),'revision':revision,'uses':{'messages':data.messages,'selection':data.selection},
+                     'strategy':'free' if free else 'balanced','budget_usd':data.budget_usd}
+            if current.get('reserve') and current.get('reserve')!=provider:
+                for field in ('reserve','reserve_revision'):runtime[field]=current.get(field)
+            if secret:runtime['encrypted']=p.vault.encrypt(tid+':offerAdvisor',secret)
+            tx.set(ref,runtime)
+            tx.create(ref.collection('changes').document(),{'provider':provider,'model':config.model,'at':now()})
+            return public(saved,secret)
+        return {'profile':update(p.db.transaction()),'revision':revision}
+
+    @app.post(base+'/workspace/preview')
+    def preview(tid:str,data:Sample,session=Depends(current_session)):
+        from .ai import AI
+        uid=session['uid'];p,_,ref=context(uid,tid,True)
+        if not data.authorized or p.profile.name!='development':
+            raise ValueError('Confirme a prévia com sua conta de teste.')
+        if not (ref.get().to_dict() or {}).get('uses',{}).get('messages'):
+            raise ValueError('Salve a configuração com o uso em mensagens ativado.')
+        p.limit_auth(uid,'ai.connection')
+        return AI(p).generate(uid,tid,AIRequest(product=Draft(name='Escorredor de louças em aço inox',
+            price_cents=7680,url='https://shopee.com.br/product/1/1')),preview=True)
 
     @app.get(base)
     def dashboard(tid:str,budget_usd:float|None=Query(None,gt=0,le=10000),session=Depends(current_session)):
@@ -254,6 +344,7 @@ def install(app, current_session):
             p.require(uid,tid,'integrations',owner=True,write=True,tx=tx)
             p.require(uid,tid,'ai',write=True,tx=tx)
             active=ref.get(transaction=tx).to_dict() or {}
+            if 'uses' in active:raise ValueError('Use a aba Inteligência artificial para alterar a configuração.')
             saved=ref.collection('providers').document(data.provider).get(transaction=tx).to_dict() or {}
             other=ref.collection('providers').document(data.reserve).get(transaction=tx).to_dict() or {} if data.reserve else {}
             if saved.get('revision')!=data.revision or (data.reserve and other.get('revision')!=data.reserve_revision):
@@ -302,7 +393,9 @@ def install(app, current_session):
         def stop(tx):
             p.require(uid,tid,'integrations',owner=True,write=True,tx=tx)
             p.require(uid,tid,'ai',write=True,tx=tx)
-            if (ref.get(transaction=tx).to_dict() or {}).get('revision')!=current.get('revision'):
+            state=ref.get(transaction=tx).to_dict() or {}
+            if 'uses' in state:raise ValueError('Desative as duas tarefas na aba Inteligência artificial.')
+            if state.get('revision')!=current.get('revision'):
                 raise ValueError('A configuração mudou. Atualize a central.')
             if previous.get('provider') in PROVIDERS and current.get('encrypted'):
                 name=previous['provider']

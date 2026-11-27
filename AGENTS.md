@@ -1,7 +1,7 @@
 ## Central de automações Pro
 
 - SmartFlow lê atividade do grupo, diagnósticos, previsão e eventos existentes. Consulte um grupo por vez, sob as permissões do backend. Correlacione a oferta preparada com a tarefa realmente incluída usando a execução e o ID da tarefa. Mantenha contagens do catálogo, candidatos conferidos, preparação, inclusão e fila atual distintas. O Garimpo canônico exige foto, identidade Shopee, link original e confirmação comercial antes de enfileirar.
-- Na Central de IA, **Testar API** consulta o catálogo autenticado, sem geração. Chave temporária de teste não é persistida. Rótulos de preço são informativos e não substituem as guardas de autorização, estratégia, tarifa e orçamento. A landing usa o catálogo comercial publicado e a demo interativa guarda o estado somente no navegador.
+- A aba lateral **Inteligência artificial** é exclusiva do proprietário da operação com acesso de IA. **Testar IA** consulta o catálogo autenticado, sem geração. Chave temporária de teste não é persistida. Rótulos de preço não substituem as guardas de autorização, tarifa e orçamento. A landing usa o catálogo comercial publicado e a demo interativa guarda o estado somente no navegador.
 
 - O Garimpo automático só prepara ofertas com fotografia válida do próprio anúncio. Use `offer_media.py` para validar fontes oficiais e PNG compatível. O despacho revalida a mídia do snapshot, inclusive de filas antigas. Uma falha anterior ao IPC pode adiar a oferta com limite de recuperação. Uma falha após chamar o SDK fica incerta e jamais deve ser repetida automaticamente ou convertida em texto avulso.
 
@@ -82,7 +82,7 @@ O usuário removeu a alternativa Meta da interface e autorizou implementar/testa
 
 ## WhatsApp Web local e Integrações
 
-Configurações → Inteligência artificial usa `ai_center.py` e preserva o runtime legado de `offerAdvisor`. Configuração, orçamento, cache, medições e histórico pertencem à operação. Descoberta e recomendação não geram conteúdo. A amostra exige autorização por execução e usa produtos fictícios. Endpoints compatíveis são configurações HTTPS do administrador. A estratégia gratuita só aplica Ollama local ou variantes `:free` listadas no OpenRouter, com teto zero na rota. Laboratório conserva MFA e credenciais isoladas. A configuração legada de mensagens e nichos tem orçamento próprio.
+A aba **Inteligência artificial** usa `ai_center.py`. A gravação atômica e revisionada publica provedor, chave cifrada e usos independentes `messages` e `selection` em `offerAdvisor`. Antes da primeira gravação, os fluxos legados continuam ativos conforme suas preferências. Geração e seleção compartilham orçamento, cache e backoff por operação. A prévia exige autorização por execução e usa produto fictício. Endpoints compatíveis são HTTPS do administrador. A rota gratuita aplica Ollama local ou variantes `:free` verificadas no OpenRouter com teto zero. Laboratório conserva MFA e credenciais isoladas.
 
 Em diagnóstico, use o mesmo limite de frescor de `observed_status` no painel e na fila. Separe heartbeat do gateway e consulta de inventário. Falha de inventário não confirma desconexão nem permite publicar em um grupo ausente. Se o emulador estiver em falha de heap com snapshot atrasado, preserve os volumes e peça autorização antes de restaurar um ponto antigo.
 

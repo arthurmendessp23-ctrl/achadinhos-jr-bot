@@ -305,6 +305,8 @@ def save_provider(p, uid, ref, scope, config, secret):
     @firestore.transactional
     def update(tx):
         current=ref.get(transaction=tx).to_dict() or {}
+        if scope=='tenant' and 'uses' in current:
+            raise ValueError('Use a aba Inteligência artificial para alterar a configuração.')
         encrypted=current.get('encrypted') if current.get('config',{}).get('provider')==config.provider else None
         if secret and config.provider not in {'none','ollama'}:
             encrypted=p.vault.encrypt(uid,secret.strip())
