@@ -163,6 +163,49 @@ class OfferLabTest(TestCase):
         self.assertEqual(self.call(base,method='GET').status_code,404)
         self.assertEqual(self.call(base+'/providers/groq/discover',{'secret':'fixture'}).status_code,404)
 
+    def test_workspace_ai_automatic_catalogue_budget_and_refresh(self):
+        base='/workspaces/'+self.ta+'/ai-center/workspace'
+        discover='/workspaces/'+self.ta+'/ai-center/providers/openrouter/discover'
+        free,paid='vendor/chat:free','vendor/chat'
+        choices=([free,paid],{free:'free',paid:'paid'},
+                 {free:{'structured':True},paid:{'structured':True,'input_price':.10,'output_price':.30}})
+        config={'provider':'openrouter','model':'','allow_paid':True}
+        body={'config':config,'secret':'fixture-key','messages':True,'selection':True,'budget_usd':0,'automatic':True,'limit_month':7000}
+        with patch('server.ai_center.discover',return_value=choices) as query, patch('server.selection_ai.provider_result') as inference:
+            self.assertIsNone(self.call(base+'/analyze',{**body,'cache_only':True}).json())
+            analysis=self.call(base+'/analyze',body)
+            self.assertEqual(analysis.status_code,200,analysis.text)
+            self.assertEqual(analysis.json()['recommended']['model'],free)
+            self.assertEqual(self.call(base+'/analyze',body).status_code,200)
+            query.assert_called_once()
+            self.assertEqual(self.call(base,{**body,'config':{**config,'model':paid}},'PUT').status_code,400)
+            saved=self.call(base,{**body,'config':{**config,'model':free}},'PUT')
+            self.assertEqual(saved.status_code,200,saved.text)
+            self.assertEqual(saved.json()['profile']['config']['requests_month'],7000)
+            self.assertIsNone(saved.json()['profile']['config']['tokens_month'])
+            self.assertEqual(self.call(base,method='GET').json()['budget_usd'],0)
+            query.return_value=([paid],{paid:'paid'},choices[2])
+            self.assertEqual(self.call(discover,{'fresh_catalogue':True}).json()['models'],[paid])
+            body={**body,'secret':'','expected_revision':saved.json()['revision']}
+            self.assertEqual(self.call(base,{**body,'config':{**config,'model':free}},'PUT').status_code,400)
+            switched=self.call(base,{**body,'budget_usd':1,'config':{**config,'model':paid}},'PUT')
+            self.assertEqual(switched.status_code,200,switched.text)
+            self.assertEqual(switched.json()['profile']['config']['input_price_million'],.10)
+            inference.assert_not_called()
+            self.assertEqual(self.call(base+'/evaluate',{'authorized':False}).status_code,400)
+            inference.assert_not_called()
+            inference.return_value=({'decisions':[
+                {'decision':'aprovar','reason':'relevante'},{'decision':'rejeitar','reason':'fora_do_nicho'},
+                {'decision':'rejeitar','reason':'repetitivo'},{'decision':'incerto','reason':'preço_sem_evidência'},
+            ]},[100,30])
+            benchmark=self.call(base+'/evaluate',{'authorized':True})
+            self.assertEqual(benchmark.status_code,200,benchmark.text)
+            self.assertEqual(benchmark.json()['quality'],4)
+            inference.assert_called_once()
+            self.assertTrue(self.call(base+'/analyze',{**body,'budget_usd':1}).json()['recommended']['tested'])
+        self.login(self.b)
+        self.assertEqual(self.call(base+'/analyze',body).status_code,404)
+
     def test_workspace_ai_persists_both_uses_and_generates_safe_copy(self):
         base='/workspaces/'+self.ta+'/ai-center/workspace'
         config={'provider':'groq','model':'example','allow_paid':True,'input_price_million':1,'output_price_million':1}

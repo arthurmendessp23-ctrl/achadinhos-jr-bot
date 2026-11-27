@@ -62,6 +62,10 @@
 .ai-studio button:disabled { opacity: .55; cursor: default; }
 .ai-studio :is(input,button,select,summary):focus-visible { outline: 2px solid #ddb6ff; outline-offset: 3px; }
 .ai-feedback { margin: 12px 0 0; color: #e6d6f8; overflow-wrap: anywhere; }
+.ai-analysis { border-radius: 12px; border: 1px solid #624187; background: #231a33; padding: 12px; overflow-wrap: anywhere; }
+.ai-analysis p { margin: 6px 0; }
+.ai-analysis details :is(small,a) { display: block; margin-block: 5px; }
+.ai-analysis summary { cursor: pointer; }
 .ai-preview header { display: flex; align-items: flex-start; gap: 12px; border-bottom: 1px solid #453b50; padding-bottom: 16px; }
 .ai-preview h2 { margin: 0; }
 .ai-preview-check { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; border: 1px solid #4be88a; color: #61ef9b; flex-shrink: 0; background: #193126; }

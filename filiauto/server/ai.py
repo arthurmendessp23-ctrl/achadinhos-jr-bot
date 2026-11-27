@@ -211,6 +211,8 @@ class AI:
         features=self.p.features(tid)
         if self.p.profile.name!='development' or not features['features'].get('ai'):
             return {},{'status':'motor nativo'}
+        if state.get('pricing_expires_at') and state['pricing_expires_at']<=now():
+            return {},{'status':'Tarifa precisa ser verificada novamente. O motor nativo continua disponível.'}
         self.p.require(uid,tid,'ai',write=True)
         config=AdvisorConfig(**state['config'])
         secret=self.p.vault.decrypt(tid+':offerAdvisor',state['encrypted']) if state.get('encrypted') else ''

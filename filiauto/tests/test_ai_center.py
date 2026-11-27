@@ -3,8 +3,9 @@ import json
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
+from server.ai_catalog import catalog_metadata, facts, operation_groups, scenarios
 from server.ai_center import projections, publication_capacity, recommend
-from server.selection_ai import AdvisorConfig, discover, endpoint, provider_result, valid_decisions
+from server.selection_ai import AdvisorConfig, discover, endpoint, provider_result, retry_delay, valid_decisions
 
 
 class AiCenterTest(TestCase):
@@ -41,7 +42,7 @@ class AiCenterTest(TestCase):
         self.assertFalse(valid_decisions({'decisions':[{'decision':'aprovar','reason':'inventado'}]},1))
 
     def test_discovery_uses_provider_catalogues_and_only_returns_normalized_ids(self):
-        for provider in ('groq','openai','gemini','ollama','anthropic','mistral','deepseek','openrouter','compatible'):
+        for provider in ('groq','openai','gemini','ollama','anthropic','mistral','deepseek','openrouter','xai','compatible'):
             with self.subTest(provider=provider), patch.dict('os.environ', {
                     'FILIAUTO_OLLAMA_LOCAL':'1','FILIAUTO_AI_COMPATIBLE_URL':'https://example.test/v1'}):
                 client=Mock()
@@ -92,6 +93,7 @@ class AiCenterTest(TestCase):
             'ollama':{'done':True,'message':{'content':content},'prompt_eval_count':30,'eval_count':10},
             **dict.fromkeys(('groq','mistral','deepseek','openrouter','compatible'),completion)
         }
+        responses['xai']=responses['openai']
         for provider,data in responses.items():
             with self.subTest(provider=provider),patch.dict('os.environ',{
                     'FILIAUTO_OLLAMA_LOCAL':'1','FILIAUTO_AI_COMPATIBLE_URL':'https://example.test/v1'}):
@@ -110,4 +112,42 @@ class AiCenterTest(TestCase):
             self.assertEqual(observed,{'requests_day':70,'tokens_minute':1100})
             provider_result('openrouter','fixture:free','test-only','Avalie o produto.',700)
             routing=client.post.call_args.kwargs['json']['provider']
-            self.assertEqual(routing['max_price'],{'prompt':0,'completion':0})
+            self.assertEqual(routing['max_price'],{'prompt':0,'completion':0,'request':0})
+
+    def test_thirty_day_operation_and_measured_usage(self):
+        instant=datetime(2026,11,27,14,tzinfo=timezone.utc)
+        group={'name':'Cozinha','groupConfig':{'automation_configured':True},'operationMode':'automated',
+               'interval_minutes':10,'timezone':'America/Sao_Paulo',
+               'windows':[{'start':'09:00','end':'21:00','weekdays':list(range(7))}]}
+        for count in (1,3,10):
+            with self.subTest(count=count):
+                groups=operation_groups([group]*count+[{**group,'operationMode':'stopped'}],True,instant)
+                self.assertEqual(sum(row['slots_30'] for row in groups),72*30*count)
+                self.assertEqual(groups[-1]['slots_today'],0)
+        night={**group,'timezone':'Asia/Tokyo','interval_minutes':20,
+               'windows':[{'start':'22:00','end':'06:00','weekdays':[5]}]}
+        self.assertEqual(operation_groups([night],True,instant)[0]['slots_today'],0)
+        history=[{'at':instant.replace(day=24+index),'task':'selection','calls':calls,'input':1000*calls,
+                  'output':100*calls,'measured':calls,'cached':4,'items':12} for index,calls in enumerate((1,2,3))]
+        self.assertIsNone(scenarios(history,['copy','selection']))
+        observed=scenarios(history,['selection'])
+        self.assertEqual((observed['economy'],observed['expected'],observed['peak'],observed['next_30_days']),(1,2,3,60))
+        self.assertEqual((observed['tokens_daily'],observed['cached']),(2200,12))
+
+    def test_documented_quota_is_not_account_balance_and_unknown_price_stays_unknown(self):
+        at=datetime(2026,11,27,tzinfo=timezone.utc)
+        groq=facts('groq','openai/gpt-oss-20b',{},at)
+        self.assertEqual((groq['rates']['requests_day'],groq['context']),(1000,131072))
+        self.assertNotIn('remaining',groq)
+        router=catalog_metadata('openrouter','vendor/example',{'pricing':{'prompt':'0.000001','completion':'0.000002','request':'0.01'}})
+        self.assertNotIn('input_price',router)
+        self.assertNotIn('input_price',facts('compatible','unpriced',{},at))
+        self.assertNotIn('input_price',facts('groq','openai/gpt-oss-20b',{},at.replace(year=2027)))
+        self.assertEqual(AdvisorConfig(requests_month=7000).requests_month,7000)
+        xai=catalog_metadata('xai','grok-4.7',{'prompt_text_token_price':12500,
+                                      'completion_text_token_price':25000,'completion_text_token_price_long_context':50000})
+        self.assertEqual((xai['input_price'],xai['output_price']),(1.25,5))
+        throttled=Mock(headers={'x-ratelimit-remaining-requests':'0','x-ratelimit-reset-requests':'2m59.56s'})
+        self.assertEqual(retry_delay(throttled,'groq'),180)
+        throttled.headers['Retry-After']='240'
+        self.assertEqual(retry_delay(throttled,'groq'),240)

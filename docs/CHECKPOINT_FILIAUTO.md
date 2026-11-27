@@ -1,3 +1,11 @@
+## Configuração e cotas automáticas de IA
+
+A aba mantém o layout aprovado. **Analisar minha operação** usa o catálogo autenticado em cache, os grupos ativos, as janelas e fusos e o histórico de uso por tarefa. Há seleção **Automático**, alternativas conectadas, limites informados ou documentados e uma previsão que separa horários de publicações de chamadas de IA. Tarifas e cotas disponíveis são calculadas no backend. O teto de US$ 0 funciona com rota gratuita verificável ou modelo local. O limite mensal manual de 1.000 saiu do fluxo automático. Os ajustes opcionais continuam no painel avançado.
+
+O catálogo atualiza por ação explícita ou ao analisar com cache vencido. A escolha considera disponibilidade, formato, custo, demanda e avaliação autorizada quando disponível. A pesquisa com fontes e escopo dos adaptadores está em [Catálogo e cotas de IA](CATALOGO_IA_FILIAUTO.md). O adaptador de xAI usa descoberta e tarifas de texto. A operação fica no motor nativo durante 429, tarifa expirada ou cota atingida. Métricas são agregadas por tarefa, provedor, modelo e dia. O detalhe preservado é o da última chamada do dia por combinação.
+
+A regressão isolada passou em 24 testes e a rodada final em 11 verificações dirigidas. O Chrome passou a 390 e 1.440 px com respostas HTTP de teste, incluindo **Automático**, 6.480 horários em 30 dias e ajuste opcional de 7.000 chamadas. O emulador descartável teve amostras de 386,5 MiB na prontidão e 491,5 MiB após os testes, com 0,17% de CPU na última leitura. Isso mede a sessão isolada de teste. O worker da operação não foi reiniciado. Nenhuma inferência externa, cobrança ou mensagem foi executada nesta validação.
+
 ## Aba dedicada de inteligência artificial
 
 A aba lateral **Inteligência artificial** concentra provedor, modelo, chave, catálogo, dois controles de uso e a prévia de mensagem. A interface tem dois painéis no desktop e uma coluna no celular. O endereço anterior em Configurações continua abrindo a nova tela. **Testar IA** consulta o catálogo, aceita uma chave temporária e exibe os rótulos de tarifa conhecidos. Inferência da prévia usa o modelo salvo, produto fictício e confirmação explícita. Tarifas e orçamento ficam em **Opções avançadas**.

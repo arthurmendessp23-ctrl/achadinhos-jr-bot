@@ -1,6 +1,6 @@
 """Workspace AI configuration and forecasts. Recommendations never execute inference."""
 from calendar import monthrange
-from datetime import timedelta
+from datetime import date, datetime, time, timedelta, timezone
 import json
 import math
 import secrets
@@ -12,6 +12,7 @@ import httpx
 from pydantic import Field
 
 from .group_operation import automation_access, mode
+from .ai_catalog import CATALOG_TTL, facts, operation_groups, scenarios
 from .models import AIRequest, AISettings, Command, Draft
 from .repository import key, now
 from .selection_ai import Advice, AdvisorConfig, PROVIDERS, Provider, cost, discover, free_model, local_allowed
@@ -19,7 +20,7 @@ from .selection_ai import Advice, AdvisorConfig, PROVIDERS, Provider, cost, disc
 
 LABELS = dict(openai='OpenAI', gemini='Google Gemini', groq='Groq', ollama='Ollama local',
               anthropic='Anthropic Claude', mistral='Mistral', deepseek='DeepSeek',
-              openrouter='OpenRouter', compatible='Endpoint compatível com OpenAI')
+              openrouter='OpenRouter', xai='xAI', compatible='Endpoint compatível com OpenAI')
 STRATEGIES = ('free', 'balanced', 'quality')
 
 
@@ -43,13 +44,18 @@ class Sample(Command):
 
 class CatalogueRequest(Command):
     secret: str = Field('', max_length=1024)
+    fresh_catalogue: bool = False
 
 
 class WorkspaceAI(Profile):
     messages: bool = False
     selection: bool = False
     expected_revision: str | None = None
-    budget_usd: float | None = Field(None, gt=0, le=10000, allow_inf_nan=False)
+    budget_usd: float | None = Field(None, ge=0, le=10000, allow_inf_nan=False)
+    automatic: bool = False
+    limit_day: int | None = Field(None,ge=1,le=1_000_000)
+    limit_month: int | None = Field(None,ge=1,le=31_000_000)
+    cache_only: bool = False
 
 
 
@@ -116,7 +122,7 @@ def recommend(providers, strategy, forecast, monthly, budget):
             continue
         peak=forecast['peak_calls_daily']
         risk=bool((cfg.requests_day and peak is not None and peak>cfg.requests_day) or (calls is not None and
-                  monthly.get('calls',0)+calls*forecast['days_left_utc']>cfg.requests_month) or
+                  cfg.requests_month is not None and monthly.get('calls',0)+calls*forecast['days_left_utc']>cfg.requests_month) or
                   (cfg.tokens_day and daily_in is not None and daily_out is not None and daily_in+daily_out>cfg.tokens_day))
         duration=sample.get('elapsed_ms') or 0
         eligible.append({'provider':name,'model':cfg.model,'revision':item['revision'],'quality':sample['quality'],
@@ -155,6 +161,115 @@ def install(app, current_session):
     def public(item,secret):
         return {k:v for k,v in item.items() if k in {'config','revision','models','billing','checked','sample','catalog_status'}} | {'configured':bool(secret)}
 
+    def catalogue_ref(ref,provider):
+        return ref.collection('catalogues').document(provider)
+
+    def get_catalogue(ref,provider,secret,*,refresh=False):
+        target=catalogue_ref(ref,provider)
+        version=key(provider+':'+secret)
+        saved=target.get().to_dict() or {}
+        if not refresh and saved.get('key_version')==version and saved['checked']>=now()-CATALOG_TTL:
+            return saved
+        if not refresh:return {}
+        if provider!='ollama' and not secret:raise ValueError('Informe a chave para consultar os modelos.')
+        try:
+            models,billing,metadata=discover(provider,secret,with_metadata=True)
+        except httpx.HTTPStatusError as error:
+            code=error.response.status_code
+            if code in {401,403}:raise ValueError('O provedor recusou a chave ou o acesso ao catálogo.') from None
+            if code==429:raise ValueError('O provedor limitou a consulta ao catálogo. Tente mais tarde.') from None
+            raise ValueError('O provedor não retornou a lista de modelos.') from None
+        except (httpx.HTTPError,ValueError,TypeError,KeyError,AttributeError):
+            if saved.get('key_version')==version and saved.get('checked')>=now()-CATALOG_TTL:return saved
+            raise ValueError('Não foi possível consultar o catálogo. Confira a conexão e a chave.') from None
+        value={'key_version':version,'checked':now(),'models':models,'billing':billing,'metadata':metadata}
+        target.set(value)
+        return value
+
+    def model_facts(ref,provider,model,secret, catalogue):
+        data=facts(provider,model,catalogue.get('metadata',{}).get(model,{}),now())
+        scope=key(key(provider+':'+secret)[:24]+':'+model)[:24]
+        observed=(ref.collection('usage').document('provider-'+scope).get().to_dict() or {}) if provider=='groq' else {}
+        if observed and observed['at']>=now()-timedelta(days=1):
+            data['observed']={k:v for k,v in observed['limits'].items() if k in {'requests_day','tokens_minute'} and v>0}
+            data['observed_at']=observed['at']
+        wait=ref.collection('usage').document('429-'+provider+'-'+key(provider+':'+secret)[:24]).get().to_dict() or {}
+        if wait.get('until') and wait['until']>now():data['retry_at']=wait['until']
+        return data
+
+    @app.post(base+'/workspace/analyze')
+    def analyze(tid:str,data:WorkspaceAI,session=Depends(current_session)):
+        uid=session['uid'];p,t,ref=context(uid,tid,True)
+        provider=data.config.provider
+        _,saved_secret=selected(p,t,ref,provider)
+        secret=data.secret.strip() or saved_secret
+        catalogue=get_catalogue(ref,provider,secret)
+        if not catalogue:
+            if data.cache_only:return None
+            p.limit_auth(uid,'ai.connection')
+            catalogue=get_catalogue(ref,provider,secret,refresh=True)
+        instant=now()
+        features=p.features(tid)
+        destinations=[row.to_dict() for row in t.collection('destinations').where(
+            filter=firestore.FieldFilter('status','==','active')).limit(200).stream()]
+        groups=operation_groups(destinations,automation_access(features['features']),instant)
+        enabled=[k for k,on in {'copy':data.messages,'selection':data.selection}.items() if on]
+        measured=[row.to_dict() for row in ref.collection('measurements').where(
+            filter=firestore.FieldFilter('at','>=',instant-timedelta(days=30))).order_by('at',direction='DESCENDING').limit(300).stream()
+            if row.get('at').date()<instant.date()]
+        consumption=scenarios(measured,enabled)
+        options=[]
+        for name in PROVIDERS:
+            profile,key_value=selected(p,t,ref,name)
+            if name==provider and data.secret.strip() and data.secret.strip()!=key_value:profile={}
+            account=catalogue if name==provider else get_catalogue(ref,name,key_value) if key_value or name=='ollama' else {}
+            metadata=account.get('metadata',{})
+            sample=profile.get('evaluation') or profile.get('sample') or {}
+            for model in account.get('models',[]):
+                info=facts(name,model,metadata.get(model,{}),instant)
+                if info.get('retired'):continue
+                free=free_model(name,model)
+                rates=info.get('rates',{})
+                valid=info.get('structured') is True or name=='ollama'
+                recent_sample=sample.get('checked') and sample['checked']>=instant-timedelta(days=30)
+                qualified=bool(recent_sample and sample.get('quality')==sample.get('size',2)
+                               and profile.get('config',{}).get('model')==model)
+                if not valid and not qualified:continue
+                if not free and (not data.budget_usd or not data.config.allow_paid or None in (info.get('input_price'),info.get('output_price'))):
+                    continue
+                calls=consumption['peak'] if consumption else None
+                tokens=consumption['tokens_daily'] if consumption else None
+                risk=(calls is not None and rates.get('requests_day') is not None and calls>rates['requests_day']
+                      or tokens is not None and rates.get('tokens_day') is not None and tokens>rates['tokens_day'])
+                measured_model=[row for row in measured if (row.get('provider'),row.get('model'))==(name,model)]
+                measured_cost=None
+                if free:measured_cost=0 if name!='ollama' else None
+                elif measured_model:
+                    own=scenarios(measured_model,enabled)
+                    if own and own['tokens_daily'] is not None:
+                        measured_cost=round(30*(own['input_daily']*info['input_price']+own['output_daily']*info['output_price'])/1e6,4)
+                if not free and measured_cost is not None and measured_cost>data.budget_usd:risk=True
+                options.append({'provider':name,'model':model,'free':free,'risk':bool(risk),'tested':qualified,
+                                'cost_30':measured_cost,'latency_ms':sample.get('elapsed_ms') if qualified else None,
+                                'input_price':info.get('input_price'),'output_price':info.get('output_price')})
+        options.sort(key=lambda row:(row['risk'],not row['free'],not row['tested'],row['latency_ms'] or 1_000_000,
+                                      row['cost_30'] if row['cost_30'] is not None else
+                                      (row['input_price'] or 0)+(row['output_price'] or 0),row['model']))
+        model=data.config.model
+        best=next((row for row in options if row['provider']==provider and (not model or row['model']==model)),None)
+        if not model and best:model=best['model']
+        details=model_facts(ref,provider,model,secret,catalogue) if model in catalogue.get('models',[]) else {}
+        alternatives={}
+        for row in options:
+            if row!=best:alternatives.setdefault(row['provider'],row)
+        return {'models':catalogue['models'],'billing':catalogue['billing'],'checked':catalogue['checked'],
+                'groups':groups,'active_groups':sum(g['active'] for g in groups),
+                'paused_groups':sum(g['automatic'] and not g['active'] for g in groups),
+                'slots_30':sum(g['slots_30'] for g in groups),'consumption':consumption,'facts':details,
+                'recommended':best,'alternatives':list(alternatives.values())[:4],
+                'selected_available':model in catalogue['models'],
+                'note':'Capacidade de publicação não representa chamadas de IA.'}
+
     @app.get(base+'/workspace')
     def workspace(tid:str,session=Depends(current_session)):
         p,t,ref=context(session['uid'],tid)
@@ -169,7 +284,8 @@ def install(app, current_session):
             providers[legacy_provider]['config']=AdvisorConfig(provider=legacy_provider,model=legacy.model,
                 allow_paid=True,requests_day=legacy.daily_requests,tokens_day=legacy.daily_tokens).model_dump()
         return {'names':LABELS,'providers':providers,'active':active,'revision':current.get('revision'),
-                'uses':uses,'legacy_provider':legacy_provider if 'uses' not in current else None,'budget_usd':current.get('budget_usd')}
+                'uses':uses,'legacy_provider':legacy_provider if 'uses' not in current else None,'budget_usd':current.get('budget_usd'),
+                'limit_day':current.get('limit_day'),'limit_month':current.get('limit_month'),'automatic':bool(current.get('automatic'))}
 
     @app.put(base+'/workspace')
     def save_workspace(tid:str,data:WorkspaceAI,session=Depends(current_session)):
@@ -186,8 +302,34 @@ def install(app, current_session):
         if enabled and provider!='ollama' and not config.allow_paid:
             raise ValueError('Autorize o uso da chave antes de ativar a IA.')
         free=free_model(provider,config.model)
-        if enabled and not free and (data.budget_usd is None or config.input_price_million is None or config.output_price_million is None):
-            raise ValueError('Informe as tarifas e o orçamento mensal em Opções avançadas.')
+        verified={}
+        effective_budget=data.budget_usd
+        if data.automatic:
+            if enabled:
+                verified=get_catalogue(ref,provider,secret)
+                if not verified:
+                    raise ValueError('Analise sua operação para atualizar o catálogo antes de ativar.')
+                if config.model not in verified['models']:
+                    raise ValueError('O modelo não está no catálogo desta conexão. Escolha outro e refaça a análise.')
+            info=model_facts(ref,provider,config.model,secret,verified)
+            if enabled and (info.get('retired') or info.get('structured') is False):
+                raise ValueError('O modelo está descontinuado ou não oferece o formato necessário.')
+            limits=info.get('observed',{}).copy()
+            if provider=='openrouter' and free:
+                limits.update(info.get('rates',{}))
+                if not limits.get('requests_day'):raise ValueError('As cotas gratuitas documentadas precisam ser atualizadas.')
+            day=limits.get('requests_day')
+            if data.limit_day:limits['requests_day']=min(day,data.limit_day) if day is not None else data.limit_day
+            # A previsão informa a escolha. Ela não vira um bloqueio operacional mensal.
+            config=config.model_copy(update={
+                'requests_month':data.limit_month,'tokens_month':None,'tokens_run':max(1000,min(24000, int(info.get('context') or 24000))),
+                'requests_day':limits.get('requests_day'),'requests_minute':limits.get('requests_minute'),
+                'tokens_day':limits.get('tokens_day'),'tokens_minute':limits.get('tokens_minute'),
+                'input_price_million':info.get('input_price'),'output_price_million':info.get('output_price'),
+            })
+            effective_budget=data.budget_usd or 0
+        if enabled and not free and (not effective_budget or config.input_price_million is None or config.output_price_million is None):
+            raise ValueError('Este modelo pode cobrar. Use uma opção gratuita ou autorize um teto positivo com tarifa verificada.')
         target=ref.collection('providers').document(provider)
         revision=secrets.token_hex(16)
         @firestore.transactional
@@ -206,6 +348,7 @@ def install(app, current_session):
             if not data.secret.strip() and original!=saved_secret:
                 raise ValueError('A chave mudou. Recarregue a página.')
             catalog={k:previous[k] for k in ('models','billing','checked','catalog_status') if k in previous and not data.secret.strip()}
+            if verified:catalog={k:verified[k] for k in ('models','billing','checked')}|{'catalog_status':'listed'}
             if enabled and provider=='openrouter' and free and config.model not in catalog.get('models',[]):
                 raise ValueError('Salve a chave com os usos desligados e use Testar IA para confirmar a variante gratuita.')
             if old_ref and not old_profile and current.get('encrypted'):
@@ -216,14 +359,19 @@ def install(app, current_session):
             if secret:saved['encrypted']=p.vault.encrypt(tid+':ai-center:'+provider,secret)
             tx.set(target,saved)
             runtime={'config':config.model_dump(),'revision':revision,'uses':{'messages':data.messages,'selection':data.selection},
-                     'strategy':'free' if free else 'balanced','budget_usd':data.budget_usd}
-            if current.get('reserve') and current.get('reserve')!=provider:
+                     'strategy':'free' if free else 'balanced','budget_usd':effective_budget}
+            if data.automatic:
+                runtime.update(automatic=True,limit_day=data.limit_day,limit_month=data.limit_month)
+                if not free and enabled:
+                    runtime['pricing_expires_at']=verified['checked']+timedelta(days=7) if not info.get('verified') else datetime.combine(
+                        date.fromisoformat(info['verified'])+timedelta(days=31),time.min,timezone.utc)
+            if not data.automatic and current.get('reserve') and current.get('reserve')!=provider:
                 for field in ('reserve','reserve_revision'):runtime[field]=current.get(field)
             if secret:runtime['encrypted']=p.vault.encrypt(tid+':offerAdvisor',secret)
             tx.set(ref,runtime)
             tx.create(ref.collection('changes').document(),{'provider':provider,'model':config.model,'at':now()})
             return public(saved,secret)
-        return {'profile':update(p.db.transaction()),'revision':revision}
+        return {'profile':update(p.db.transaction()),'revision':revision,'budget_usd':effective_budget}
 
     @app.post(base+'/workspace/preview')
     def preview(tid:str,data:Sample,session=Depends(current_session)):
@@ -236,6 +384,35 @@ def install(app, current_session):
         p.limit_auth(uid,'ai.connection')
         return AI(p).generate(uid,tid,AIRequest(product=Draft(name='Escorredor de louças em aço inox',
             price_cents=7680,url='https://shopee.com.br/product/1/1')),preview=True)
+
+    @app.post(base+'/workspace/evaluate')
+    def evaluate(tid:str,data:Sample,session=Depends(current_session)):
+        from .ai import AI
+        uid=session['uid'];p,_,ref=context(uid,tid,True)
+        active=ref.get().to_dict() or {}
+        if not data.authorized or not active.get('automatic') or not active.get('uses',{}).get('selection'):
+            raise ValueError('Salve a seleção de nichos e autorize a avaliação com produtos fictícios.')
+        p.limit_auth(uid,'ai.connection')
+        fixtures=[
+            ('relevante',{'produto':'Escorredor de louças em inox','variedade':95},'aprovar','relevante'),
+            ('beleza',{'produto':'Panela para depilação com cera','finalidade':'depilação'},'rejeitar','fora_do_nicho'),
+            ('similar',{'produto':'Chaleira elétrica 1,7 L','já_publicado':'Chaleira elétrica 1,7 L de inox','variedade':10},'rejeitar','repetitivo'),
+            ('sem_evidência',{'produto':'Frigideira antiaderente','preço':None,'equivalência':None},'incerto','preço_sem_evidência'),
+        ]
+        result,stats=AI(p).central_advice(uid,tid,ref,active,[(label,item) for label,item,_,_ in fixtures],
+            niche_guide='Nicho Casa e cozinha. Rejeite outra finalidade e repetição próxima. '
+                        'Se falta o preço, indique incerteza por preço sem evidência.',task='sample')
+        score=sum(result.get(label)=={'decision':decision,'reason':reason} for label,_,decision,reason in fixtures)
+        tested={'quality':score,'size':len(fixtures),'checked':now(),'elapsed_ms':stats.get('elapsed_ms'),
+                'status':stats['status'],'completed':len(result)}
+        target=ref.collection('providers').document(active['config']['provider'])
+        if result and stats['calls']:
+            @firestore.transactional
+            def store(tx):
+                current=target.get(transaction=tx).to_dict() or {}
+                if current.get('revision')==active['revision']:tx.update(target,{'evaluation':tested})
+            store(p.db.transaction())
+        return tested
 
     @app.get(base)
     def dashboard(tid:str,budget_usd:float|None=Query(None,gt=0,le=10000),session=Depends(current_session)):
@@ -290,6 +467,9 @@ def install(app, current_session):
         temporary=data.secret.strip()
         secret=temporary or secret
         if provider!='ollama' and not secret:raise ValueError('Cadastre a chave antes de consultar os modelos.')
+        if data.fresh_catalogue:
+            catalogue=get_catalogue(ref,provider,secret,refresh=True)
+            return {k:catalogue[k] for k in ('models','billing')}
         try:models,billing=discover(provider,secret,with_billing=True)
         except httpx.HTTPStatusError as error:
             code=error.response.status_code
