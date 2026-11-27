@@ -29,6 +29,25 @@ class Suggestion(Command):
     niche:Literal['Casa','Eletrônicos','Moda','Beleza','Esporte','Outros']
 
 
+class StyledSuggestion(Command):
+    headline: str = Field(min_length=2,max_length=90)
+    detail: str = Field(max_length=100)
+
+
+def safe_styled_suggestion(value,name):
+    result=StyledSuggestion.model_validate(value).model_dump()
+    source=normalized(name).split()
+    for field in ('headline','detail'):
+        part=result[field].strip()
+        words=normalized(part).split()
+        if part and (not re.fullmatch(r"[^\W_]+(?:[ .,+/-]+[^\W_]+)*",part)
+                     or re.search(r'r\$|%|\d+[.,]\d{2}\b|\b(?:cupom|desconto|frete|gratis|garantia|estoque|promocao)\b',normalized(part))
+                     or not words or not any(source[i:i+len(words)]==words for i in range(len(source)))):
+            raise ValueError('O texto contém informações não confirmadas.')
+        result[field]=part
+    return result
+
+
 def safe_suggestion(value,name):
     result=Suggestion.model_validate(value).model_dump()
     headline=normalized(result['headline'])
@@ -238,6 +257,18 @@ class AI:
                 and re.fullmatch(r"[^\W\d_]+(?:[ -][^\W\d_]+)*",title)):
             return None
         return title,state['revision']
+
+    def styled_copy(self,uid,tid,offer,style,*,preview=False):
+        ref=self.db.collection('tenants').document(tid).collection('settings').document('offerAdvisor')
+        state=ref.get().to_dict() or {}
+        if not state.get('uses',{}).get('messages'):
+            return None,state.get('revision'),{'status':'Uso em mensagens desativado.'}
+        try:
+            results,stats=self.central_advice(uid,tid,ref,state,[('style',offer['name'])],
+                copy_tone='estilo_'+style,task='sample' if preview else 'copy')
+        except (ValueError,AccessDenied):
+            return None,state.get('revision'),{'status':'Modelo indisponível para esta operação.'}
+        return results.get('style'),state.get('revision'),stats
 
     def generate(self,uid,tid,request,*,preview=False):
         self.p.require(uid,tid,'offers',write=True)

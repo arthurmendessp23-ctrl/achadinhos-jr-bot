@@ -811,9 +811,20 @@ class Distribution:
         jid=key(json_key(*identity))[:32]
         ref=self.db.collection('distributionJobs').document(jid)
         suggested=None
+        styled_copy=None
         if require_photo and workflow=='automated' and offer.get('source')=='shopee' and not ref.get().exists:
             from .ai import AI
-            suggested=AI(self.p).automatic_title(uid,tid,offer)
+            from .message_preferences import MessagePreferences
+            preferences=MessagePreferences(self.p)
+            standard=models.Destination(name='Padrão').message_template
+            legacy=dest.get('message_template')
+            _,style=preferences.resolve(tid,group=did,legacy_body=legacy if legacy!=standard else None)
+            explicit_template=preferences.enabled(tid) and (dest.get('automationMessageTemplate') or dest.get('message_template_id'))
+            if style and not explicit_template:
+                copy,revision,_=AI(self.p).styled_copy(uid,tid,offer,style)
+                if copy:styled_copy=(style,copy,revision)
+            elif not style and not explicit_template:
+                suggested=AI(self.p).automatic_title(uid,tid,offer)
         @firestore.transactional
         def create(tx):
             self.tenant(uid,tid,True,tx=tx)
@@ -837,18 +848,23 @@ class Distribution:
             if usage.get('requests',0)>=self.p.features(tid,tx)['limits'].get('distribution_requests_day',1000):raise ValueError('Limite diário de tarefas atingido.')
             from .templates import Templates
             message_name=None
-            if suggested:
+            active_copy=None
+            if suggested or styled_copy:
                 advisor=tenant.collection('settings').document('offerAdvisor').get(transaction=tx).to_dict() or {}
-                if advisor.get('revision')==suggested[1] and self.p.features(tid,tx)['features'].get('ai'):
-                    message_name=suggested[0]
-            snapshot=Templates(self.op).presentation(uid,tid,canonical,current,tx,group=did,message_name=message_name)
-            if message_name:snapshot['messageProductName']=message_name
+                if self.p.features(tid,tx)['features'].get('ai') and advisor.get('uses',{}).get('messages'):
+                    if suggested and advisor.get('revision')==suggested[1]:message_name=suggested[0]
+                    if styled_copy and advisor.get('revision')==styled_copy[2]:active_copy=styled_copy
+            snapshot=Templates(self.op).presentation(uid,tid,canonical,current,tx,group=did,
+                message_name=message_name,styled_copy=active_copy)
             automation_template=current.get('automationMessageTemplate') if workflow=='automated' else None
             if automation_template and self.p.features(tid,tx)['features'].get('custom_messages'):
                 from .templates import render_message
-                snapshot['message']=render_message(automation_template,{**snapshot,'name':message_name or snapshot['name']})
+                snapshot.pop('messageProductName',None)
+                snapshot['message']=render_message(automation_template,canonical)
             explicit=not automation_id and canonical.get('message') and not canonical.get('messageGenerated')
-            if explicit:snapshot['message']=canonical['message']
+            if explicit:
+                snapshot.pop('messageProductName',None)
+                snapshot['message']=canonical['message']
             for mid in {snapshot.get('photo_asset'),snapshot.get('logo_asset')}-{None}:
                 meta=tenant.collection('media').document(mid).get(transaction=tx).to_dict()
                 if not meta or meta.get('state','active')!='active':raise ValueError('Mídia indisponível.')

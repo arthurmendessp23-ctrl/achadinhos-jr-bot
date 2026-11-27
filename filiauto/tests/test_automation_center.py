@@ -167,6 +167,12 @@ class AutomationCenterTest(TestCase):
             self.assertTrue(all(distribution.job(uid,tid,job['id'])['state']=='simulated' for job in night_jobs))
 
     def test_empty_queue_search_resumes_past_five_pages_and_publishes(self):
+        self.assert_progressive_automation(styled=False)
+
+    def test_styles_are_applied_to_new_automatic_offers_without_niche_ai(self):
+        self.assert_progressive_automation(styled=True)
+
+    def assert_progressive_automation(self,*,styled):
         self.pro()
         uid,tid=self.a['localId'],self.ta
         tenant=self.repo.db.collection('tenants').document(tid)
@@ -184,7 +190,10 @@ class AutomationCenterTest(TestCase):
         pages=[]
         item=node(606,productName='Panela de inox com tampa para cozinha panela resistente')
         ai=tenant.collection('settings').document('offerAdvisor')
-        ai.set({'revision':uuid4().hex,'uses':{'messages':True,'selection':False,'automatic_messages':True},
+        if styled:
+            response=self.call('/workspaces/'+tid+'/message-styles',{'style':'spontaneous','revision':0},'PUT')
+            self.assertEqual(response.status_code,200,response.text)
+        ai.set({'revision':uuid4().hex,'uses':{'messages':True,'selection':False,'automatic_messages':not styled},
                 'config':{'provider':'groq','model':'fixture','allow_paid':True,
                           'input_price_million':1,'output_price_million':1},
                 'encrypted':self.repo.vault.encrypt(tid+':offerAdvisor','fixture'),'budget_usd':1})
@@ -212,8 +221,9 @@ class AutomationCenterTest(TestCase):
                 stack.enter_context(patch('server.'+module+'.now',side_effect=lambda:clock))
             stack.enter_context(patch('server.shopee.search',side_effect=search))
             stack.enter_context(patch.object(self.operations,'lookup',side_effect=lookup))
-            provider=stack.enter_context(patch('server.selection_ai.provider_result',return_value=(
-                {'headline':'Panela de inox com tampa','category':'Casa','niche':'Casa'},[100,35])))
+            result={'headline':'Panela de inox com tampa',
+                    **({'detail':'para cozinha'} if styled else {'category':'Casa','niche':'Casa'})}
+            provider=stack.enter_context(patch('server.selection_ai.provider_result',return_value=(result,[100,35])))
             self.assertTrue(Automations(self.operations).tick(tenant_id=tid))
             state=schedule.get().to_dict()
             self.assertEqual(state['phase'],'searching')
@@ -245,6 +255,10 @@ class AutomationCenterTest(TestCase):
             self.assertIn('Panela de inox com tampa',sent[0]['message'])
             self.assertNotIn(item['productName'],sent[0]['message'])
             self.assertIn(item['offerLink'],sent[0]['message'])
+            if styled:
+                self.assertIn('E o preço?',sent[0]['message'])
+                self.assertIn('para cozinha',sent[0]['message'])
+                self.assertIn('Publicidade.',sent[0]['message'])
             provider.assert_called_once()
             events=self.call(root+'/operational-logs?group='+did,method='GET').json()['items']
             chain={event['code']:event for event in events if event.get('correlation')==sent[0]['correlation']}

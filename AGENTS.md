@@ -1,5 +1,7 @@
 ## Central de automações Pro
 
+- Os estilos prontos usam `message_styles.py` e revisões de estilo independentes dos modelos Pro em `messagePreferences`. Desperta interesse é prévia recomendada até salvar. Modelo explícito do grupo tem prioridade, seguido do estilo do grupo e do estilo da operação. Sem estilo vigente, aplique o texto Pro salvo ou o padrão nativo. Preserve mensagens editadas e snapshots preparados. A geração automática estilizada só depende do uso de IA em mensagens e das guardas BYOK. O backend monta preço e URL a partir da oferta. As chamadas da prévia local nunca passam pelo provedor. **Testar com minha IA** exige autorização explícita e respeita o orçamento existente.
+
 - Quando o proprietário habilitar o resumo de títulos automáticos, use a IA somente após a confirmação do anúncio Shopee. O título resumido fica no snapshot como texto de apresentação, preservando o nome canônico, os dados comerciais, o orçamento de IA e o fallback. Revalide a revisão ao enfileirar e não reescreva tarefas existentes.
 
 - SmartFlow lê atividade do grupo, diagnósticos, previsão e eventos existentes. Consulte um grupo por vez, sob as permissões do backend. Correlacione a oferta preparada com a tarefa realmente incluída usando a execução e o ID da tarefa. Mantenha contagens do catálogo, candidatos conferidos, preparação, inclusão e fila atual distintas. O Garimpo canônico exige foto, identidade Shopee, link original e confirmação comercial antes de enfileirar.

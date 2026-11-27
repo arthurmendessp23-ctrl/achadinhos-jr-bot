@@ -112,7 +112,7 @@ class Templates:
         if not link:return {}
         value=tenant.collection('niches').document(link['id']).get(transaction=tx).to_dict() or {}
         return value if value.get('active') else {}
-    def presentation(self,uid,tid,offer,destination,tx=None,*,group='',message_name=None):
+    def presentation(self,uid,tid,offer,destination,tx=None,*,group='',message_name=None,styled_copy=None):
         snapshot={**offer};defaults=self.niche_defaults(uid,tid,offer.get('niche',''),tx)
         aid=destination.get('art_template_id') or (defaults.get('art_template_id') if not offer.get('art_template_id') else None)
         mid=destination.get('message_template_id') or (defaults.get('message_template_id') if not offer.get('message_template_id') else None)
@@ -131,9 +131,9 @@ class Templates:
         # Destination's basic variables are a subset of the full message library.
         standard = models.Destination(name='Padrão').message_template
         from .message_preferences import MessagePreferences
-        message_offer={**snapshot,'name':message_name} if message_name else snapshot
-        snapshot['message']=MessagePreferences(self.p).render(tid,message_offer,tx,group=group,
-            legacy_body=body if mid or body!=standard else None)
+        snapshot['message'], display_name=MessagePreferences(self.p).format(tid,snapshot,tx,group=group,
+            legacy_body=body if mid or body!=standard else None,message_name=message_name,styled_copy=styled_copy)
+        if display_name!=snapshot['name']:snapshot['messageProductName']=display_name
         return snapshot
     def apply(self,uid,tid,oid,aid=None,mid=None,use_niche=False):
         offer=self.op.draft(uid,tid,oid,write=True)

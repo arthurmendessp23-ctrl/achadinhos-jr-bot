@@ -4,6 +4,7 @@ import './message_preferences.css'
 
 type Preference = {enabled:boolean;body:string|null;revision:number;default:string;inherited:string|null}
 type Group = {id:string;name:string;groupConfig?:{image?:boolean}}
+type GroupStyle = {style:string|null;revision:number;options:{id:string;name:string}[]}
 const variables = [
  ['nome','Nome do produto'],['descricao','Descrição'],['preco','Preço atual'],
  ['preco_original','Preço original'],['desconto','Desconto'],['link','Link de afiliado'],
@@ -20,6 +21,37 @@ export function WhatsAppText({message}:{message:string}){
    }
    return <span key={index}>{part}</span>
  })}</div>
+}
+
+function GroupMessageStyle({endpoint}:{endpoint:string}){
+ const [state,setState]=useState<GroupStyle|null>(null),[style,setStyle]=useState('')
+ const [notice,setNotice]=useState(''),[busy,setBusy]=useState(false)
+ useEffect(()=>{
+  const controller=new AbortController()
+  api<GroupStyle>(endpoint,'GET',undefined,controller.signal).then(value=>{
+   if(!controller.signal.aborted){setState(value);setStyle(value.style||'')}
+  }).catch(error=>{if(!controller.signal.aborted)setNotice(errorMessage(error))})
+  return()=>controller.abort()
+ },[endpoint])
+ async function save(){
+  if(!state)return
+  setBusy(true);setNotice('')
+  try{
+   const saved=await api<Pick<GroupStyle,'style'|'revision'>>(endpoint,'PUT',{style:style||null,revision:state.revision})
+   setState({...state,...saved});setNotice('Estilo salvo para este grupo.')
+  }catch(error){setNotice(errorMessage(error))}
+  finally{setBusy(false)}
+ }
+ return <div className="message-group-style">
+  {state&&<><label>Estilo das mensagens deste grupo
+   <select value={style} disabled={busy} onChange={event=>setStyle(event.target.value)}>
+    <option value="">Herdar da operação</option>
+    {state.options.map(option=><option key={option.id} value={option.id}>{option.name}</option>)}
+   </select></label>
+   <button type="button" className="secondary" disabled={busy||style===(state.style||'')} onClick={()=>void save()}>Salvar estilo do grupo</button>
+   <small>Um modelo próprio salvo neste grupo tem prioridade sobre o estilo.</small></>}
+  {notice&&<small role="status">{notice}</small>}
+ </div>
 }
 
 export function MessagePreferences({workspace,preset}:{workspace:Workspace;preset?:string}){
@@ -82,7 +114,7 @@ export function MessagePreferences({workspace,preset}:{workspace:Workspace;prese
   finally{setBusy(false)}
  }
  if(!settings)return <section className="panel" role="status">{notice||'Carregando modelo…'}</section>
- if(!settings.enabled)return <section className="panel"><h2>Modelo de mensagem <span className="tag">Pro</span></h2><p>Suas ofertas usam o modelo padrão do Filiauto. O Pro permite salvar seu próprio modelo e personalizar cada grupo.</p><a className="primary inline" href="/conta/assinatura">Ver opções do Pro</a></section>
+ if(!settings.enabled)return <section className="panel"><h2>Modelo de mensagem <span className="tag">Pro</span></h2><p>Você pode usar os estilos prontos na aba Inteligência artificial. O Pro permite editar e salvar seu próprio texto.</p><a className="primary inline" href="/conta/assinatura">Ver opções do Pro</a></section>
  const selected=groups.find(item=>item.id===group)
  return <section className="message-settings panel">
    <div className="section-heading"><h2>Modelo de mensagem</h2><span className="tag">Pro</span></div>
@@ -90,6 +122,7 @@ export function MessagePreferences({workspace,preset}:{workspace:Workspace;prese
     const id=event.target.value
     setGroup(id);setPhoto(id?Boolean(groups.find(item=>item.id===id)?.groupConfig?.image):true)
    }}><option value="">Padrão da operação</option>{groups.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+   {group&&<GroupMessageStyle key={group} endpoint={root+'/message-styles?'+new URLSearchParams({group})}/>}
    <div className="message-layout">
     <form onSubmit={event=>{event.preventDefault();void save()}}>
      <p>Insira variáveis na posição do cursor.</p>

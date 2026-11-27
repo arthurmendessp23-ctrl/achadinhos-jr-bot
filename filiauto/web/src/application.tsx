@@ -146,7 +146,7 @@ export default function Application() {
   if(workspace?.role==='owner'&&policy?.offers&&(policy.imports||policy.reports))navigation.splice(navigation.indexOf('security'),0,'results')
   if(policy?.offers)navigation.push('studio','favorites')
   if(workspace?.role==='owner'&&policy?.offers&&policy.imports)navigation.push('import_products')
-  if(workspace?.role==='owner'&&policy?.ai)navigation.push('ai')
+  if(workspace?.role==='owner'&&policy?.offers)navigation.push('ai')
   navigation.push('preferences')
   const areas=areasFor(navigation,canWrite)
   if(location.pathname==='/admin'&&loading)return <main className="loading" role="status">Carregando administração…</main>
@@ -186,7 +186,7 @@ export default function Application() {
           <h1>{section === 'home' ? 'Visão geral' : sections[section]}</h1>
           <p className="muted">{section === 'home' ? 'Desempenho da sua operação de afiliados.' : ''}</p></div>
           {workspace && section==='home' && canWrite && <button className="primary" onClick={() => navigate('composer')}>+ Nova oferta</button>}</div>}
-        {section==='ai'&&(workspace?.role==='owner'&&policy?.ai?<AICenter key={workspace.tenant_id} workspace={workspace}/>:<section className="panel"><h1>Inteligência artificial</h1><p>{policy?'Recurso indisponível nesta operação.':'Carregando permissões…'}</p></section>)}
+        {section==='ai'&&(workspace?.role==='owner'&&policy?.offers?<AICenter key={workspace.tenant_id} workspace={workspace} canUseAI={Boolean(policy.ai)}/>:<section className="panel"><h1>Inteligência artificial</h1><p>{policy?'Recurso indisponível nesta operação.':'Carregando permissões…'}</p></section>)}
         {section === 'security' && <><p className="muted">Sua conta: {account.email}</p><Security key={workspace?.tenant_id} workspace={workspace} status={platform} refresh={() => refresh().catch(e => setError(errorMessage(e)))}/></>}
         {section === 'admin' && <section className="panel"><h2>Administração global</h2><p>Clientes, planos e configurações da plataforma ficam em um ambiente próprio.</p><a className="primary inline" href="/admin">Abrir administração</a></section>}
         {workspace && section === 'integrations' && <SettingsSimple key={workspace.tenant_id+'integrations'} workspace={workspace} status={platform} refresh={refresh}/>}

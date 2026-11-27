@@ -1,3 +1,13 @@
+## Estilos de mensagem na Central de IA
+
+A Central apresenta cinco estilos prontos, com prévia imediata do fone ilustrativo e **Desperta interesse** recomendado até o primeiro salvamento. O estilo é revisionado por operação ou grupo, separado do texto Pro existente. **Personalizar sem IA** abre o editor de Configurações. **Testar com minha IA** usa um produto fictício sob autorização explícita e as cotas existentes.
+
+Novos snapshots automáticos recebem o estilo efetivo sem depender da IA de nichos. A IA pode escolher trechos comprovados do título. Sem resposta válida, o motor nativo compõe a mensagem. Preço, foto e URL de afiliado continuam vindo da oferta validada. Mensagens individuais salvas e tarefas existentes mantêm seu conteúdo.
+
+Build TypeScript/Vite e aceitação no Chrome com respostas controladas passaram. A verificação cobriu prévia com fotografia local, seleção sem requisição de geração, recarga, confirmação do teste de IA e navegação para o editor existente em 360, 390 e 1.440 px.
+
+Três testes dirigidos passaram no Docker isolado. Cobriram persistência e concorrência por revisão, regras Pro, isolamento, consentimento para o teste Groq com resposta controlada, retorno ao estilo nativo e publicação automática simulada sem IA de nichos. Os quatro serviços de desenvolvimento responderam saudáveis e a foto retornou HTTP 200. O worker em uso não foi reiniciado. A operação adota a mudança no próximo reinício do worker.
+
 ## Título curto nas ofertas automáticas
 
 A aba **Inteligência artificial** permite optar por resumir títulos nas novas ofertas automáticas dentro do orçamento salvo. O worker solicita um título baseado no anúncio validado, sem depender da opção Nichos. A variável de nome usa esse título no texto preservando o nome canônico, a imagem, o preço e o link. Sem sugestão válida o texto usa o nome original. Itens já preparados ficam intactos.

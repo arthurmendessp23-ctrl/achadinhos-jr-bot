@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState} from 'react'
-import {api,errorMessage,money,type Workspace} from './api'
+import {api,errorMessage,type Workspace} from './api'
 import {Icon} from './ui'
+import {WhatsAppText} from './message_preferences'
 import './ai_center.css'
 
 type Config={provider:string;model:string;mode:string;requests_month:number|null;tokens_run:number;tokens_month:number|null;allow_paid:boolean;
@@ -16,11 +17,14 @@ type Analysis=Catalogue&{groups:{name:string;active:boolean;timezone:string;inte
  facts:{structured?:boolean;input_price?:number;output_price?:number;rates?:Record<string,number>;source?:string;rate_source?:string;
  observed?:Record<string,number>;context?:number;output?:number;verified?:string;observed_at?:string;capability_source?:string;retry_at?:string};
  recommended:Choice|null;alternatives:Choice[];selected_available:boolean;checked:string}
-type Preview={mode:string;message:string;reason?:string}
+type Preview={mode:string;message:string;reason?:string;provider_called?:boolean}
+type Styles={style:string|null;revision:number;recommended:string;options:{id:string;name:string;description:string;example:string}[]}
+const styleIcons:Record<string,string>={natural:'ai',direct:'automations',interest:'scout',minimal:'offers',spontaneous:'whatsapp'}
 const tiers:Record<string,string>={free:'Gratuito',paid:'Pago',quota:'Gratuito com cota / pago conforme a conta',local:'Local',unknown:'Preço a confirmar'}
 const defaultConfig=(provider:string):Config=>({provider,model:'',mode:'econômico',requests_month:30,tokens_run:6000,tokens_month:50000,allow_paid:false})
-export function AICenter({workspace}:{workspace:Workspace}){
- const root='/workspaces/'+workspace.tenant_id+'/ai-center'
+export function AICenter({workspace,canUseAI}:{workspace:Workspace;canUseAI:boolean}){
+ const path='/workspaces/'+workspace.tenant_id
+ const root=path+'/ai-center'
  const [data,setData]=useState<State|null>(null),[config,setConfig]=useState<Config>(defaultConfig('groq'))
  const [uses,setUses]=useState<Uses>({messages:false,selection:false})
  const [secret,setSecret]=useState(''),[visible,setVisible]=useState(false),[manual,setManual]=useState(false)
@@ -30,8 +34,19 @@ export function AICenter({workspace}:{workspace:Workspace}){
  const [limitDay,setLimitDay]=useState(''),[limitMonth,setLimitMonth]=useState('')
  const [budget,setBudget]=useState('0'),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false)
  const [preview,setPreview]=useState<Preview|null>(null)
+ const [styles,setStyles]=useState<Styles|null>(null),[selection,setSelection]=useState('')
+ const [styleNotice,setStyleNotice]=useState('')
  const help=useRef<HTMLDialogElement>(null),advanced=useRef<HTMLDetailsElement>(null)
  useEffect(()=>{
+  const controller=new AbortController()
+  api<Styles>(path+'/message-styles','GET',undefined,controller.signal).then(value=>{
+   if(controller.signal.aborted)return
+   setStyles(value);setSelection(value.style||value.recommended)
+  }).catch(error=>{if(!controller.signal.aborted)setStyleNotice(errorMessage(error))})
+  return()=>controller.abort()
+ },[path])
+ useEffect(()=>{
+  if(!canUseAI)return
   const controller=new AbortController()
   api<State>(root+'/workspace','GET',undefined,controller.signal).then(state=>{
    if(controller.signal.aborted)return
@@ -40,7 +55,7 @@ export function AICenter({workspace}:{workspace:Workspace}){
    setConfig({...defaultConfig(provider),...(state.providers[provider]?.config||{})})
   }).catch(error=>{if(!controller.signal.aborted)setNotice(errorMessage(error))})
   return()=>controller.abort()
- },[root])
+ },[root,canUseAI])
  const requestedModel=autoModel?'':config.model
  useEffect(()=>{
   if(busy||secret||!data?.automatic&&!catalogue)return
@@ -64,6 +79,14 @@ export function AICenter({workspace}:{workspace:Workspace}){
    setNotice(message)
   }finally{setBusy(false)}
  }
+ async function saveStyle(style:string|null){
+  if(!styles)return
+  await run(async()=>{
+   const saved=await api<Pick<Styles,'style'|'revision'>>(path+'/message-styles','PUT',{style,revision:styles.revision})
+   setStyles({...styles,...saved})
+   setStyleNotice(style?'Estilo salvo para novas ofertas.':'Estilo removido. As novas ofertas seguem o modelo de Configurações.')
+  })
+ }
  const profile=data?.providers[config.provider]
  const models=catalogue?.models||profile?.models||[]
  const billing=catalogue?.billing||profile?.billing||{}
@@ -71,6 +94,7 @@ export function AICenter({workspace}:{workspace:Workspace}){
  const activeLabel=uses.messages||uses.selection?'Salvar e ativar':'Salvar configuração'
  const previewReady=data?.uses.messages&&data.revision&&!data.legacy_provider&&
   data.active.provider===config.provider&&data.active.model===config.model&&!secret
+ const example=styles?.options.find(option=>option.id===selection)?.example
  function changeModel(model:string){setConfig({...config,model});setVerified('');setPreview(null);setAnalysis(null)}
  const request=()=>({config,secret,...uses,expected_revision:data?.revision,budget_usd:Number(budget||0),automatic:true,
   limit_day:limitDay?Number(limitDay):null,limit_month:limitMonth?Number(limitMonth):null})
@@ -105,14 +129,16 @@ export function AICenter({workspace}:{workspace:Workspace}){
    <p>O teste de acesso consulta o catálogo. A prévia gerada usa uma amostra fictícia e pode consumir sua cota.</p>
    <form method="dialog"><button className="ai-outline">Fechar</button></form>
   </dialog>
-  {data?<div className="ai-page-grid">
+  <div className="ai-page-grid">
    <form className="ai-glass ai-config" onSubmit={event=>{event.preventDefault();void run(async()=>{
     const saved=await api<{revision:string;profile:Profile;budget_usd:number}>(root+'/workspace','PUT',request())
+    if(!data)return
     setData({...data,revision:saved.revision,active:saved.profile.config||config,uses,budget_usd:saved.budget_usd,legacy_provider:null,automatic:true,
      providers:{...data.providers,[config.provider]:saved.profile}})
     setSecret('');setVisible(false);setPreview(null);setNotice(uses.messages||uses.selection?'Preferências salvas e ativadas.':'Configuração salva. IA desativada.')
    })}}>
     <fieldset disabled={busy}>
+     {data&&<>
      <h2>1. Qual IA você quer usar?</h2>
      <div className="ai-fields">
       <label>Provedor<select value={config.provider} onChange={e=>{
@@ -154,6 +180,35 @@ export function AICenter({workspace}:{workspace:Workspace}){
      </label>)}
      {uses.messages&&<label className="ai-consent"><input type="checkbox" checked={Boolean(uses.automatic_messages)}
       onChange={e=>setUses({...uses,automatic_messages:e.target.checked})}/> Resumir títulos nas novas ofertas automáticas</label>}
+     </>}
+     <section className="ai-style-section" aria-labelledby="ai-styles-title">
+      <h2 id="ai-styles-title">Como você quer suas mensagens?</h2>
+      <p>Escolha o estilo que combina com suas ofertas.</p>
+      {styles&&<>
+       <div className="ai-style-options" role="radiogroup" aria-labelledby="ai-styles-title">
+        {styles.options.map(option=><label className="ai-style-option" key={option.id}>
+         <span className="ai-task-icon"><Icon name={styleIcons[option.id]} size={18}/></span>
+         <span><strong>{option.name}</strong>{option.id===styles.recommended&&<small className="ai-style-recommended">Recomendado</small>}
+          <small>{option.description}</small></span>
+         <input type="radio" name="message-style" checked={selection===option.id} onChange={()=>{
+          setSelection(option.id);setPreview(null);setStyleNotice('')
+         }}/>
+        </label>)}
+       </div>
+       <div className="row-actions">
+        <button type="button" className="ai-outline" disabled={styles.style===selection} onClick={()=>void saveStyle(selection)}>Salvar estilo</button>
+        {styles.style&&<button type="button" className="ai-outline" onClick={()=>void saveStyle(null)}>Usar modelo de Configurações</button>}
+       </div>
+       {!styles.style&&!styleNotice&&<small className="ai-hint">Salve para aplicar este estilo às novas ofertas.</small>}
+      </>}
+      {styleNotice&&<p role="status" className="ai-hint">{styleNotice}</p>}
+      <div className="ai-style-no-provider">
+       <strong>Não quer utilizar inteligência artificial?</strong>
+       <p>Você também pode personalizar suas mensagens sem precisar conectar uma IA.</p>
+       <a href="/app?area=brand&panel=messages">Personalizar sem IA <Icon name="arrow" size={16}/></a>
+      </div>
+     </section>
+     {data&&<>
      {(uses.messages||uses.selection)&&config.provider!=='ollama'&&<label className="ai-consent"><input type="checkbox" checked={config.allow_paid} onChange={e=>{setConfig({...config,allow_paid:e.target.checked});setAnalysis(null)}}/> {Number(budget)>0?'Autorizo uso com cobrança dentro do teto configurado.':'Autorizo uso apenas em uma rota gratuita verificável.'}</label>}
      <button type="button" className="ai-outline" disabled={!profile?.configured&&!secret.trim()&&config.provider!=='ollama'} onClick={()=>run(analyze)}>
       <Icon name="ai" size={18}/> Analisar minha operação
@@ -200,27 +255,28 @@ export function AICenter({workspace}:{workspace:Workspace}){
         })
        }}>Avaliar seleção com exemplos</button>}
      </details>
-     <button type="button" className="ai-outline ai-preview-button" disabled={!previewReady} onClick={()=>{
-      if(window.confirm('Gerar uma prévia fictícia com a configuração salva? Pode consumir cota do provedor.'))void run(async()=>{
-       const result=await api<Preview>(root+'/workspace/preview','POST',{authorized:true},AbortSignal.timeout(30000))
+     <button type="button" className="ai-outline ai-preview-button" disabled={!previewReady||!selection} onClick={()=>{
+      if(window.confirm('Testar o estilo com o modelo salvo e um produto fictício? O teste pode consumir tokens.'))void run(async()=>{
+       const result=await api<Preview>(root+'/workspace/preview','POST',{authorized:true,style:selection},AbortSignal.timeout(30000))
        setPreview(result)
       })
-     }}><Icon name="eye"/> Gerar prévia de mensagem</button>
-     {!previewReady&&<small className="ai-hint">Salve com mensagens ativadas para gerar uma prévia.</small>}
+     }}><Icon name="eye"/> Testar com minha IA</button>
+     {!previewReady&&<small className="ai-hint">Para testar com IA, salve o modelo com o uso em mensagens ativado.</small>}
      <button type="submit" className="ai-save" disabled={!config.model||(uses.messages||uses.selection)&&!analysis?.selected_available}><Icon name="save"/> {activeLabel}</button>
+     </>}
     </fieldset>
     {notice&&<p role="status" className="ai-feedback">{notice}</p>}
    </form>
    <section className="ai-glass ai-preview" aria-labelledby="ai-preview-title">
-    <header><span className="ai-preview-check"><Icon name="check" size={18}/></span><div><h2 id="ai-preview-title">Prévia da mensagem</h2><p>{preview?.mode?.startsWith('ai')?'Gerada com o modelo salvo.':preview?'Prévia gerada pelo motor nativo.':'Exemplo fictício de uma oferta.'}</p></div></header>
+    <header><span className="ai-preview-check"><Icon name="check" size={18}/></span><div><h2 id="ai-preview-title">Prévia da mensagem</h2><p>{preview?.mode==='ai'?'Teste gerado pelo modelo salvo.':preview?.mode==='ai_cache'?'Resposta reaproveitada do modelo salvo.':preview?'Teste indisponível · exemplo nativo.':'Demonstração · preço e link fictícios.'}</p></div></header>
     <div className="ai-bubble" aria-live="polite">
-     {preview?<div className="ai-preview-text">{preview.message.split(/(\*[^*\n]+\*)/g).map((part,index)=>part.startsWith('*')&&part.endsWith('*')?<strong key={index}>{part.slice(1,-1)}</strong>:part)}</div>:
-     <><strong>🏠 Sua cozinha merece mais organização!</strong><p>Olha esse escorredor de louças em aço inox. Uma opção prática para o dia a dia!</p>
-      <p><strong>💰 A partir de {money(7680)}</strong></p><p><strong>🛒 Confira a oferta</strong><br/><span className="ai-example-link">Link de afiliado ilustrativo</span></p><p>⚠️ Preço sujeito a alterações.</p></>}
-     <small>{preview?'Produto de teste':'Demonstração'}</small>
+     <img className="ai-example-photo" src="/api/v1/public/demo/products/headphones/image" alt="Foto ilustrativa de fones de ouvido Bluetooth"/>
+     {(preview?.message||example)&&<WhatsAppText message={preview?.message||example||''}/>}
+     <small>Foto ilustrativa · Link de exemplo</small>
     </div>
     {preview?.mode==='deterministic'&&<p className="ai-hint">{preview.reason}</p>}
+    {preview?.provider_called&&<p className="ai-hint">O teste chamou o provedor e pode ter consumido tokens.</p>}
    </section>
-  </div>:<p role="status">{notice||'Carregando preferências…'}</p>}
+  </div>
  </div>
 }

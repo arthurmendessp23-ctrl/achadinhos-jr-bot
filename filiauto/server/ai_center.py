@@ -14,6 +14,7 @@ from pydantic import Field
 from .group_operation import automation_access, mode
 from .ai_catalog import CATALOG_TTL, facts, operation_groups, scenarios
 from .models import AIRequest, AISettings, Command, Draft
+from . import message_styles
 from .repository import key, now
 from .selection_ai import Advice, AdvisorConfig, PROVIDERS, Provider, cost, discover, free_model, local_allowed
 
@@ -40,6 +41,10 @@ class Apply(Command):
 
 class Sample(Command):
     authorized: bool = False
+
+
+class PreviewSample(Sample):
+    style: message_styles.Style | None = None
 
 
 class CatalogueRequest(Command):
@@ -378,7 +383,7 @@ def install(app, current_session):
         return {'profile':update(p.db.transaction()),'revision':revision,'budget_usd':effective_budget}
 
     @app.post(base+'/workspace/preview')
-    def preview(tid:str,data:Sample,session=Depends(current_session)):
+    def preview(tid:str,data:PreviewSample,session=Depends(current_session)):
         from .ai import AI
         uid=session['uid'];p,_,ref=context(uid,tid,True)
         if not data.authorized or p.profile.name!='development':
@@ -386,6 +391,11 @@ def install(app, current_session):
         if not (ref.get().to_dict() or {}).get('uses',{}).get('messages'):
             raise ValueError('Salve a configuração com o uso em mensagens ativado.')
         p.limit_auth(uid,'ai.connection')
+        if data.style:
+            copy,_,stats=AI(p).styled_copy(uid,tid,message_styles.SAMPLE,data.style,preview=True)
+            message,_=message_styles.render(data.style,message_styles.SAMPLE,copy)
+            mode='deterministic' if not copy else 'ai' if stats.get('calls') else 'ai_cache'
+            return {'mode':mode,'message':message,'reason':stats['status'],'provider_called':bool(stats.get('calls'))}
         return AI(p).generate(uid,tid,AIRequest(product=Draft(name='Escorredor de louças em aço inox',
             price_cents=7680,url='https://shopee.com.br/product/1/1')),preview=True)
 

@@ -107,6 +107,70 @@ class TemplatesTest(unittest.TestCase):
         self.login(self.b)
         self.assertEqual(self.call(path,method='GET').status_code,404)
 
+    def test_native_styles_preview_group_priority_and_plan_isolation(self):
+        uid=self.a['localId']
+        path='/workspaces/'+self.ta+'/message-styles'
+        preferences=MessagePreferences(self.repo)
+        first=self.call(path,method='GET').json()
+        self.assertIsNone(first['style'])
+        self.assertEqual(first['recommended'],'interest')
+        examples={option['example'] for option in first['options']}
+        self.assertEqual(len(examples),5)
+        for message in examples:
+            self.assertIn('R$ 79,90',message)
+            self.assertIn('https://exemplo.invalid/fone-bluetooth',message)
+            self.assertIn('Publicidade.',message)
+        self.assertEqual(self.call(path,{'style':'interest','revision':0},'PUT').status_code,200)
+        self.assertEqual(self.call(path,{'style':'natural','revision':0},'PUT').status_code,400)
+        self.assertEqual(self.call(path,method='GET').json()['style'],'interest')
+        product={'name':'Panela Panela de inox 5 L','price_cents':1990,'maximum_price_cents':2990,
+                 'conditions':{'confirmed':True,'previous_price_cents':3990},
+                 'url':'https://s.shopee.com.br/exemplo?sub_id=original%2Bvalor'}
+        native=preferences.render(self.ta,product)
+        for value in ('*Panela de inox 5 L*','a partir de *R$ 19,90*','~R$ 39,90~',product['url'],'Publicidade.'):
+            self.assertIn(value,native)
+        group=Destinations(self.operations).save(uid,self.ta,models.Destination(name='Grupo',status='active',channel='simulation'))
+        scoped=path+'?group='+group['id']
+        model='/workspaces/'+self.ta+'/message-preference?group='+group['id']
+        self.assertEqual(self.call(scoped,{'style':'minimal','revision':0},'PUT').status_code,200)
+        self.assertTrue(preferences.render(self.ta,product,group=group['id']).startswith('*Panela'))
+        self.assertEqual(self.call(model,{'body':'Minha loja: {nome}\n{link}'},'PUT').status_code,200)
+        self.assertTrue(preferences.render(self.ta,product,group=group['id']).startswith('Minha loja'))
+        tenant=self.repo.db.collection('tenants').document(self.ta)
+        tenant.update({'features':{'custom_messages':False,'ai':False}})
+        self.assertEqual(self.call(model,{'body':'Outro: {link}','revision':1},'PUT').status_code,404)
+        self.assertEqual(self.call(path,{'style':'spontaneous','revision':1},'PUT').status_code,200)
+        self.assertTrue(preferences.render(self.ta,product,group=group['id']).startswith('*Panela'))
+        self.assertIn('E o preço?',preferences.render(self.ta,product))
+        self.login(self.b)
+        self.assertEqual(self.call(path,method='GET').status_code,404)
+        self.assertEqual(self.call(scoped,{'style':'minimal','revision':1},'PUT').status_code,404)
+
+    def test_style_test_requires_consent_and_falls_back_after_invalid_copy(self):
+        tenant=self.repo.db.collection('tenants').document(self.ta)
+        tenant.collection('settings').document('offerAdvisor').set({
+            'revision':'styled-preview-fixture','uses':{'messages':True,'selection':False},
+            'config':{'provider':'groq','model':'fixture','allow_paid':True,
+                      'input_price_million':1,'output_price_million':1},
+            'encrypted':self.repo.vault.encrypt(self.ta+':offerAdvisor','fixture'),'budget_usd':1,
+        })
+        path='/workspaces/'+self.ta+'/ai-center/workspace/preview'
+        results=[({'headline':'Fone de ouvido Bluetooth','detail':'sem fio'},[100,30]),
+                 ({'headline':'Fone com cancelamento de ruído','detail':''},[100,30])]
+        with patch('server.selection_ai.provider_result',side_effect=results) as provider:
+            self.assertEqual(self.call(path,{'style':'spontaneous','authorized':False}).status_code,400)
+            provider.assert_not_called()
+            result=self.call(path,{'style':'spontaneous','authorized':True}).json()
+            self.assertEqual(result['mode'],'ai',result)
+            self.assertTrue(result['provider_called'])
+            self.assertIn('*Fone de ouvido Bluetooth*',result['message'])
+            self.assertIn('R$ 79,90',result['message'])
+            result=self.call(path,{'style':'spontaneous','authorized':True}).json()
+            self.assertEqual(result['mode'],'deterministic',result)
+            self.assertNotIn('cancelamento',result['message'])
+            self.assertIn('https://exemplo.invalid/fone-bluetooth',result['message'])
+            self.assertEqual(provider.call_count,2)
+
     def test_offer_application_defaults_and_queue_keep_verified_product(self):
         template=self.service().save(self.a['localId'],self.ta,'arts',models.ArtTemplate(name='Eletrônicos',config=models.ArtConfig(family='eletronicos')))
         copy=self.service().save(self.a['localId'],self.ta,'messages',models.MessageTemplate(name='Texto',body='{chamada}\n{nome}\n{preco}\n{cupom}\n{link}'))
