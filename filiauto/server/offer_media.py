@@ -24,7 +24,8 @@ def automatic_message(offer, message):
     """Keep the configured template and complete missing commercial fields."""
     from .operations import PRICE_NOTICE, promotional_price
     parts=[message]
-    if offer['name'].casefold() not in message.casefold():parts.append(offer['name'])
+    name=offer.get('messageProductName') or offer['name']
+    if name.casefold() not in message.casefold():parts.append(name)
     for line in promotional_price(offer).splitlines():
         amount=re.search(r'R\$ [\d.,]+',line).group()
         if amount not in message:parts.append(line)

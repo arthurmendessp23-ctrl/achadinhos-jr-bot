@@ -810,6 +810,10 @@ class Distribution:
             identity.append(str(dest.get('operationStartedAt')))
         jid=key(json_key(*identity))[:32]
         ref=self.db.collection('distributionJobs').document(jid)
+        suggested=None
+        if require_photo and workflow=='automated' and offer.get('source')=='shopee' and not ref.get().exists:
+            from .ai import AI
+            suggested=AI(self.p).automatic_title(uid,tid,offer)
         @firestore.transactional
         def create(tx):
             self.tenant(uid,tid,True,tx=tx)
@@ -832,11 +836,17 @@ class Distribution:
             usage=day.get(transaction=tx).to_dict() or {}
             if usage.get('requests',0)>=self.p.features(tid,tx)['limits'].get('distribution_requests_day',1000):raise ValueError('Limite diário de tarefas atingido.')
             from .templates import Templates
-            snapshot=Templates(self.op).presentation(uid,tid,canonical,current,tx,group=did)
+            message_name=None
+            if suggested:
+                advisor=tenant.collection('settings').document('offerAdvisor').get(transaction=tx).to_dict() or {}
+                if advisor.get('revision')==suggested[1] and self.p.features(tid,tx)['features'].get('ai'):
+                    message_name=suggested[0]
+            snapshot=Templates(self.op).presentation(uid,tid,canonical,current,tx,group=did,message_name=message_name)
+            if message_name:snapshot['messageProductName']=message_name
             automation_template=current.get('automationMessageTemplate') if workflow=='automated' else None
             if automation_template and self.p.features(tid,tx)['features'].get('custom_messages'):
                 from .templates import render_message
-                snapshot['message']=render_message(automation_template,snapshot)
+                snapshot['message']=render_message(automation_template,{**snapshot,'name':message_name or snapshot['name']})
             explicit=not automation_id and canonical.get('message') and not canonical.get('messageGenerated')
             if explicit:snapshot['message']=canonical['message']
             for mid in {snapshot.get('photo_asset'),snapshot.get('logo_asset')}-{None}:
@@ -908,6 +918,8 @@ class Distribution:
                 snapshot=Templates(self.op).presentation(uid,tid,offer,dest,tx,group=data['destinationId'])
                 if data['offerRevision']==offer['updatedAt']:
                     snapshot['message']=data.get('operatorMessage') or data['message']
+                    if data['snapshot'].get('messageProductName'):
+                        snapshot['messageProductName']=data['snapshot']['messageProductName']
                 retry_count=data.get('retries',0)+int(action=='retry')
                 due=max(now().replace(second=0,microsecond=0),__import__('datetime').datetime.fromisoformat(data['request']['scheduled_at']) if data['request'].get('scheduled_at') else now().replace(second=0,microsecond=0))
                 if action=='retry':due=max(due,now()+timedelta(seconds=min(900,30*2**min(retry_count-1,5))))

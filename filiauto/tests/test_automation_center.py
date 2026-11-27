@@ -182,7 +182,12 @@ class AutomationCenterTest(TestCase):
         queue=Distribution(self.operations)
         clock=now()+timedelta(seconds=2)
         pages=[]
-        item=node(606,productName='Panela de inox')
+        item=node(606,productName='Panela de inox com tampa para cozinha panela resistente')
+        ai=tenant.collection('settings').document('offerAdvisor')
+        ai.set({'revision':uuid4().hex,'uses':{'messages':True,'selection':False,'automatic_messages':True},
+                'config':{'provider':'groq','model':'fixture','allow_paid':True,
+                          'input_price_million':1,'output_price_million':1},
+                'encrypted':self.repo.vault.encrypt(tid+':offerAdvisor','fixture'),'budget_usd':1})
         asset=self.operations.upload(uid,tid,self.image())
         supplier_retry=clock+timedelta(seconds=31)
         limited=False
@@ -207,6 +212,8 @@ class AutomationCenterTest(TestCase):
                 stack.enter_context(patch('server.'+module+'.now',side_effect=lambda:clock))
             stack.enter_context(patch('server.shopee.search',side_effect=search))
             stack.enter_context(patch.object(self.operations,'lookup',side_effect=lookup))
+            provider=stack.enter_context(patch('server.selection_ai.provider_result',return_value=(
+                {'headline':'Panela de inox com tampa','category':'Casa','niche':'Casa'},[100,35])))
             self.assertTrue(Automations(self.operations).tick(tenant_id=tid))
             state=schedule.get().to_dict()
             self.assertEqual(state['phase'],'searching')
@@ -232,6 +239,13 @@ class AutomationCenterTest(TestCase):
             sent=queue.page(uid,tid,destination_id=did,workflow='automated',state='simulated')['items']
             self.assertEqual(len(sent),1)
             self.assertEqual(sent[0]['snapshot']['url'],item['offerLink'])
+            self.assertEqual(sent[0]['snapshot']['name'],item['productName'])
+            self.assertEqual(sent[0]['snapshot']['messageProductName'],'Panela de inox com tampa')
+            self.assertEqual(sent[0]['snapshot']['photo_asset'],asset)
+            self.assertIn('Panela de inox com tampa',sent[0]['message'])
+            self.assertNotIn(item['productName'],sent[0]['message'])
+            self.assertIn(item['offerLink'],sent[0]['message'])
+            provider.assert_called_once()
             events=self.call(root+'/operational-logs?group='+did,method='GET').json()['items']
             chain={event['code']:event for event in events if event.get('correlation')==sent[0]['correlation']}
             self.assertEqual(chain['candidate_prepared']['offer'],sent[0]['offerId'])

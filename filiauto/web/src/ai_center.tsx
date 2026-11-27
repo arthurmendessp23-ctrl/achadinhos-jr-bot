@@ -7,7 +7,7 @@ type Config={provider:string;model:string;mode:string;requests_month:number|null
  input_price_million?:number|null;output_price_million?:number|null;requests_day?:number|null;requests_minute?:number|null;tokens_day?:number|null;tokens_minute?:number|null}
 type Catalogue={models:string[];billing:Record<string,string>}
 type Profile=Partial<Catalogue>&{configured:boolean;config?:Config}
-type Uses={messages:boolean;selection:boolean}
+type Uses={messages:boolean;selection:boolean;automatic_messages?:boolean}
 type State={names:Record<string,string>;providers:Record<string,Profile>;active:Partial<Config>;revision:string|null;
  uses:Uses;legacy_provider:string|null;budget_usd:number|null;limit_day?:number|null;limit_month?:number|null;automatic?:boolean}
 type Choice={provider:string;model:string;free:boolean;risk:boolean;tested:boolean;cost_30:number|null}
@@ -147,8 +147,13 @@ export function AICenter({workspace}:{workspace:Workspace}){
       ['selection','Encontrar e classificar nichos','Ajuda a avaliar produtos para cada nicho.','offers'],
      ] as const).map(([id,title,text,icon])=><label className="ai-task" key={id}>
       <span className="ai-task-icon"><Icon name={icon} size={23}/></span><span><strong>{title}</strong><small>{text}</small></span>
-      <input type="checkbox" role="switch" aria-label={title} checked={uses[id]} onChange={e=>{setUses({...uses,[id]:e.target.checked});setAnalysis(null)}}/>
+      <input type="checkbox" role="switch" aria-label={title} checked={uses[id]} onChange={e=>{
+       const checked=e.target.checked
+       setUses({...uses,[id]:checked,...(id==='messages'&&!checked?{automatic_messages:false}:{})});setAnalysis(null)
+      }}/>
      </label>)}
+     {uses.messages&&<label className="ai-consent"><input type="checkbox" checked={Boolean(uses.automatic_messages)}
+      onChange={e=>setUses({...uses,automatic_messages:e.target.checked})}/> Resumir títulos nas novas ofertas automáticas</label>}
      {(uses.messages||uses.selection)&&config.provider!=='ollama'&&<label className="ai-consent"><input type="checkbox" checked={config.allow_paid} onChange={e=>{setConfig({...config,allow_paid:e.target.checked});setAnalysis(null)}}/> {Number(budget)>0?'Autorizo uso com cobrança dentro do teto configurado.':'Autorizo uso apenas em uma rota gratuita verificável.'}</label>}
      <button type="button" className="ai-outline" disabled={!profile?.configured&&!secret.trim()&&config.provider!=='ollama'} onClick={()=>run(analyze)}>
       <Icon name="ai" size={18}/> Analisar minha operação

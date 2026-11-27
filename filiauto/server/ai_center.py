@@ -49,6 +49,7 @@ class CatalogueRequest(Command):
 
 class WorkspaceAI(Profile):
     messages: bool = False
+    automatic_messages: bool = False
     selection: bool = False
     expected_revision: str | None = None
     budget_usd: float | None = Field(None, ge=0, le=10000, allow_inf_nan=False)
@@ -301,6 +302,8 @@ def install(app, current_session):
         if not local_allowed(provider,config.model):raise ValueError('Ollama local indisponível.')
         if enabled and provider!='ollama' and not config.allow_paid:
             raise ValueError('Autorize o uso da chave antes de ativar a IA.')
+        if data.automatic_messages and not data.messages:
+            raise ValueError('Ative Mensagens para resumir títulos no envio automático.')
         free=free_model(provider,config.model)
         verified={}
         effective_budget=data.budget_usd
@@ -360,6 +363,7 @@ def install(app, current_session):
             tx.set(target,saved)
             runtime={'config':config.model_dump(),'revision':revision,'uses':{'messages':data.messages,'selection':data.selection},
                      'strategy':'free' if free else 'balanced','budget_usd':effective_budget}
+            if data.automatic_messages:runtime['uses']['automatic_messages']=True
             if data.automatic:
                 runtime.update(automatic=True,limit_day=data.limit_day,limit_month=data.limit_month)
                 if not free and enabled:

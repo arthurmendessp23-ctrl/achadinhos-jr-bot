@@ -1,3 +1,7 @@
+## Título curto nas ofertas automáticas
+
+A aba **Inteligência artificial** permite optar por resumir títulos nas novas ofertas automáticas dentro do orçamento salvo. O worker solicita um título baseado no anúncio validado, sem depender da opção Nichos. A variável de nome usa esse título no texto preservando o nome canônico, a imagem, o preço e o link. Sem sugestão válida o texto usa o nome original. Itens já preparados ficam intactos.
+
 ## Configuração e cotas automáticas de IA
 
 A aba mantém o layout aprovado. **Analisar minha operação** usa o catálogo autenticado em cache, os grupos ativos, as janelas e fusos e o histórico de uso por tarefa. Há seleção **Automático**, alternativas conectadas, limites informados ou documentados e uma previsão que separa horários de publicações de chamadas de IA. Tarifas e cotas disponíveis são calculadas no backend. O teto de US$ 0 funciona com rota gratuita verificável ou modelo local. O limite mensal manual de 1.000 saiu do fluxo automático. Os ajustes opcionais continuam no painel avançado.

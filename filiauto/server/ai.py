@@ -222,6 +222,23 @@ class AI:
         return Advice(self.db,ref,config,secret,revision).run(items,authorized=config.allow_paid,
             active=active,budget_usd=state.get('budget_usd'),limits=features['limits'],**options)
 
+    def automatic_title(self,uid,tid,offer):
+        ref=self.db.collection('tenants').document(tid).collection('settings').document('offerAdvisor')
+        state=ref.get().to_dict() or {}
+        uses=state.get('uses',{})
+        if not (uses.get('messages') and uses.get('automatic_messages')):return None
+        name=offer['name']
+        if len(name.split())<=7 and len(name)<=55:return None
+        try:
+            results,_=self.central_advice(uid,tid,ref,state,[('title',name)],copy_tone='titulo_automatico',task='copy')
+        except (ValueError,AccessDenied):
+            return None
+        title=results.get('title',{}).get('headline','').strip()
+        if not (title and 2<=len(title.split())<=8 and len(title)<len(name)
+                and re.fullmatch(r"[^\W\d_]+(?:[ -][^\W\d_]+)*",title)):
+            return None
+        return title,state['revision']
+
     def generate(self,uid,tid,request,*,preview=False):
         self.p.require(uid,tid,'offers',write=True)
         data=request.product.model_dump()
