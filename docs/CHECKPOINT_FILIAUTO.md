@@ -1,3 +1,7 @@
+## Texto das novas ofertas automáticas
+
+Ao preparar uma nova oferta automática, a fila omite a linha isolada com a porcentagem de desconto. Quando o modelo usa o rótulo `Publicidade`, a mensagem informa `A compra pode gerar comissão.`. Preços, link e mensagens manuais são preservados. A mudança vale para novos registros de fila.
+
 ## Fotos temporárias do garimpo automático
 
 O armazenamento local cheio impedia gravar fotos das ofertas recém-encontradas. A publicação automática continua exigindo mídia válida. Após o aceite do WhatsApp, a tarefa marca a foto para limpeza durável. O trabalhador remove apenas a foto de origem automática que passou pela verificação de referências, com baixa transacional de bytes. O histórico conserva produto, preço, link, texto e estado.

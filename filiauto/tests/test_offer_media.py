@@ -9,7 +9,7 @@ from PIL import Image
 from server import models, shopee
 from server.distribution import Distribution
 from server.groups import GroupInput, Groups, OperationInput
-from server.offer_media import PhotoUnavailable, automatic_message, download, stored_photo, verified_png
+from server.offer_media import PhotoUnavailable, automatic_caption, automatic_message, download, stored_photo, verified_png
 from server.private_bot import PrivateBot
 from server.repository import key, now
 from tests import test_local_delivery as harness
@@ -23,6 +23,15 @@ def png():
 
 
 class OfferMediaTest(TestCase):
+    def test_automatic_caption_preserves_prices_product_and_affiliate_link(self):
+        message = ('Camiseta 100% algodão\n\nDe ~R$ 40,00~\nPor *R$ 29,00*\n'
+                   '*27,5% de desconto*\n\nhttps://s.shopee.com.br/exemplo\n\n'
+                   '⚠️ Preço sujeito a alteração.\nPublicidade.')
+        result = automatic_caption(message)
+        self.assertEqual(result, message.replace('*27,5% de desconto*\n', '').replace(
+            'Publicidade.', 'A compra pode gerar comissão.'))
+        self.assertEqual(automatic_caption(result), result)
+
     def test_custom_message_is_preserved_and_completed_with_verified_fields(self):
         item={'name':'Panela de aço','url':'https://shopee.com.br/product/1/4','price_cents':2050,
               'conditions':{'confirmed':False,'previous_price_cents':3000}}

@@ -20,6 +20,19 @@ def required(job):
     return job.get('workflow') == 'automated' and (job.get('photoRequired') is True or job.get('simulated') is False)
 
 
+def automatic_caption(message):
+    """Omit standalone discount percentages from automatic offers."""
+    lines = []
+    for line in message.split('\n'):
+        label = line.strip().strip('*_~').strip().rstrip('.')
+        if re.fullmatch(r'\d+(?:[.,]\d+)?\s*%\s+de desconto', label, re.IGNORECASE):
+            continue
+        if label.casefold() == 'publicidade':
+            line = 'A compra pode gerar comissão.'
+        lines.append(line)
+    return '\n'.join(lines).strip()
+
+
 def automatic_message(offer, message):
     """Keep the configured template and complete missing commercial fields."""
     from .operations import PRICE_NOTICE, promotional_price

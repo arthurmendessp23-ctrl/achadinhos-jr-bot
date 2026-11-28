@@ -15,7 +15,7 @@ from .local_delivery import DispatchRejected, DispatchWindowClosed, PhotoDispatc
 from .scout_niches import classify,known as known_niche
 from .shopee import RequestWait
 from .operational_logs import job_event
-from .offer_media import MEDIA_WAIT, PhotoUnavailable, automatic_message, required as photo_required, stored_photo
+from .offer_media import MEDIA_WAIT, PhotoUnavailable, automatic_caption, automatic_message, required as photo_required, stored_photo
 
 
 def publication_key(offer):
@@ -869,6 +869,8 @@ class Distribution:
             if explicit:
                 snapshot.pop('messageProductName',None)
                 snapshot['message']=canonical['message']
+            if workflow=='automated':
+                snapshot['message']=automatic_caption(snapshot['message'])
             for mid in {snapshot.get('photo_asset'),snapshot.get('logo_asset')}-{None}:
                 meta=tenant.collection('media').document(mid).get(transaction=tx).to_dict()
                 if not meta or meta.get('state','active')!='active':raise ValueError('Mídia indisponível.')

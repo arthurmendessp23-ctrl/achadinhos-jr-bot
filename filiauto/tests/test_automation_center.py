@@ -279,7 +279,9 @@ class AutomationCenterTest(TestCase):
             if styled:
                 self.assertIn('E o preço?',sent[0]['message'])
                 self.assertIn('para cozinha',sent[0]['message'])
-                self.assertIn('Publicidade.',sent[0]['message'])
+                self.assertIn('A compra pode gerar comissão.',sent[0]['message'])
+                self.assertNotIn('Publicidade.',sent[0]['message'])
+                self.assertNotRegex(sent[0]['message'],r'\d+% de desconto')
             provider.assert_called_once()
             events=self.call(root+'/operational-logs?group='+did,method='GET').json()['items']
             advice=next(event for event in events if event['code']=='message_ai')
