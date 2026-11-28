@@ -8,6 +8,8 @@ Build TypeScript/Vite e aceitação no Chrome com respostas controladas passaram
 
 Três testes dirigidos passaram no Docker isolado. Cobriram persistência e concorrência por revisão, regras Pro, isolamento, consentimento para o teste Groq com resposta controlada, retorno ao estilo nativo e publicação automática simulada sem IA de nichos. Os quatro serviços de desenvolvimento responderam saudáveis e a foto retornou HTTP 200. O worker em uso não foi reiniciado. A operação adota a mudança no próximo reinício do worker.
 
+A regressão de modelos de mensagem e da central de automações passou em 24 testes no Docker isolado. Foram executados os módulos `tests.test_templates` e `tests.test_automation_center`, com emuladores descartáveis, respostas de fornecedor controladas e publicações simuladas. O [PR #1](https://github.com/arthurmendessp23-ctrl/achadinhos-jr-bot/pull/1) reúne a mudança e as evidências para revisão.
+
 ## Título curto nas ofertas automáticas
 
 A aba **Inteligência artificial** permite optar por resumir títulos nas novas ofertas automáticas dentro do orçamento salvo. O worker solicita um título baseado no anúncio validado, sem depender da opção Nichos. A variável de nome usa esse título no texto preservando o nome canônico, a imagem, o preço e o link. Sem sugestão válida o texto usa o nome original. Itens já preparados ficam intactos.
