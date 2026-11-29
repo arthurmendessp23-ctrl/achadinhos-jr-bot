@@ -29,12 +29,12 @@ def automatic_caption(message):
         label = line.strip().strip('*_~').strip().rstrip('.')
         if re.fullmatch(r'\d+(?:[.,]\d+)?\s*%\s+de desconto', label, re.IGNORECASE):
             continue
-        if label.casefold() in {'publicidade','a compra pode gerar comissão',DISCLOSURE}:
-            if disclosed:continue
-            line=DISCLOSURE
+        if label.casefold() in {'publicidade','a compra pode gerar comissão','#publi'}:
             disclosed=True
+            continue
         lines.append(line)
-    return '\n'.join(lines).strip()
+    body='\n'.join(lines).strip()
+    return DISCLOSURE+'\n\n'+body if disclosed and body else DISCLOSURE if disclosed else body
 
 
 def automatic_message(offer, message):

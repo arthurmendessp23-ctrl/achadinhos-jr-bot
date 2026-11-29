@@ -1,3 +1,9 @@
+## Resumo nativo e legenda de WhatsApp (29/11/2026)
+
+O motor nativo antes reaproveitava quase todo o título do anúncio. As novas mensagens usam um nome de apresentação curto, mantêm o título original nos dados comerciais e aplicam o mesmo gerador na prévia e no preparo. O teste com o anúncio de exemplo reconhece **Kit com 3 bodys femininos** e calcula **aprox. R$ 23,67** por unidade quando o preço fixo de R$ 71,00 está confirmado. A legenda inicia com **Publicidade** uma única vez, usa asteriscos simples e preserva a URL em texto simples. Kits mistos e faixas de variantes ficam sem divisão.
+
+Passaram 23 testes dirigidos no Docker isolado. O caso dos bodys compara o texto exato da prévia com a entrada do transporte simulado. A regressão cobre IA com resposta controlada, fallback, preferência persistida e ofertas automáticas. Build TypeScript/Vite e Chrome em quatro larguras passaram. A composição nativa de 10.000 mensagens de exemplo levou 2,623 s no Python local.
+
 ## Mensagens por produto, prévia Shopee e diagnóstico de CPU (29/11/2026)
 
 O visual preto e roxo ficou mais sóbrio no painel e nas páginas públicas. A revisão usa superfícies sólidas, sombras discretas e mantém os controles responsivos. A Central de IA oferece **Escolher automaticamente** e os cinco estilos anteriores. O motor interpreta quantidade e especificações explícitas no título. Para dividir o preço, exige uma quantidade única, unidades homogêneas e preço fixo confirmado. O arredondamento usa centavos. Kits mistos, intervalos e dados insuficientes ficam sem preço unitário. Preço, aviso curto, `#publi` e URL original são definidos no backend.

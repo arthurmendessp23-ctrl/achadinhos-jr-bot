@@ -160,7 +160,7 @@ def install(app,current_session):
                 if accepted:
                     step('prepare','done','Oferta validada em memória.')
                     step('queue','done','Entrada simulada em memória.')
-                    simulate_transport({'id':'preflight'})
+                    simulate_transport({'id':'preflight','message':message,'snapshot':snap,'simulated':True})
                     step('publish','done','Transporte simulado concluído.')
                     return {'steps':steps,'message':message,'passed':True}
         for id in dependent:

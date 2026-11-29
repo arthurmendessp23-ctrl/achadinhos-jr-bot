@@ -16,26 +16,60 @@ STYLES = {
     'minimal': ('Minimalista', 'Mostra produto, preço e link.'),
     'spontaneous': ('Espontâneo', 'Mostra o preço e explica o cálculo por unidade em uma frase.'),
 }
-SAMPLE = {'name': 'Fone de ouvido Bluetooth sem fio para ouvir músicas', 'price_cents': 7990,
+SAMPLE = {'name': 'Fone de ouvido Bluetooth sem fio na cor preta', 'price_cents': 7990,
           'url': 'https://exemplo.invalid/fone-bluetooth'}
 NOTICE = 'Preço e disponibilidade podem mudar.'
-DISCLOSURE = '#publi'
+DISCLOSURE = 'Publicidade'
 PRODUCTS = {
     'potes': ('pote', 'cozinha'), 'fraldas': ('fralda', 'fraldas'),
     'camisetas': ('camiseta', 'roupas'), 'meias': ('meia', 'roupas'),
     'panelas': ('panela', 'cozinha'), 'carregadores': ('carregador', 'eletronicos'),
     'fones': ('fone', 'eletronicos'), 'unidades': ('unidade', ''),
+    'bodys': ('body', 'roupas'), 'bodies': ('body', 'roupas'), 'body': ('body', 'roupas'),
     'peças': ('peça', ''),
 }
-QUANTITY = re.compile(r'\b(?:(?:kit|pacote|combo|caixa)\s*(?:com|de)?\s*)?([1-9]\d{0,3})\s+(potes|fraldas|camisetas|meias|panelas|carregadores|fones|unidades|peças)\b', re.I)
+QUANTITY = re.compile(r'\b(?:(?:kit|pacote|combo|caixa)\s*(?:com|de)?\s*)?([1-9]\d{0,3})\s+(potes|fraldas|camisetas|meias|panelas|carregadores|fones|unidades|peças|bodys|bodies|body)\b', re.I)
 SPEC = re.compile(r'\b(?:\d+(?:[.,]\d+)?\s*(?:mAh|kWh|mL|L|W|GB|TB|V|mm|cm|kg|g)|USB[ -]?[AC]|Bluetooth|Wi-Fi|NFC|bivolt|inoxidável|aço inox|antiaderente|sem fio|tamanho\s+(?:PP|P|M|G|GG|XG|\d+))\b', re.I)
 AMBIGUOUS = re.compile(r'\b(?:sortid\w*|variantes?|opções|variad\w*|escolha|misto|acessórios|inclus[oa]s?|acompanha|tamanhos|ou|mais)\b|[+/&]', re.I)
+MODEL = re.compile(r'\b(?:modelo\s+[\w-]+|[A-Z]{1,5}[- ]?\d{2,}[A-Z\d-]*)\b')
+BRAND = re.compile(r'\bmarca\s+[\w-]+',re.I)
+DIGIT = re.compile(r'\d')
+TAIL = re.compile(r'\s+(?:para\s+(?:cozinha|organizar\b|guardar\b|ouvir\b)|organizadores\b|smartphone\b).*$',re.I)
 
 
 def clean_title(value):
-    title = ' '.join(value.split())
+    title = ' '.join(re.sub(r'[*`_~]', ' ', value).split())
     title = re.sub(r'\b([^\W\d_]{3,})(?: +\1\b)+', r'\1', title, flags=re.IGNORECASE)
     return re.sub(r'\b((?:bluetooth )?sem fio)(?: +\1\b)+', r'\1', title, flags=re.IGNORECASE)
+
+
+def native_title(value):
+    title=clean_title(value)
+    title=re.sub(r'\b(?:USB\s+tipo\s+C|USB[ -]?C)\b','USB-C',title,flags=re.I)
+    title=re.sub(r'\b(\d+(?:[.,]\d+)?)\s*w\b',r'\1 W',title,flags=re.I)
+    title=re.sub(r'\b(?:premium|original|profissional)\b','',title,flags=re.I)
+    title=' '.join(title.split())
+    evidence=QUANTITY.search(title)
+    tail=TAIL.search(title)
+    if tail and (re.search(r'\bpotes?\b',title,re.I) or title.casefold().startswith('carregador ')) and not any(
+            pattern.search(tail.group()) for pattern in (SPEC,MODEL,BRAND,DIGIT)):
+        title=title[:tail.start()]
+    if evidence and not AMBIGUOUS.search(title):
+        count,kind=evidence[1],evidence[2].casefold()
+        if kind in {'body','bodys','bodies'} and re.fullmatch(
+            r'(?:kit\s*(?:com|de)?\s*)?\d+\s+body\s+feminino(?:\s+(?:manga mula|body feminino|drapeado|um ombro só|bory feminino|suplex))+',
+            title,re.I):
+            return f'Kit com {count} bodys femininos'
+        if evidence.start()==0 and kind=='potes':
+            title=re.sub(r'^(?:kit\s*(?:com|de)?\s*)?\d+\s+potes\s+herm[eé]ticos\b',
+                         f'Kit com {count} potes herméticos',title,flags=re.I)
+        title=re.sub(r'^kit\s+(?=\d)','Kit com ',title,flags=re.I)
+        title=re.sub(r'^pacote\s+(?=\d)','Pacote com ',title,flags=re.I)
+    if re.fullmatch(r'Carregador\s+(?:(?:turbo|r[aá]pido)\s+)*USB-C\s+(?:de\s+)?\d+(?:[.,]\d+)? W',title,re.I):
+        return 'Carregador USB-C de '+re.search(r'\d+(?:[.,]\d+)? W',title).group()
+    # Remove repeated search phrases while retaining all numbers and specifications.
+    title=re.sub(r'\b((?:[^\W\d_]+\s+){1,3}[^\W\d_]+)(?:\s+\1\b)+',r'\1',title,flags=re.I)
+    return title[:1].upper()+title[1:] if title else clean_title(value)
 
 
 def commercial_facts(offer):
@@ -68,19 +102,21 @@ def commercial_facts(offer):
     price = offer['price_cents']
     unit_cents = (2*price+count)//(2*count) if verified and homogeneous and count and count>1 and scope=='single' else None
     return {'quantity':count,'unit':unit,'category':category,'specs':specs,'unit_cents':unit_cents,
+            'unit_approximate':unit_cents is not None and price%count!=0,
             'price_scope':scope or 'unknown','quantity_source':'manual' if count and manually_entered else 'title' if count else None}
 
 
 def opening_key(value):
-    return hashlib.sha256(value.splitlines()[0].encode()).hexdigest() if value else ''
+    line=next((line for line in value.splitlines() if line.strip() and line.strip()!=DISCLOSURE),'')
+    return hashlib.sha256(line.encode()).hexdigest() if line else ''
 
 
 def presentation_title(offer, suggestion=None):
-    original=clean_title(offer['name'])
+    original=native_title(offer['name'])
     if not suggestion:return original
-    title=clean_title(suggestion)
+    title=native_title(suggestion)
     facts=commercial_facts(offer)
-    essential=[*facts['specs'],*re.findall(r'\b\w*\d\w*\b',original)]
+    essential=[*SPEC.findall(original),*MODEL.findall(original),*BRAND.findall(original),*re.findall(r'\b\w*\d\w*\b',original)]
     product_word=next((word for word in re.findall(r'[^\W\d_]+',original.casefold())
                        if len(word)>2 and word not in {'kit','combo','caixa','pacote','novo','nova','oferta','com','para'}),None)
     if product_word:essential.append(product_word)
@@ -106,7 +142,8 @@ def render(style, offer, copy=None, *, previous_opening=''):
             'cozinha':'interest','roupas':'natural','fraldas':'direct','eletronicos':'minimal',
         }.get(facts['category'],'spontaneous')
     price=promotional_price(offer)
-    unit=f'{reais(facts["unit_cents"])} por {facts["unit"]}' if facts['unit_cents'] is not None else ''
+    unit_price=('aprox. ' if facts['unit_approximate'] else '')+reais(facts['unit_cents']) if facts['unit_cents'] is not None else ''
+    unit=f'{unit_price} por {facts["unit"]}' if unit_price else ''
     display_price=reais(offer['price_cents'])
     range_price=f'a partir de {display_price}' if facts['price_scope']=='range_min' else f'por {display_price}'
     simplified=re.sub(r'^(?:kit|pacote|combo|caixa)\s*(?:com|de)?\s+(?=\d)', '', title, flags=re.I) if facts['quantity'] else title
@@ -128,7 +165,8 @@ def render(style, offer, copy=None, *, previous_opening=''):
             body=[opening,f'*{title}*',detail,f'💰 {price}',unit]
     elif style=='direct':
         opening=f'🔥 *{simplified.upper()} {range_price.upper()}!*'
-        body=[opening,detail,f'💰 *Cada {facts["unit"]} sai por {reais(facts["unit_cents"])}!*' if unit else '']
+        unit_name='um' if facts['unit']=='body' else facts['unit']
+        body=[opening,detail,f'💰 *CADA {unit_name.upper()} SAI POR {unit_price.upper()}!*' if unit else '']
     elif style=='minimal':
         body=[f'*{title.upper()}*',f'💰 {display_price if facts["price_scope"]!="range_min" else range_price.capitalize()}',unit]
     else:
@@ -138,10 +176,9 @@ def render(style, offer, copy=None, *, previous_opening=''):
     link=offer.get('url')
     if link:body.append(f'🛒 {link}' if style=='minimal' else f'🛒 *COMPRE AQUI*\n{link}')
     body.append(NOTICE)
-    # Disclose next to the offer, before the CTA can be collapsed by the client.
     if offer.get('manual_quantity') and (not facts['quantity'] or not QUANTITY.search(title)):
         body.insert(1,f'Quantidade informada: {offer["manual_quantity"]}')
-    if link:body.insert(1,DISCLOSURE)
+    if link:body.insert(0,DISCLOSURE)
     return '\n\n'.join(filter(None,body)),title
 
 

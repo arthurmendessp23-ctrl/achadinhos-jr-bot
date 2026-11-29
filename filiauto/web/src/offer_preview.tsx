@@ -6,7 +6,7 @@ type Style={id:string;name:string}
 type Variation={message:string;title:string;applied:boolean}
 type Preview={
  product:{name:string;price_cents:number;quantity:number|null;manual_quantity:number|null;unit_cents:number|null;unit:string;
-  price_scope:string;variant_confirmed:boolean;source:string;photo:string|null;url:string;specs:string[]}|null
+  price_scope:string;variant_confirmed:boolean;source:string;photo:string|null;url:string;specs:string[];unit_approximate?:boolean}|null
  variants?:Record<string,Variation>
  reason?:string
  ai?:{provider:string;model?:string;at:string;input_tokens?:number;output_tokens?:number;elapsed_ms?:number}
@@ -70,7 +70,7 @@ export function ProductMessagePreview({root,style,styles,choose,save,canUseModel
      {product.source==='preview_manual'?' · informado manualmente':' · catálogo Shopee'}</dd></div>
     <div><dt>Quantidade</dt><dd>{product.quantity||product.manual_quantity||'Não identificada'}
      {(product.manual_quantity||product.source==='preview_manual'&&product.quantity)?' · informada manualmente':product.quantity?' · título do anúncio':''}</dd></div>
-    <div><dt>Preço por unidade</dt><dd>{product.unit_cents==null?'Dados insuficientes':money(product.unit_cents)+' por '+product.unit}</dd></div>
+    <div><dt>Preço por unidade</dt><dd>{product.unit_cents==null?'Dados insuficientes':(product.unit_approximate?'Aprox. ':'')+money(product.unit_cents)+' por '+product.unit}</dd></div>
     <div><dt>Variante</dt><dd>{product.variant_confirmed?'Identificada':'Não identificada pela API'}</dd></div>
     <div><dt>Estilo escolhido</dt><dd>{styles.find(item=>item.id===style)?.name||style}</dd></div>
     {product.specs.length>0&&<div><dt>Características do título</dt><dd>{product.specs.join(' · ')}</dd></div>}

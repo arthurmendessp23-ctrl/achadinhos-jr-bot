@@ -59,7 +59,7 @@ NICHES=(
           'Pets','Produtos de alimentação, higiene, passeio e descanso para animais. Exclua enfeites e acessórios humanos com estampas de animais.'),
     Niche(('moda','vestuario','roupas','calcados','roupas e calcados'),
           ('blusa feminina','camiseta masculina','vestido','calca jeans','tenis casual','sandalia'),
-          r'blusas?|camisetas?|vestidos?|calcas?|bermudas?|saias?|tenis|sandalias?|sapatos?|jaquetas?',
+          r'blusas?|camisetas?|vestidos?|calcas?|bermudas?|saias?|tenis|sandalias?|sapatos?|jaquetas?|(?:body|bodys|bodies) feminin[oa]s?',
           r'smartwatch|capa celular|pelucia|miniatura|roupa para cachorro|roupa pet',
           'Moda','Vestuário e calçados para pessoas. Exclua capas de eletrônicos e roupas para animais.'),
     Niche(('decoracao','decor','decoracao para casa'),

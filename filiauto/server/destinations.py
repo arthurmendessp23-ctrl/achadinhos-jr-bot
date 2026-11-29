@@ -35,9 +35,10 @@ def publication_capacity(rules, count):
 
 
 def message(template,offer):
-    amount=f"R$ {offer['price_cents']/100:,.2f}".replace(',','_').replace('.',',').replace('_','.')
-    values={'nome':offer['name'],'preco':amount,'link':offer.get('url',''),'nicho':offer.get('niche','')}
-    return re.sub(r'\{(nome|preco|link|nicho)\}',lambda m:values[m[1]],template)
+    from .operations import promotional_message
+    from .templates import render_message
+    if template==models.Destination(name='Padrão').message_template:return promotional_message(offer)
+    return render_message(template,offer)
 
 
 def evaluate(destination,offer,niches,usage=None,at=None):

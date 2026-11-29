@@ -13,6 +13,12 @@ LINK='https://shopee.com.br/product/123/456?utm_source=fixture'
 PRODUCT={'name':'Kit com 5 potes herméticos com tampa de 500 mL',
          'price_cents':3990,'price_scope':'single','source':'shopee','url':LINK,
          'product_key':'123:456','affiliate_link_provided':True}
+BODY={**PRODUCT,'name':'Kit 3 Body Feminino Manga Mula Body Feminino Drapeado Um Ombro Só Bory Feminino Suplex Premium',
+      'price_cents':7100}
+BODY_CAPTION='\n\n'.join((
+    'Publicidade','🔥 *3 BODYS FEMININOS POR R$ 71,00!*','💰 *CADA UM SAI POR APROX. R$ 23,67!*',
+    '🛒 *COMPRE AQUI*\n'+LINK,'Preço e disponibilidade podem mudar.',
+))
 
 
 class MessageFactsTest(TestCase):
@@ -24,7 +30,8 @@ class MessageFactsTest(TestCase):
         for reply in messages:
             self.assertIn('R$ 39,90',reply)
             self.assertIn('R$ 7,98',reply)
-            self.assertEqual(reply.count('#publi'),1)
+            self.assertTrue(reply.startswith('Publicidade\n\n'))
+            self.assertEqual(reply.count('Publicidade'),1)
             self.assertEqual(reply.count(LINK),1)
         self.assertEqual(message_styles.render('auto',PRODUCT),message_styles.render('direct',PRODUCT))
         self.assertEqual(message_styles.commercial_facts({**PRODUCT,'price_cents':3993})['unit_cents'],799)
@@ -52,7 +59,26 @@ class MessageFactsTest(TestCase):
             self.assertEqual(message_styles.presentation_title(offer,short),offer['name'])
         a,_=message_styles.render('interest',PRODUCT)
         b,_=message_styles.render('interest',PRODUCT,previous_opening=message_styles.opening_key(a))
-        self.assertNotEqual(a.splitlines()[0],b.splitlines()[0])
+        self.assertNotEqual(message_styles.opening_key(a),message_styles.opening_key(b))
+
+    def test_native_short_titles_and_exact_body_caption(self):
+        examples=(
+            (BODY['name'],'Kit com 3 bodys femininos'),
+            ('Kit 5 Potes Hermeticos Para Cozinha Organizadores Alimentos','Kit com 5 potes herméticos'),
+            ('Carregador Turbo Rapido USB Tipo C 65w Smartphone','Carregador USB-C de 65 W'),
+            ('Pacote 100 fraldas tamanho G','Pacote com 100 fraldas tamanho G'),
+            ('Panela de pressão 4,5 L aço inox modelo XP500','Panela de pressão 4,5 L aço inox modelo XP500'),
+        )
+        for source,title in examples:
+            with self.subTest(source=source):self.assertEqual(message_styles.native_title(source),title)
+        self.assertEqual(message_styles.render('auto',BODY),(BODY_CAPTION,'Kit com 3 bodys femininos'))
+        self.assertNotIn('23,67',message_styles.render('auto',{**BODY,'maximum_price_cents':8999})[0])
+        for style in message_styles.STYLES:
+            caption,title=message_styles.render(style,BODY)
+            self.assertEqual(title,'Kit com 3 bodys femininos')
+            self.assertNotIn('**',caption)
+            self.assertNotIn('#publi',caption)
+            self.assertIn(LINK,caption.splitlines()[-3] if style!='minimal' else caption)
 
 
 class OfferPreviewTest(TestCase):
@@ -77,7 +103,7 @@ class OfferPreviewTest(TestCase):
             'encrypted':self.repo.vault.encrypt(tid+':offerAdvisor','fixture'),
         })
         path='/workspaces/'+tid+'/ai-center/workspace/product-preview'
-        offer={**PRODUCT,'name':PRODUCT['name']+' para organizar alimentos','image_url':'https://cf.shopee.com.br/fixture'}
+        offer={**PRODUCT,'name':PRODUCT['name']+' uso doméstico','image_url':'https://cf.shopee.com.br/fixture'}
         with (patch('server.shopee.lookup',side_effect=lambda *_:dict(offer)) as shop,
               patch('server.shopee.fetch_image',return_value=self.image()),
               patch('server.selection_ai.provider_result',return_value=(
@@ -127,6 +153,7 @@ class OfferPreviewTest(TestCase):
             self.assertTrue(response.json()['passed'],response.text)
             self.assertIn(LINK,response.json()['message'])
             simulated.assert_called_once()
+            self.assertEqual(simulated.call_args.args[0]['message'],response.json()['message'])
             item.pop('image_url')
             response=self.call(path,{'url':LINK}).json()
             self.assertFalse(response['passed'])
@@ -134,3 +161,25 @@ class OfferPreviewTest(TestCase):
             self.assertEqual(simulated.call_count,1)
         jobs=self.repo.db.collection('distributionJobs').where(filter=firestore.FieldFilter('tenantId','==',tid))
         self.assertEqual(list(jobs.limit(1).stream()),[])
+
+    def test_body_caption_matches_preview_and_simulated_transport(self):
+        self.pro()
+        uid,tid=self.a['localId'],self.ta
+        self.operations.save_integration(uid,tid,models.Integration(provider='shopee',app_id='fixture',secret='fixture'))
+        channel=PrivateBot(self.operations).save_connection(uid,tid,models.ChannelConnection(name='Simulador'))
+        groups=Groups(self.operations)
+        group=groups.save(uid,tid,GroupInput(name='Moda',connection_id=channel['id'],external_id='sandbox-offers',
+                                            niche='Moda',start='00:00',end='00:00',all_day=True,interval_minutes=10))
+        groups.configure_automation(uid,tid,group['id'],AutomationPreferences(expected_revision=group['revision'],
+            niche='Moda',start='00:00',end='00:00',all_day=True,interval_minutes=10),'create')
+        root='/workspaces/'+tid
+        def lookup(*_):
+            return {**BODY,'nicheEvidence':{'categoryLabel':'Moda feminina'},'image_url':'https://cf.shopee.com.br/fixture'}
+        with (patch('server.shopee.lookup',side_effect=lookup),
+              patch('server.shopee.fetch_image',return_value=self.image()),
+              patch('server.distribution.simulate_transport',return_value={'state':'simulated'}) as simulated):
+            preview=self.call(root+'/ai-center/workspace/product-preview',{'url':LINK}).json()
+            self.assertEqual(preview['variants']['auto']['message'],BODY_CAPTION)
+            result=self.call(root+'/group-automations/'+group['id']+'/preflight',{'url':LINK}).json()
+            self.assertTrue(result['passed'],result)
+            self.assertEqual(simulated.call_args.args[0]['message'],BODY_CAPTION)

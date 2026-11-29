@@ -122,7 +122,7 @@ class MessagePreferences:
             applied=bool(copy and message!=message_styles.render(style,offer,previous_opening=previous_opening)[0])
             return message,name,applied
         verified_name=message_styles.presentation_title(offer,message_name)
-        used=bool(message_name and verified_name!=message_styles.clean_title(offer['name']))
+        used=bool(message_name and verified_name!=message_styles.native_title(offer['name']))
         named={**offer,'name':verified_name} if used else offer
         if body:
             try:

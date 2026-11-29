@@ -12,7 +12,7 @@ const variables = [
 ]
 
 export function WhatsAppText({message}:{message:string}){
- return <div className="message-chat-text">{message.split(/(\*[^*\n]+\*|_[^_\n]+_|~[^~\n]+~|```[^`]+```)/g).map((part,index)=>{
+ return <div className="message-chat-text">{message.split(/(https?:\/\/[^\s]+|(?<!\*)\*[^*\n]+\*(?!\*)|_[^_\n]+_|~[^~\n]+~|```[^`]+```)/g).map((part,index)=>{
    if(part.startsWith('```')&&part.endsWith('```')&&part.length>6)return <code key={index}>{part.slice(3,-3)}</code>
    if(part.length>2&&part[0]===part.at(-1)){
     if(part.startsWith('*'))return <strong key={index}>{part.slice(1,-1)}</strong>
