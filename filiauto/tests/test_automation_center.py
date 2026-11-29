@@ -84,6 +84,113 @@ class AutomationCenterTest(TestCase):
         self.assertEqual(self.call(root,method='GET').status_code,404)
         self.assertEqual(self.call('/workspaces/'+self.tb+'/operational-logs?after='+item['id'],method='GET').status_code,404)
 
+    def test_full_ai_sample_and_operational_proof_are_independent(self):
+        from server.selection_ai import automation_hints
+        from server.offer_selection import order
+        self.pro()
+        tid,revision=self.ta,uuid4().hex
+        root='/workspaces/'+tid+'/ai-center/workspace'
+        provider={'provider':'groq','model':'fixture','allow_paid':True,
+                  'input_price_million':1,'output_price_million':1}
+        state={'config':provider,'revision':revision,'uses':{'messages':True,'selection':True},
+               'encrypted':self.repo.vault.encrypt(tid+':offerAdvisor','fixture'),'budget_usd':1}
+        ref=self.repo.db.collection('tenants').document(tid).collection('settings').document('offerAdvisor')
+        ref.set(state)
+        copy={'headline':'Fone de ouvido Bluetooth','detail':'sem fio'}
+        ranks={'decisions':[{'decision':'rejeitar','reason':'repetitivo'},{'decision':'aprovar','reason':'relevante'}]}
+        with patch('server.selection_ai.provider_result',side_effect=[(copy,[70,13]),(ranks,[110,22])]) as model:
+            self.assertEqual(self.call(root+'/full-test',{'revision':revision}).status_code,400)
+            model.assert_not_called()
+            self.assertEqual(self.call(root,method='GET').json()['runtime']['status'],'key_saved')
+            response=self.call(root+'/full-test',{'revision':revision,'authorized':True})
+            self.assertEqual(response.status_code,200,response.text)
+            sample=response.json()
+            self.assertTrue(sample['passed'],sample)
+            self.assertIn('https://exemplo.invalid/fone-bluetooth',sample['tasks']['copy']['message'])
+            self.assertEqual(sample['tasks']['copy']['evidence']['output_tokens'],13)
+            self.assertGreater(sample['tasks']['selection']['adjusted'],0)
+            self.assertEqual(model.call_count,2)
+        self.assertEqual(self.call(root,method='GET').json()['runtime']['status'],'waiting')
+        for event_revision,reason,outcome,calls in (
+            (uuid4().hex,'ai_completed','accepted',1),(revision,'ai_cache','cache',0),
+        ):
+            record(self.repo.db,'message_ai',operation=tid,ai_revision=event_revision,task='copy',
+                   reason=reason,outcome=outcome,calls=calls,provider='groq',model='fixture')
+            self.assertEqual(self.call(root,method='GET').json()['runtime']['status'],'waiting')
+        rows=[('fone',{'name':'Fone de ouvido Bluetooth sem fio','price_cents':7990,'rate_percent':8}),
+              ('headset',{'name':'Headset Bluetooth com microfone','price_cents':7990,'rate_percent':8}),
+              ('cera',{'name':'Panela para depilação','price_cents':7990})]
+        with patch('server.selection_ai.provider_result',return_value=(ranks,[110,22])) as model:
+            adjusted=automation_hints(self.repo,self.a['localId'],tid,rows,{},[],'tecnologia',
+                                      {'operation':tid,'group':uuid4().hex,'correlation':uuid4().hex})
+            self.assertEqual(set(adjusted),{'fone','headset'})
+            model.assert_called_once()
+            self.assertEqual(order(rows,'tecnologia',[],{},now())[0][0],'fone')
+            self.assertEqual(order(rows,'tecnologia',[],{},now(),hints=adjusted)[0][0],'headset')
+        status=self.call(root,method='GET').json()['runtime']
+        self.assertEqual(status['status'],'working')
+        self.assertEqual(status['last_success']['details']['task'],'selection')
+        record(self.repo.db,'message_ai',operation=tid,ai_revision=revision,task='copy',
+               reason='ai_fallback',outcome='rate',calls=1,provider='groq',model='fixture')
+        self.assertEqual(self.call(root,method='GET').json()['runtime']['status'],'limit')
+        self.login(self.b)
+        self.assertEqual(self.call(root,method='GET').status_code,404)
+
+    def test_full_ai_sample_validates_all_message_styles(self):
+        from server.message_styles import STYLES
+        self.pro()
+        tid,revision=self.ta,uuid4().hex
+        root='/workspaces/'+tid+'/ai-center/workspace/full-test'
+        self.repo.db.collection('tenants').document(tid).collection('settings').document('offerAdvisor').set({
+            'revision':revision,'uses':{'messages':True,'selection':False},
+            'config':{'provider':'groq','model':'fixture','allow_paid':True,'input_price_million':1,'output_price_million':1},
+            'encrypted':self.repo.vault.encrypt(tid+':offerAdvisor','fixture'),'budget_usd':1,
+        })
+        messages=set()
+        with patch('server.selection_ai.provider_result',return_value=(
+                {'headline':'Fone de ouvido Bluetooth','detail':'sem fio'},[50,10])) as model:
+            for style in STYLES:
+                result=self.call(root,{'revision':revision,'authorized':True,'style':style}).json()
+                self.assertTrue(result['passed'],result)
+                message=result['tasks']['copy']['message']
+                self.assertIn('Publicidade.',message)
+                self.assertIn('R$ 79,90',message)
+                messages.add(message)
+            self.assertEqual(model.call_count,5)
+        self.assertEqual(len(messages),5)
+
+    def test_full_ai_draft_requires_authorization_and_carries_matching_proof(self):
+        self.pro()
+        tid=self.ta
+        root='/workspaces/'+tid+'/ai-center'
+        tenant=self.repo.db.collection('tenants').document(tid)
+        ref=tenant.collection('settings').document('offerAdvisor')
+        model='example/free-model:free'
+        form={'config':{'provider':'openrouter','model':model,'allow_paid':True},
+              'secret':'temporary-fixture','messages':True,'selection':False,'automatic':True}
+        ref.collection('catalogues').document('openrouter').set({
+            'key_version':key('openrouter:temporary-fixture'),'checked':now(),'models':[model],
+            'billing':{model:'free'},'metadata':{model:{'structured':True}},
+        })
+        with (patch('server.ai_center.facts',return_value={'structured':True,'rates':{'requests_day':50}}),
+              patch('server.selection_ai.provider_result',return_value=(
+                  {'headline':'Fone de ouvido Bluetooth','detail':'sem fio'},[50,10])) as provider):
+            body={'revision':None,'profile':form}
+            self.assertEqual(self.call(root+'/workspace/full-test',body).status_code,400)
+            provider.assert_not_called()
+            tested=self.call(root+'/workspace/full-test',{**body,'authorized':True})
+            self.assertEqual(tested.status_code,200,tested.text)
+            self.assertTrue(tested.json()['passed'],tested.text)
+            self.assertFalse(ref.get().exists)
+            self.assertFalse(ref.collection('providers').document('openrouter').get().exists)
+            self.assertNotIn('temporary-fixture',str(ref.collection('diagnostics').document('draft').get().to_dict()))
+            saved=self.call(root+'/workspace',form,'PUT')
+        self.assertEqual(saved.status_code,200,saved.text)
+        self.assertEqual(self.call(root+'/workspace',method='GET').json()['runtime']['status'],'waiting')
+        revoked=self.call(root+'/providers/openrouter/revoke-key',{'revision':saved.json()['revision']})
+        self.assertEqual(revoked.status_code,200,revoked.text)
+        self.assertEqual(self.call(root+'/workspace',method='GET').json()['runtime']['status'],'not_configured')
+
     def test_publication_windows_use_local_time_and_active_edits_wake_existing_jobs(self):
         self.pro()
         uid,tid=self.a['localId'],self.ta

@@ -16,9 +16,9 @@ const whatsappState:Record<string,string>={
 }
 const stamp=(value:string)=>new Date(value).toLocaleString('pt-BR')
 
-export function OperationalLogs({root,initialGroup='',admin=false}:{root:string;initialGroup?:string;admin?:boolean}){
+export function OperationalLogs({root,initialGroup='',initialSearch='',admin=false}:{root:string;initialGroup?:string;initialSearch?:string;admin?:boolean}){
  const [items,setItems]=useState<Event[]>([]),[cursor,setCursor]=useState<string|null>(null),[health,setHealth]=useState<Diagnostics|null>(null)
- const [search,setSearch]=useState(''),[group,setGroup]=useState(initialGroup),[automation,setAutomation]=useState('')
+ const [search,setSearch]=useState(initialSearch),[group,setGroup]=useState(initialGroup),[automation,setAutomation]=useState('')
  const [operation,setOperation]=useState(''),[level,setLevel]=useState(''),[hours,setHours]=useState('24')
  const [notice,setNotice]=useState(''),[loaded,setLoaded]=useState(false),[loadingMore,setLoadingMore]=useState(false)
  const [retention,setRetention]=useState('')

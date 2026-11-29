@@ -6,7 +6,8 @@ import {OperationalLogs} from './operational_logs'
 import {QueueForecast,type Schedule} from './queue_forecast'
 import {ScoutFilters,scoutOrderLabel,scoutPayload,type ScoutCriteria} from './scout_filters'
 import {TutorialButton} from './tutorials'
-import {SmartFlowGroup} from './smartflow'
+import {CoverageIndicator,SmartFlowGroup,messageEngineLabel,type Coverage,type MessageEngine} from './smartflow'
+import {Icon} from './ui'
 import './automations_center.css'
 
 type Preferences = {
@@ -17,7 +18,12 @@ type Preferences = {
 type Routine = {
  id:string; name:string; revision:string; channel:string; mode:string; registered:boolean
  settings?:Preferences; template?:string|null; pending?:number; sent?:number; simulated?:number
+ phase?:string;found?:number;eligible?:number;coverage?:Coverage;message_engine?:MessageEngine
 }
+const phaseLabels:Record<string,string>={stocked:'Fila abastecida',searching:'Garimpando',analyzing:'Analisando',preparing:'Preparando',
+ refilling:'Reabastecendo',empty:'Sem ofertas aptas',waiting:'Aguardando rodada',not_scheduled:'Aguardando agenda',
+ shopee_rate:'Limite da Shopee',shopee_busy:'Aguardando Shopee',catalogue_error:'Falha no catálogo',
+ plan_quota:'Limite do plano',run_quota:'Limite de consultas',disconnected:'Desconectada',error:'Falha registrada'}
 type Editor = {group:Routine; criteria:ScoutCriteria; interval:number; start:string; end:string; allDay:boolean; commission:string; discount:string; template:string}
 type RoutineAction = 'start'|'pause'|'remove'
 const actions = {
@@ -56,12 +62,13 @@ function RoutineCard({row,root,owner,busy,checked,onSelect,edit,toggle,remove}:{
     ])
     if(alive){setForecast({schedule,offset:Date.parse(schedule.server_time)-(before+Date.now())/2});setBlocker(status.blocker||'')}
    }catch{if(alive)setBlocker('A previsão será atualizada na próxima consulta.')}
-   finally{if(alive)timer=window.setTimeout(refresh,8000)}
+   finally{if(alive)timer=window.setTimeout(refresh,15000)}
   }
   void refresh()
   return()=>{alive=false;window.clearTimeout(timer)}
  },[root,row.id,row.revision,active])
  const name=identity?.name||row.name,prefs=row.settings
+ const healthy=active&&!blocker&&['stocked','searching','analyzing','preparing','refilling'].includes(row.phase||'')
  if(!prefs)return null
  return <article className="panel automation-card" data-selected={checked}>
   <header className="automation-card-header">
@@ -70,7 +77,8 @@ function RoutineCard({row,root,owner,busy,checked,onSelect,edit,toggle,remove}:{
    </label>}
    <div className="automation-identity">
     <GroupAvatar root={root} id={row.id} name={name} hasPhoto={identity?.has_photo}/>
-    <div><h2>{name}</h2><span className={active?'automation-live':'muted'}>{active?'● Em andamento':'● Pausada'}{row.channel==='simulation'?' · Simulação':''}</span></div>
+    <div><h2>{name}</h2><span className="dashboard-state" data-healthy={healthy}>{active?
+     blocker?'Publicação em espera':phaseLabels[row.phase||'']||'Aguardando estado':'Pausada'}{row.channel==='simulation'?' · Simulação':''}</span></div>
    </div>
    <details className="operation-menu"><summary aria-label={'Ações de '+name}>⋯</summary><div className="row-actions">
     <a href={address(row.id)}>Visualizar fila</a><a href={address(row.id,true)}>Visualizar histórico</a>
@@ -80,6 +88,7 @@ function RoutineCard({row,root,owner,busy,checked,onSelect,edit,toggle,remove}:{
      <button type="button" className="text-button" disabled={busy} onClick={remove}>Remover automação</button></>}
    </div></details>
   </header>
+  {row.coverage&&<CoverageIndicator coverage={row.coverage} phase={row.phase}/>}
   <dl className="automation-facts">
    <div><dt>Nicho</dt><dd>{prefs.niche}</dd></div>
    <div><dt>Faixa de preço</dt><dd>{prefs.minimum_cents?money(prefs.minimum_cents):'Sem mínimo'} até {prefs.maximum_cents<100000000?money(prefs.maximum_cents):'sem máximo'}</dd></div>
@@ -87,10 +96,18 @@ function RoutineCard({row,root,owner,busy,checked,onSelect,edit,toggle,remove}:{
    <div><dt>Frequência</dt><dd>A cada {prefs.interval_minutes} min</dd></div>
    <div><dt>Horário de publicação</dt><dd>{prefs.all_day?'24 horas':prefs.start+'–'+prefs.end}</dd></div>
    <div><dt>Ofertas pendentes</dt><dd>{row.pending??0}</dd></div>
-   <div><dt>Ofertas enviadas</dt><dd>{row.sent??0}{Boolean(row.simulated)&&' · '+row.simulated+' simuladas'}</dd></div>
+   <div><dt>Aceitas pelo aparelho</dt><dd>{row.sent??0}{Boolean(row.simulated)&&' · '+row.simulated+' simuladas'}</dd></div>
+   <div><dt>Encontradas na rodada</dt><dd>{row.found??'—'}</dd></div>
+   <div><dt>Elegíveis na rodada</dt><dd>{row.eligible??'—'}</dd></div>
   </dl>
+  <p className="automation-engine muted">{messageEngineLabel(row.message_engine)}
+   {row.message_engine&&<small> · última preparação</small>}</p>
   {active&&(blocker?<p className="automation-wait" role="status">{blocker}</p>:forecast?<QueueForecast {...forecast}/>:<p className="automation-wait" role="status">Buscando previsão da próxima oferta…</p>)}
-  {owner&&<button className={active?'secondary full operation-pill':'primary full operation-pill automation-action'} type="button" disabled={busy} onClick={toggle}>{active?'Pausar automação':'Iniciar automação'}</button>}
+  <div className="row-actions automation-card-actions">
+   {owner&&<button className={active?'secondary':'primary'} type="button" aria-label={active?'Pausar automação':'Iniciar automação'} disabled={busy} onClick={toggle}><Icon name={active?'pause':'play'} size={16}/> {active?'Pausar':'Iniciar'}</button>}
+   {owner&&<button className="secondary" type="button" disabled={busy} onClick={edit}><Icon name="settings" size={16}/> Configurar</button>}
+   <a className="secondary inline" href={'/app?'+new URLSearchParams({area:'smartflow',group:row.id})}><Icon name="smartflow" size={16}/> Ver detalhes</a>
+  </div>
  </article>
 }
 
@@ -129,7 +146,7 @@ export function AutomationsCenter({workspace,enabled,customMessages,suggestedNic
   let alive=true,timer:number
   async function refresh(){
    try{if(!busyRef.current)await load()}catch(e){if(alive&&!busyRef.current)setNotice(errorMessage(e))}
-   finally{if(alive&&!showSmartFlow)timer=window.setTimeout(refresh,10000)}
+   finally{if(alive&&!showSmartFlow)timer=window.setTimeout(refresh,20000)}
   }
   void refresh()
   return()=>{alive=false;window.clearTimeout(timer)}
@@ -170,7 +187,7 @@ export function AutomationsCenter({workspace,enabled,customMessages,suggestedNic
    setNotice(`Automações ${actions[action].done}: ${completed.length} de ${eligible.length}.`)
   })
  }
- if(showLogs&&selected)return <><a href={address(selected)}>‹ Voltar à fila</a><OperationalLogs root={root} initialGroup={selected}/></>
+ if(showLogs&&selected)return <><a href={address(selected)}>‹ Voltar à fila</a><OperationalLogs root={root} initialGroup={selected} initialSearch={query.get('execution')||''}/></>
  if(!access)return <><div className="tutorial-entry"><TutorialButton guide="automation"/></div><section className="panel"><h2>Automações <span className="tag">Pro</span></h2><p>Encontre ofertas e abasteça a fila de cada grupo com filtros e horários próprios.</p>{owner&&<a className="primary inline" href="/conta/assinatura">Ver Filiauto Pro</a>}</section></>
  if(selected&&!rows)return <p role="status">{notice||'Carregando automação…'}</p>
  if(selected&&!rows?.some(row=>row.id===selected&&row.registered))return <section className="panel"><p>Automação indisponível.</p><a href="/app?area=automations">Todas as automações</a></section>

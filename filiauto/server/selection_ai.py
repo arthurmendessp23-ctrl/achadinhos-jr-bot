@@ -252,7 +252,7 @@ class Advice:
         self.secret=secret
         self.revision=revision
 
-    def run(self, items, *, authorized=False, count_limit=None, run_budget=None, progress=lambda *_:None, active=lambda:True, niche_guide='', budget_usd=None, task='selection', copy_tone=None, limits=None):
+    def run(self, items, *, authorized=False, count_limit=None, run_budget=None, progress=lambda *_:None, active=lambda:True, niche_guide='', budget_usd=None, task='selection', copy_tone=None, limits=None, fresh=False):
         cfg=self.config
         if cfg.provider=='none' or not items:return {},{'status':'motor nativo','calls':0,'cached':0}
         if not local_allowed(cfg.provider,cfg.model) or (cfg.provider!='ollama' and not (authorized and self.secret)):
@@ -260,7 +260,7 @@ class Advice:
         start=time.monotonic()
         cache=self.store.collection('cache')
         styled=copy_tone is not None and copy_tone.startswith('estilo_')
-        cache_enabled=not (styled and task=='sample')
+        cache_enabled=not (fresh or styled and task=='sample')
         selected=items[:count_limit or MODES[cfg.mode]]
         cache_refs={identifier:cache.document(key(json.dumps([VERSION,cfg.provider,cfg.model,cfg.mode,self.revision,niche_guide,
                                                               *([copy_tone] if copy_tone is not None else []),data],sort_keys=True)))
@@ -349,8 +349,10 @@ class Advice:
             shared=(plan_day.get(transaction=tx).to_dict() or {}) if track_plan else {}
             burst=burst_ref.get(transaction=tx).to_dict() or {} if cfg.requests_minute or cfg.tokens_minute else {}
             if burst.get('period')!=minute:burst={}
-            if running.get('until',now())>now() or backoff.get('until',now())>now():
-                raise Limited('Há outra análise em curso ou espera do provedor.')
+            if backoff.get('until',now())>now():
+                raise Limited('Aguardando o intervalo definido pelo provedor.', 1 if backoff.get('rate') else 0)
+            if running.get('until',now())>now():
+                raise Limited('Há outra análise de IA em curso.')
             ceiling=cfg.tokens_run if run_budget is None else min(cfg.tokens_run,run_budget)
             if (reservation>ceiling or cfg.tokens_month is not None and reservation+state.get('reserved',0)>cfg.tokens_month
                     or cfg.requests_month is not None and state.get('calls',0)>=cfg.requests_month):
@@ -375,7 +377,8 @@ class Advice:
             state=lock.get(transaction=tx).to_dict() or {}
             if state.get('fence')==fence:tx.delete(lock)
         try:reserve(self.db.transaction())
-        except Limited as error:return decisions,{**stats,'status':str(error)}
+        except Limited as error:
+            return decisions,{**stats,'status':str(error),'outcome':'rate' if error.retry else 'budget_or_policy'}
         stats['reserved_tokens']=reservation
         tokens=None
         try:
@@ -387,6 +390,7 @@ class Advice:
             if cfg.provider=='openrouter' and budget_usd is not None and not free_model(cfg.provider,cfg.model):
                 options['routing_cap']={'prompt':cfg.input_price_million,'completion':cfg.output_price_million,'request':0}
             raw,tokens=provider_result(cfg.provider,cfg.model,self.secret,prompt,output,observed=observed,**options)
+            stats['model_response']=True
             if observed:
                 metadata={'limits':observed,'at':now(),'provider':cfg.provider,'model':cfg.model}
                 counters.document('provider-'+usage_scope).set(metadata)
@@ -411,11 +415,11 @@ class Advice:
                 if cache_enabled:batch.set(cache_refs[identifier],{'value':value,'expiresAt':now()+timedelta(days=1)})
                 decisions[identifier]=value
             if cache_enabled:batch.commit()
-            stats.update(status='concluído',outcome='accepted')
+            stats.update(status='concluído',outcome='accepted',fresh_ids=[identifier for identifier,_ in missing])
         except Limited as error:
             stats['status']=str(error)
             stats['outcome']='rate' if error.retry else 'invalid_output'
-            if error.retry:cooldown.set({'until':now()+timedelta(seconds=error.retry)})
+            if error.retry:cooldown.set({'until':now()+timedelta(seconds=error.retry),'rate':True})
         except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as error:
             stats['status']='Provedor indisponível ou resposta incompatível.'
             stats['outcome']=('timeout' if isinstance(error,httpx.TimeoutException) else
@@ -436,7 +440,22 @@ def advice_evidence(config,stats,task):
             **{k:stats[k] for k in ('input_tokens','output_tokens','elapsed_ms','provider_code') if stats.get(k) is not None}}
 
 
-def automation_hints(platform, uid, tid, rows, histories, context, niche, trace):
+def ranking_items(rows, histories, context, niche, instant, config, weights=None):
+    eligible=[]
+    for identifier,item in rows:
+        assessment=evaluate(item,niche,context,histories.get(identifier,()),instant,weights)
+        if assessment['status']=='elegível':
+            eligible.append((identifier,item,assessment))
+    eligible.sort(key=lambda row:(-row[2]['score'],row[0]))
+    if config.mode=='econômico':
+        # Spend on close comparisons where a bounded hint can change the order.
+        eligible=[row for index,row in enumerate(eligible) if any(
+            abs(row[2]['score']-peer[2]['score'])<=8
+            for peer in eligible[max(0,index-1):index]+eligible[index+1:index+2])]
+    return [(identifier,payload(item,assessment)) for identifier,item,assessment in eligible]
+
+
+def automation_hints(platform, uid, tid, rows, histories, context, niche, trace, weights=None):
     from .operational_logs import record
     from .scout_niches import guidance
     tenant=platform.db.collection('tenants').document(tid)
@@ -452,12 +471,8 @@ def automation_hints(platform, uid, tid, rows, histories, context, niche, trace)
     platform.require(uid,tid,'ai',write=True)
     secret=platform.vault.decrypt(tid+':offerAdvisor',settings['encrypted']) if settings.get('encrypted') else ''
     instant=now()
-    items=[]
-    for identifier,item in rows:
-        assessment=evaluate(item,niche,context,histories.get(identifier,()),instant)
-        if assessment['status']=='incompatível' or (config.mode=='econômico' and assessment['status']!='inconclusivo'):
-            continue
-        items.append((identifier,payload(item,assessment)))
+    rows=dict(rows)
+    items=ranking_items(rows.items(),histories,context,niche,instant,config,weights)
     if not items:
         record(platform.db,'scout_ai',**trace,reason='ai_no_candidates',task='selection',outcome='not_requested')
         return {}
@@ -477,7 +492,8 @@ def automation_hints(platform, uid, tid, rows, histories, context, niche, trace)
             if free_model(backup.provider,backup.model) or (backup.allow_paid and settings.get('strategy') in {'balanced','quality'} and settings.get('budget_usd') is not None):
                 other=platform.vault.decrypt(tid+':ai-center:'+reserve,saved['encrypted']) if saved.get('encrypted') else ''
                 if stats.get('calls'):
-                    record(platform.db,'scout_ai',**trace,reason='ai_fallback',**advice_evidence(config,stats,'selection'))
+                    record(platform.db,'scout_ai',**trace,ai_revision=settings['revision'],reason='ai_fallback',
+                           **advice_evidence(config,stats,'selection'))
                 result,stats=Advice(platform.db,ref,backup,other,saved['revision']).run(
                     items,authorized=backup.allow_paid and platform.profile.name=='development',
                     active=lambda:active() and ref.collection('providers').document(reserve).get().get('revision')==saved['revision'],
@@ -485,10 +501,18 @@ def automation_hints(platform, uid, tid, rows, histories, context, niche, trace)
                     niche_guide=guidance(niche),budget_usd=settings.get('budget_usd'),limits=platform.features(tid)['limits'])
                 config=backup
                 fallback=bool(result)
-    record(platform.db,'scout_ai',**trace,eligible=len(result),found=len(items),
-           reason='ai_reserve' if fallback else 'ai_cache' if result and not stats.get('calls') else 'ai_completed' if result else 'ai_fallback',
+    applied={}
+    for identifier,adjustment in hints(result).items():
+        if not adjustment:continue
+        values=(rows[identifier],niche,context,histories.get(identifier,()),instant,weights)
+        if evaluate(*values)['score']!=evaluate(*values,hint=adjustment)['score']:
+            applied[identifier]=adjustment
+    reason=('ai_reserve' if fallback else 'ai_completed') if applied.keys() & set(stats.get('fresh_ids',())) else (
+        'ai_cache' if applied else 'ai_no_effect' if result else 'ai_fallback')
+    record(platform.db,'scout_ai',**trace,ai_revision=settings['revision'],eligible=len(applied),found=len(items),
+           reason=reason,
            **advice_evidence(config,stats,'selection'))
-    return hints(result)
+    return applied
 
 
 def hints(results):

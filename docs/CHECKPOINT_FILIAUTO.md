@@ -1,3 +1,15 @@
+## Painel premium, diagnóstico de IA e guias de fornecedores (29/11/2026)
+
+O painel autenticado recebeu a identidade roxa da referência, com superfícies em camadas, bordas iluminadas, ícones e componentes compartilhados. O Início traz quatro indicadores da operação, status dos grupos e eventos recentes. O contador Garimpo hoje acumula os registros das rodadas canônicas por grupo no dia de São Paulo. O SmartFlow tem rota própria e continua consultando detalhes de um único grupo por vez. Publicações aceitas pelo aparelho e simulações têm rótulos separados.
+
+O modo econômico da seleção automática antes concentrava chamadas em candidatos inconclusivos, que não tinham pontuação no ranking. A IA agora auxilia a ordenar as ofertas elegíveis com pontuações próximas. A evidência operacional registra consulta, resultado aplicado ou fallback, correlação, revisão ativa e tokens quando o provedor os informa. A origem da mensagem fica gravada junto à tarefa e aparece no histórico e na automação. O índice por revisão está em `filiauto/docker/operational.indexes.json`.
+
+**Testar IA** consulta catálogo. **Testar funcionamento completo** usa exemplos fictícios com autorização por execução, no ambiente de desenvolvimento, sob as guardas de orçamento, preços e cotas existentes. O diagnóstico pode usar a configuração provisória ou a configuração salva. A comprovação **IA FUNCIONANDO** exige chamada aplicada pelo worker nas últimas 24 horas e vinculada à revisão vigente. A interface mostra a última aplicação confirmada e a causa do fallback mais recente. Chaves temporárias ficam fora do armazenamento de credenciais.
+
+Os dez guias da Central cobrem Groq, Gemini, OpenAI, Anthropic, OpenRouter, DeepSeek, Mistral, xAI, Ollama local e o endpoint HTTPS do administrador. O desenvolvimento local continua separado da homologação. Os testes usaram respostas controladas e transporte simulado. O ambiente operacional e o worker existente ficaram fora das execuções de validação.
+
+Passaram 37 testes de regressão no Docker isolado, três cenários dirigidos de IA e o build TypeScript/Vite. A aceitação no Chrome conferiu 11 rotas em 360, 390, 1.024 e 1.440 px, os dez tutoriais e os estados de teste, fallback e aplicação. O painel local respondeu HTTP 200. Foram feitas zero chamadas a modelos externos.
+
 ## Texto das novas ofertas automáticas
 
 Ao preparar uma nova oferta automática, a fila omite a linha isolada com a porcentagem de desconto. Quando o modelo usa o rótulo `Publicidade`, a mensagem informa `A compra pode gerar comissão.`. Preços, link e mensagens manuais são preservados. A mudança vale para novos registros de fila.

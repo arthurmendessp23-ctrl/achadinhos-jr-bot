@@ -12,6 +12,20 @@
   background: linear-gradient(145deg,#382053,#231832); box-shadow: inset 0 0 17px #8d4bdf22;
 }
 .ai-page-grid { display: grid; grid-template-columns: minmax(0,1.14fr) minmax(0,1fr); gap: 20px; }
+.ai-preview-column {display:grid;gap:16px;align-content:start;min-width:0}
+.ai-runtime :is(p,small) {display:block;margin:7px 0 0;color:var(--premium-muted);overflow-wrap:anywhere}
+.ai-runtime .section-heading {margin:0;align-items:center;flex-wrap:wrap;gap:10px}
+.ai-runtime-status {display:inline-block;padding:5px 11px;border-radius:999px;border:1px solid #87509e;background:#3e2457;color:#f1cdff}
+.ai-runtime-status[data-state=working] {border-color:#2e8757;background:#154832;color:#bbffd4}
+.ai-runtime-status:is([data-state=limit],[data-state=fallback],[data-state=error]) {border-color:#996438;background:#44291f;color:#ffdcad}
+.ai-guide progress {display:block;margin-block:5px 15px}
+.ai-guide :is(footer,.row-actions) {margin-block:12px;flex-wrap:wrap}
+.ai-full-test dl {display:grid;gap:3px;margin:7px 0}
+.ai-full-test dl>div {display:flex;justify-content:space-between;gap:5px;padding:7px 9px;border-bottom:1px solid var(--premium-line)}
+.ai-full-test dd {margin:0}
+.ai-full-test [data-result=done] dd {color:#a8f3c3}
+.ai-full-test [data-result=failed] dd {color:#ffb7b7}
+.ai-full-test [data-result=skipped] dd {color:var(--premium-muted)}
 .ai-glass {
   margin: 0; min-width: 0; padding: clamp(16px,2vw,26px); border-radius: var(--premium-radius); border: 1px solid var(--premium-line);
   background: var(--premium-surface); box-shadow: var(--premium-shadow);

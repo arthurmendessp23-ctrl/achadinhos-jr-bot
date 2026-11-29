@@ -39,7 +39,7 @@ export function ScoutPanel({workspace,onArt,suggestedNiche=''}:{workspace:Worksp
    <form onSubmit={e=>{e.preventDefault();search()}}>
     <ScoutFilters collapseExtras value={criteria} change={value=>{setCriteria(value);setNext(null)}}/>
     <label>Produto ou palavra-chave (opcional)<input maxLength={120} placeholder="Ex.: frigideira antiaderente" value={keyword} onChange={e=>{setKeyword(e.target.value);setNext(null)}}/></label>
-    <button className="primary" disabled={busy||workspace.role!=='owner'}>{busy?'Buscando ofertas…':'Encontrar ofertas'}</button>
+    <button className="primary scout-search-button" disabled={busy||workspace.role!=='owner'}><Icon name="scout" size={19}/> {busy?'Buscando ofertas…':'Encontrar ofertas'}</button>
    </form>
   </section>
   {notice&&<p className="feedback" role="status">{notice} {notice.startsWith('Produto adicionado')&&<a href="/app?area=offers">Abrir Ofertas manuais</a>}</p>}

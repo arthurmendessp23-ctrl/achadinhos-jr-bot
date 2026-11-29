@@ -12,6 +12,15 @@ type Activity={found:number;matched:number|null;eligible:number;prepared:number|
  integration_capacity?:{status:string;slots:number;retry_at?:string};
  last:Record<string,number>;reasons:Record<string,number>}
 export type Coverage={ready:number;minutes:number;minimum_minutes:number;target_minutes:number;critical_minutes:number;average_refill_seconds:number|null;next_publication:string|null}
+export type MessageEngine={source:string;outcome:string;provider?:string;model?:string;at:string;
+ input_tokens?:number;output_tokens?:number;elapsed_ms?:number;provider_code?:number}
+export function messageEngineLabel(engine?:MessageEngine){
+ if(!engine)return 'Origem da mensagem ainda sem registro'
+ if(engine.source==='ai_fallback')return 'IA temporariamente indisponível · motor nativo ativo'
+ if((engine.source==='ai_completed'||engine.source==='ai_cache')&&engine.model)
+  return 'Mensagens: IA '+engine.provider?.toUpperCase()+' / '+engine.model+(engine.source==='ai_cache'?' · cache':'')
+ return 'Mensagens: Motor nativo'
+}
 type Worker={status:string;heartbeat:string|null}
 type Health={backend:string;database:string;scout:Worker;dispatch:Worker;shopee?:string;whatsapp?:string;pending?:number;overdue?:number}
 type Event={id:string;code:string;level:string;at:string;message:string;offer?:string;job?:string;automation?:string;correlation?:string;
@@ -40,6 +49,7 @@ const labels:Record<string,string>={
  plan_quota:'Limite do plano atingido',error:'Falha registrada',unknown:'Resultado incerto',
  ai_completed:'IA aplicada',ai_reserve:'IA alternativa aplicada',ai_cache:'Resultado da IA reutilizado',
  ai_native:'Motor nativo · sem IA',ai_fallback:'Motor nativo após tentativa de IA',ai_no_candidates:'Nenhum candidato precisou de IA',
+ ai_no_effect:'Resposta processada · pontuação preservada',
 }
 const known=(value?:string)=>value?labels[value]||value.replaceAll('_',' '):'Sem informação'
 const date=(value?:string|null)=>value?new Date(value).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'}):'—'
@@ -77,19 +87,32 @@ function GroupName({root,group}:{root:string;group:Group}){
  </div></div>
 }
 
-export function SmartFlowDashboard({root,groups}:{root:string;groups:Group[]}){
- const [selected,setSelected]=useState('')
+export function SmartFlowPage({root}:{root:string}){
+ const [groups,setGroups]=useState<Group[]>([]),[busy,setBusy]=useState(true),[error,setError]=useState('')
+ const [selected,setSelected]=useState(()=>new URLSearchParams(location.search).get('group')||'')
+ useEffect(()=>{
+  const controller=new AbortController()
+  api<{items:{id:string;name:string;mode:string;registered:boolean}[]}>(root+'/group-automations?summary=false','GET',undefined,controller.signal)
+   .then(data=>setGroups(data.items.filter(row=>row.registered).map(row=>({...row,active:row.mode==='automated'}))))
+   .catch(reason=>{if(!controller.signal.aborted)setError(errorMessage(reason))})
+   .finally(()=>{if(!controller.signal.aborted)setBusy(false)})
+  return()=>controller.abort()
+ },[root])
  const group=groups.find(row=>row.id===selected)||groups[0]
- return <section className="panel smartflow" aria-labelledby="smartflow-overview">
-  <header className="section-heading"><div><h2 id="smartflow-overview"><Icon name="automations"/> SmartFlow</h2><p>Sua operação, do garimpo à publicação.</p></div></header>
-  {group?<><label>Grupo <select value={group.id} onChange={e=>setSelected(e.target.value)}>{groups.map(row=>
-   <option key={row.id} value={row.id}>{row.name}</option>)}</select></label>
-   <SmartFlowGroup key={root+group.id} root={root} group={group} compact/>
-  </>:<p>Cadastre uma automação para acompanhar suas ofertas aqui.</p>}
- </section>
+ return <div className="smartflow-page">
+  {group?<><label className="panel">Grupo<select value={group.id} onChange={event=>{
+   const id=event.target.value
+   const url=new URL(location.href)
+   url.searchParams.set('group',id)
+   history.replaceState(null,'',url)
+   setSelected(id)
+  }}>{groups.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}</select></label>
+   <SmartFlowGroup key={group.id} root={root} group={group} showHeading={false}/>
+  </>:<p className="panel" role={error?'alert':'status'}>{error||(busy?'Carregando grupos…':'Nenhum grupo com automação cadastrada.')}</p>}
+ </div>
 }
 
-export function SmartFlowGroup({root,group,compact=false}:{root:string;group:Group;compact?:boolean}){
+export function SmartFlowGroup({root,group,compact=false,showHeading=true}:{root:string;group:Group;compact?:boolean;showHeading?:boolean}){
  const [data,setData]=useState<Snapshot>({})
  const [reload,setReload]=useState(0),[notice,setNotice]=useState(''),[busy,setBusy]=useState(true)
  const [more,setMore]=useState<string|null>(null)
@@ -131,15 +154,25 @@ export function SmartFlowGroup({root,group,compact=false}:{root:string;group:Gro
  const figures=[['Encontradas',revision?activity?.found:null],['Elegíveis',revision?activity?.eligible:null],['Preparadas',activity?.prepared],
   ['Pendentes',activity?.queued],['Aceitas pelo aparelho',activity?.sent]]
  return <div className={'smartflow '+(compact?'smartflow-compact':'panel')} aria-busy={busy}>
-  {!compact&&<PageHeading icon="automations" title="SmartFlow" description="Acompanhe cada etapa da sua operação."/>}
+  {!compact&&showHeading&&<PageHeading icon="smartflow" title="SmartFlow" description="Acompanhe cada etapa da sua operação."/>}
   <div className="section-heading"><GroupName root={root} group={group}/><div className="row-actions">
    {compact?<a className="secondary inline" href={address(did)}>Ver SmartFlow</a>:<button className="secondary" disabled={busy||reading} onClick={()=>setReload(n=>n+1)}>Atualizar</button>}
   </div></div>
   {notice&&<p className="feedback" role="status">{notice}</p>}
   {busy&&<p role="status">Consultando operação…</p>}
+  {!compact&&<ol className="smartflow-pipeline" aria-label="Etapas da automação">
+   {[
+    ['Garimpo','scout',activity?.phase==='searching'?'Em busca':activity?.last_search?'Consulta registrada':'Aguardando consulta'],
+    ['Análise','ai',activity?.phase==='analyzing'?'Em análise':revision?`${activity.eligible} elegíveis`:'Aguardando análise'],
+    ['Preparação','studio',activity?.phase==='preparing'?'Preparando':activity?.prepared!=null?`${activity.prepared} preparadas`:'Aguardando produto'],
+    ['Fila','offers',activity?`${activity.queued} pendentes`:'Sem leitura'],
+    ['Publicação','send',activity?.last_sent?'Aceite registrado':activity?.simulated?'Simulação registrada':forecast?'Prevista':'Aguardando aceite'],
+   ].map(([label,icon,status])=><li key={label}><span className="dashboard-icon"><Icon name={icon}/></span><strong>{label}</strong><small>{status}</small></li>)}
+  </ol>}
   <dl className="smartflow-counts">{figures.map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value??'—'}</dd></div>)}</dl>
   {activity?.coverage&&<CoverageIndicator coverage={activity.coverage} phase={activity.phase}/>}
   <div className="smartflow-status"><span>WhatsApp <strong>{known(health?.whatsapp)}</strong></span>
+   <span>Próxima busca <strong>{date(activity?.next_search)}</strong></span>
    <span>Último aceite <strong>{date(activity?.last_sent)}</strong></span><span>Próximo envio estimado <strong>{forecast||known(schedule?.status)}</strong></span></div>
   {!!issues.length&&<p className="smartflow-warning">{issues.join(' · ')}</p>}
   {activity&&blocked.has(activity.phase)&&<p className="smartflow-warning">Não foi possível repor a fila: {known(activity.phase).toLowerCase()}

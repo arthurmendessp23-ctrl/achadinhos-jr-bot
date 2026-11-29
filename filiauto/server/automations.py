@@ -2,6 +2,7 @@
 from datetime import timedelta
 from math import ceil
 import secrets
+from zoneinfo import ZoneInfo
 from google.cloud import firestore
 from . import models,shopee
 from .distribution import Distribution,automatic_order,publication_key
@@ -286,7 +287,7 @@ class Automations:
                 weights=(self.p.control.document('offerSelection').get().to_dict() or {}).get('weights')
                 from .selection_ai import automation_hints
                 try:
-                    hints=automation_hints(self.p,uid,tid,[(row.id,row.to_dict()) for row in rows],histories_by_id,context,profile['niche'],trace)
+                    hints=automation_hints(self.p,uid,tid,[(row.id,row.to_dict()) for row in rows],histories_by_id,context,profile['niche'],trace,weights)
                 except (ValueError, AccessDenied):
                     record(self.db,'scout_ai',**trace,reason='ai_fallback')
                     hints={}
@@ -481,8 +482,13 @@ class Automations:
             if managed and (result.get('catalogue_error') or {}).get('code')==10000 and not result.get('last_search') and scan_exhausted and not result.get('retry_at'):
                 next_run=current+timedelta(seconds=min(600,REFILL_SECONDS*2**failures))
                 failures=min(5,failures+1)
+            daily={}
+            if managed and result.get('found',0):
+                day=current.astimezone(ZoneInfo('America/Sao_Paulo')).date().isoformat()
+                previous=state.get('foundToday',0) if state.get('foundDay')==day else 0
+                daily={'foundDay':day,'foundToday':previous+result['found']}
             tx.update(schedule,{'leaseUntil':current,'lastAt':current,'lastResult':result,'cursor':consumed,
-                               'phase':result.get('status'),'dueAt':next_run,
+                               'phase':result.get('status'),'dueAt':next_run,**daily,
                                **({'refillSeconds':measured,'catalogueFailures':failures,
                                    'refillStartedAt':current if result['queued'] else state.get('refillStartedAt')} if managed else {}),
                                **({'lastSearch':result['last_search']} if result.get('last_search') else {})})

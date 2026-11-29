@@ -66,10 +66,15 @@ REASONS = {'no_group', 'lookup_failed', 'not_group', 'read_only', 'permission_un
            'candidate_invalid', 'product_not_returned', 'lookup_provider', 'lookup_redirect', 'lookup_credentials',
            'searching', 'refilling', 'stocked', 'day_limit', 'publication_timing', 'unavailable', 'unknown',
            'connected', 'reconnecting', 'auth_failure', 'timeout', 'capacity', 'connecting', 'syncing', 'qr','pairing',
-           'ai_completed', 'ai_reserve', 'ai_fallback', 'ai_native','ai_cache','ai_no_candidates','transport_unavailable','inventory_unavailable','channel_unavailable',
+           'ai_completed', 'ai_reserve', 'ai_fallback', 'ai_native','ai_cache','ai_no_candidates','ai_no_effect','transport_unavailable','inventory_unavailable','channel_unavailable',
            'photo_missing','photo_url_invalid','photo_expired','photo_temporary','photo_rate','photo_invalid',
            'photo_incompatible','photo_upload_failed','photo_storage_full','photo_recovery_exhausted','media_send_unconfirmed',
            'product_quality','product_repetition','product_niche','queue_rejected','product_unconfirmed'}
+
+
+def safe_model(value):
+    return (isinstance(value,str) and re.fullmatch(r'[a-zA-Z0-9_./:-]{1,100}',value)
+            and not value.startswith(('sk-','gsk_','AIza','ghp_','eyJ')))
 
 
 def record(db, code, *, tx=None, **data):
@@ -84,8 +89,7 @@ def record(db, code, *, tx=None, **data):
               (key in DATES and isinstance(value, datetime) and value.utcoffset() is not None) or
               (key == 'reason' and isinstance(value, str) and value in REASONS) or
               (key=='provider' and value in ('groq','openai','gemini','anthropic','mistral','deepseek','openrouter','ollama','xai','compatible')) or
-              (key=='model' and isinstance(value,str) and re.fullmatch(r'[a-zA-Z0-9_./:-]{1,100}',value)
-               and not value.startswith(('sk-','gsk_','AIza','ghp_','eyJ'))) or
+              (key=='model' and safe_model(value)) or
               (key=='task' and value in ('copy','selection')) or
               (key=='outcome' and value in ('accepted','cache','not_requested','budget_or_policy','http','invalid_output','rate','timeout','unavailable','stale')) or
               (key == 'timezone' and isinstance(value, str) and re.fullmatch(r'[A-Za-z_+0-9/-]{1,64}',value)) or
@@ -93,6 +97,11 @@ def record(db, code, *, tx=None, **data):
               (key=='niche' and isinstance(value,str) and value in {'cozinha','tecnologia','beleza','moda','pets','variedades','personalizado'})):
             details[key] = value
     if not event.get('operation'):return
+    revision=data.get('ai_revision')
+    if (code in {'message_ai','scout_ai'} and details.get('reason') in {'ai_completed','ai_reserve','ai_fallback'}
+            and isinstance(revision,str) and re.fullmatch(r'[0-9a-f]{32,64}',revision)):
+        from .repository import key
+        event['aiScope']=key(event['operation']+':'+revision)
     event['details'] = details
     ref = db.collection('operationalEvents').document()
     if tx is not None:
@@ -106,6 +115,13 @@ def job_event(db, code, job, tx=None, **details):
     record(db,code,tx=tx,operation=job.get('tenantId'),group=job.get('destinationId'),
            automation=job.get('automationId'),offer=job.get('offerId'),job=job.get('id'),
            correlation=job.get('correlation') or job.get('id'),**details)
+
+
+def latest_ai(db, operation, revision, instant):
+    from .repository import key
+    query=db.collection('operationalEvents').where(filter=firestore.FieldFilter('aiScope','==',key(operation+':'+revision)))
+    query=query.where(filter=firestore.FieldFilter('at','>=',instant-timedelta(hours=24)))
+    return [row.to_dict() for row in query.order_by('at',direction='DESCENDING').limit(25).stream()]
 
 
 def retention(platform):
@@ -166,6 +182,7 @@ def page(platform,operation,group,automation,level,hours,search,before,after):
     items=[]
     for row in rows[:80]:
         item={'id':row.id,**row.to_dict()}
+        item.pop('aiScope',None)
         if any(item.get(key)!=value for key,value in filters.items()):continue
         if search and search.casefold() not in json.dumps(item,default=str,ensure_ascii=False).casefold():continue
         items.append(item)

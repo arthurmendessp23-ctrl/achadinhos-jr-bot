@@ -1,6 +1,7 @@
 import {AICenter} from './ai_center'
 import {SettingsSimple} from './settings_simple'
 import {Dashboard2} from './dashboard_simple'
+import {SmartFlowPage} from './smartflow'
 import {Brand,PageHeading} from './ui'
 import {useEffect, useState, useRef, lazy, Suspense} from 'react'
 
@@ -37,7 +38,7 @@ const sections: Record<string, string> = {
   migration:'Migração de teste',
   billing:'Minha assinatura',
   support:'Ajuda e suporte',notifications:'Notificações',
-  results:'Resultados',
+  results:'Resultados',smartflow:'SmartFlow',
   ai: 'Inteligência artificial', home: 'Visão geral', offers: 'Ofertas manuais', composer: 'Nova oferta', integrations: 'Integrações',
   brand: 'Minha marca', team: 'Minha equipe', security: 'Segurança', admin: 'Administração',
   storage:'Arquivos e limites',scout:'Garimpo',destinations:'Meus grupos',distribution:'Fila de publicação',private_bot:'Atendimento privado e whitelist',automations:'Automações',calendar:'Calendário',templates:'Modelos de arte e mensagem',
@@ -47,6 +48,7 @@ const sectionHeadings:Record<string,[string,string]>={
  offers:['offers','Prepare e organize suas publicações.'],
  scout:['scout','Encontre oportunidades para seus grupos.'],
  automations:['automations','Seus grupos funcionando do seu jeito.'],
+ smartflow:['smartflow','Acompanhe cada etapa do garimpo à publicação.'],
  studio:['studio','Transforme produtos em artes que chamam atenção.'],
  results:['results','Entenda o desempenho das suas divulgações.'],
  destinations:['destinations','Gerencie seus destinos e as regras de publicação.'],
@@ -143,7 +145,7 @@ export default function Application() {
     if(key==='admin'){location.assign('/admin');return}
     const url=new URL(location.href);url.searchParams.set('area',key)
     if(url.searchParams.get('panel')==='ai')url.searchParams.delete('panel')
-    if(key==='automations'){url.searchParams.delete('group');url.searchParams.delete('view')}
+    if(key==='automations'||key==='smartflow'){url.searchParams.delete('group');url.searchParams.delete('view')}
     window.history.pushState(null,'',url)
     setFocusResource({module:'',id:''})
     setMenuOpen(false); setSection(key); setError(''); if (key === 'composer') setEditing(null)
@@ -160,7 +162,8 @@ export default function Application() {
   if(workspace?.role==='owner'&&policy?.offers&&(policy.imports||policy.reports))navigation.splice(navigation.indexOf('security'),0,'results')
   if(policy?.offers)navigation.push('studio','favorites')
   if(workspace?.role==='owner'&&policy?.offers&&policy.imports)navigation.push('import_products')
-  if(workspace?.role==='owner'&&policy?.offers)navigation.push('ai')
+  if(policy?.destinations&&policy.automations&&policy.scout_automatic)navigation.push('smartflow')
+  if(workspace?.role==='owner'&&policy?.offers&&policy.ai)navigation.push('ai')
   navigation.push('preferences')
   const areas=areasFor(navigation,canWrite)
   if(location.pathname==='/admin'&&loading)return <main className="loading" role="status">Carregando administração…</main>
@@ -179,7 +182,7 @@ export default function Application() {
     done={value=>{setWelcome({root,value});setEditWelcome(false)}}/>
   return <div className={"app-shell " + (collapsed ? "nav-collapsed" : "")}>
     <dialog ref={mobileDialog} aria-label="Navegar no Filiauto" className="navigation-dialog" onCancel={()=>setMenuOpen(false)} onClose={()=>setMenuOpen(false)}><div className="section-heading"><h2>Navegar no Filiauto</h2><button className="secondary" aria-label="Fechar navegação" onClick={()=>setMenuOpen(false)}>×</button></div><NavigationAreas areas={areas} section={section} navigate={navigate}/><ProfileMenu navigate={navigate} admin={platform.owner} logout={logout} workspace={workspace||undefined}/></dialog>
-    <aside className="sidebar"><div className="brand-row"><Brand/>
+    <aside className="sidebar"><div className="brand-row"><Brand sidebar/>
       <button className="nav-toggle" aria-label={collapsed ? 'Expandir menu' : 'Recolher menu'} aria-expanded={!collapsed} onClick={() => {setCollapsed(!collapsed);localStorage.setItem('filiauto-nav',!collapsed?'collapsed':'expanded')}}>{collapsed?'»':'«'}</button></div>
       <details className="operation-switch"><summary aria-label="Selecionar operação"><span className="operation-monogram" aria-hidden="true">{workspace?.display_name.slice(0,1).toUpperCase()||'F'}</span><span><strong>{workspace?.display_name||'Selecione a operação'}</strong><small>Minha operação</small></span><svg width="14" height="14" viewBox="0 0 24 24" stroke="currentColor" fill="none" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></summary><div>{account.workspaces.map(row=><button key={row.tenant_id} aria-pressed={row.tenant_id===workspace?.tenant_id} onClick={e=>{setSelected(row.tenant_id);setSection('home');e.currentTarget.closest('details')?.removeAttribute('open')}}><strong>{row.display_name}</strong><small>{row.role==='owner'?'Sua operação':row.role==='operator'?'Acesso de operador':'Acesso de leitura'}</small></button>)}</div></details>
       <NavigationAreas areas={areas} section={section} navigate={navigate}/><button className="mobile-more secondary" aria-haspopup="dialog" onClick={()=>setMenuOpen(true)}>Mais áreas</button><div className="sidebar-profile"><ProfileMenu navigate={navigate} admin={platform.owner} logout={logout} workspace={workspace||undefined}/></div>
@@ -197,7 +200,7 @@ export default function Application() {
           }}>Aceitar convite</button></div>}
         {error && <p role="alert" className="error page-notice">{error}</p>}
         {section!=='ai'&&!(section==='automations'&&new URLSearchParams(location.search).get('view')==='smartflow'&&new URLSearchParams(location.search).has('group'))&&<PageHeading icon={sectionHeadings[section]?.[0]||'grid'}
-          title={section==='brand'?'Configurações':sections[section]||'Sua operação'} description={sectionHeadings[section]?.[1]}>
+          title={workspace&&section==='home'?'Olá, '+workspace.display_name:section==='brand'?'Configurações':sections[section]||'Sua operação'} description={sectionHeadings[section]?.[1]}>
           {workspace && section==='home' && canWrite && <button className="primary" onClick={() => navigate('composer')}>+ Nova oferta</button>}
         </PageHeading>}
         {section==='ai'&&(workspace?.role==='owner'&&policy?.offers?<AICenter key={workspace.tenant_id} workspace={workspace} canUseAI={Boolean(policy.ai)}/>:<section className="panel"><h1>Inteligência artificial</h1><p>{policy?'Recurso indisponível nesta operação.':'Carregando permissões…'}</p></section>)}
@@ -217,7 +220,9 @@ export default function Application() {
         {workspace && (section === 'offers'||section==='distribution'||section==='composer'&&!editing) && policy?.offers && <OffersOperating key={workspace.tenant_id} workspace={workspace} initialLink={quickLink} initialTab={section==='distribution'?'queue':'products'} onArt={offer=>{setEditing(offer);setSection('studio')}}/>}
         {workspace&&section==='automations'&&policy&&<AutomationsCenter key={workspace.tenant_id+'automation'} workspace={workspace}
           enabled={Boolean(policy.automations&&policy.scout_automatic)} customMessages={policy.custom_messages===true} suggestedNiche={suggestedNiche}/>}
-        {workspace&&section==='home'&&policy?.offers&&<Dashboard2 workspace={workspace} offers={offers} canWrite={canWrite} navigate={key=>{if(key==='composer'){setQuickLink(new URLSearchParams(location.search).get('link')||'');navigate('composer')}else if(navigation.includes(key))navigate(key);else setError('Este recurso depende das permissões da operação.')}} open={offer=>{setEditing(offer);setSection('composer')}}/>}
+        {workspace&&section==='smartflow'&&navigation.includes('smartflow')&&<SmartFlowPage key={workspace.tenant_id} root={root}/>}
+        {section==='smartflow'&&policy&&!navigation.includes('smartflow')&&<p className="callout">SmartFlow indisponível nesta operação.</p>}
+        {workspace&&section==='home'&&policy?.offers&&<Dashboard2 key={workspace.tenant_id} workspace={workspace} canWrite={canWrite} navigate={key=>{setQuickLink(new URLSearchParams(location.search).get('link')||'');navigate(key)}}/>}
         {workspace && section==='favorites'&&policy?.offers && <details><summary>Biblioteca anterior e favoritos</summary><PreviousPending workspace={workspace}/><Library key={workspace.tenant_id+section} initialFavorite={section==='favorites'} workspace={workspace} onChanged={refreshOffers} open={item=>{setEditing(item);setSection('composer')}}/></details>}
         {!workspace && !['security', 'admin'].includes(section) && <section className="panel"><h2>Nenhuma operação disponível</h2><p>Confirme um convite ou consulte o administrador sobre o acesso à sua operação.</p></section>}
       </main>

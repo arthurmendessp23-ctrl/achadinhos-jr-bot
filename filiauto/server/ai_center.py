@@ -47,6 +47,10 @@ class PreviewSample(Sample):
     style: message_styles.Style | None = None
 
 
+class RevokeKey(Command):
+    revision: str | None = None
+
+
 class CatalogueRequest(Command):
     secret: str = Field('', max_length=1024)
     fresh_catalogue: bool = False
@@ -62,6 +66,12 @@ class WorkspaceAI(Profile):
     limit_day: int | None = Field(None,ge=1,le=1_000_000)
     limit_month: int | None = Field(None,ge=1,le=31_000_000)
     cache_only: bool = False
+
+
+class FullSample(Sample):
+    revision: str | None = None
+    style: message_styles.Style = message_styles.RECOMMENDED
+    profile: WorkspaceAI | None = None
 
 
 
@@ -151,6 +161,7 @@ def install(app, current_session):
         if provider not in PROVIDERS:raise ValueError('Selecione um provedor válido.')
         item=ref.collection('providers').document(provider).get(transaction=tx).to_dict() or {}
         old=ref.get(transaction=tx).to_dict() or {}
+        if item.get('revoked'):return item,''
         same=old.get('config',{}).get('provider')==provider
         if not item and same:
             item={k:old[k] for k in ('config','revision') if k in old}
@@ -166,6 +177,36 @@ def install(app, current_session):
 
     def public(item,secret):
         return {k:v for k,v in item.items() if k in {'config','revision','models','billing','checked','sample','catalog_status'}} | {'configured':bool(secret)}
+
+    def runtime_state(tid, ref, current, providers, uses):
+        from .operational_logs import latest_ai
+        config=current.get('config',{})
+        provider=config.get('provider')
+        revision=current.get('revision')
+        configured=any(row['configured'] for row in providers.values()) or provider=='ollama'
+        if not configured:return {'status':'not_configured'}
+        if not revision or not (uses.get('messages') or uses.get('selection')):
+            return {'status':'key_saved'}
+        instant=now()
+        test=ref.collection('diagnostics').document('full-'+revision).get().to_dict() or {}
+        if not test.get('at') or test['at']<instant-timedelta(hours=24):test={}
+        events=latest_ai(app.state.repository.db,tid,revision,instant)
+        relevant=[row for row in events if row['details'].get('reason') in {'ai_completed','ai_reserve','ai_fallback'}]
+        latest=relevant[0] if relevant else None
+        proven=next((row for row in relevant if row['details'].get('reason') in {'ai_completed','ai_reserve'}
+                     and row['details'].get('outcome')=='accepted' and row['details'].get('calls',0)>0),None)
+        result={'status':'key_saved','test':test or None,'last_success':proven}
+        if latest and latest['details'].get('reason')=='ai_fallback' and latest['details'].get('outcome')=='rate':
+            result.update(status='limit',latest=latest)
+        elif latest and latest['details'].get('reason')=='ai_fallback':
+            result.update(status='fallback',latest=latest)
+        elif proven:
+            result.update(status='working',latest=proven)
+        elif test:
+            result['status']='waiting' if test['passed'] else test['failure'] or 'error'
+        if current.get('pricing_expires_at') and current['pricing_expires_at']<=instant:
+            result.update(status='fallback',reason='A tarifa precisa ser verificada novamente.')
+        return result
 
     def catalogue_ref(ref,provider):
         return ref.collection('catalogues').document(provider)
@@ -291,11 +332,10 @@ def install(app, current_session):
                 allow_paid=True,requests_day=legacy.daily_requests,tokens_day=legacy.daily_tokens).model_dump()
         return {'names':LABELS,'providers':providers,'active':active,'revision':current.get('revision'),
                 'uses':uses,'legacy_provider':legacy_provider if 'uses' not in current else None,'budget_usd':current.get('budget_usd'),
-                'limit_day':current.get('limit_day'),'limit_month':current.get('limit_month'),'automatic':bool(current.get('automatic'))}
+                'limit_day':current.get('limit_day'),'limit_month':current.get('limit_month'),'automatic':bool(current.get('automatic')),
+                'runtime':runtime_state(tid,ref,current,providers,uses)}
 
-    @app.put(base+'/workspace')
-    def save_workspace(tid:str,data:WorkspaceAI,session=Depends(current_session)):
-        uid=session['uid'];p,t,ref=context(uid,tid,True)
+    def workspace_options(p,t,ref,data):
         config=data.config
         provider=config.provider
         if provider not in PROVIDERS:raise ValueError('Escolha um provedor.')
@@ -311,6 +351,7 @@ def install(app, current_session):
             raise ValueError('Ative Mensagens para resumir títulos no envio automático.')
         free=free_model(provider,config.model)
         verified={}
+        expires=None
         effective_budget=data.budget_usd
         if data.automatic:
             if enabled:
@@ -336,8 +377,24 @@ def install(app, current_session):
                 'input_price_million':info.get('input_price'),'output_price_million':info.get('output_price'),
             })
             effective_budget=data.budget_usd or 0
+            if not free and enabled:
+                expires=verified['checked']+timedelta(days=7) if not info.get('verified') else datetime.combine(
+                    date.fromisoformat(info['verified'])+timedelta(days=31),time.min,timezone.utc)
+                if expires<=now():raise ValueError('A tarifa do modelo precisa de verificação atualizada.')
         if enabled and not free and (not effective_budget or config.input_price_million is None or config.output_price_million is None):
             raise ValueError('Este modelo pode cobrar. Use uma opção gratuita ou autorize um teto positivo com tarifa verificada.')
+        return config,secret,saved_secret,verified,effective_budget,expires
+
+    def diagnostic_fingerprint(revision, config, secret, data):
+        return key(json.dumps([revision,config.provider,config.model,key(secret),data.messages,data.selection]))
+
+    @app.put(base+'/workspace')
+    def save_workspace(tid:str,data:WorkspaceAI,session=Depends(current_session)):
+        uid=session['uid'];p,t,ref=context(uid,tid,True)
+        config,secret,saved_secret,verified,effective_budget,expires=workspace_options(p,t,ref,data)
+        provider=config.provider
+        enabled=data.messages or data.selection
+        free=free_model(provider,config.model)
         target=ref.collection('providers').document(provider)
         revision=secrets.token_hex(16)
         @firestore.transactional
@@ -355,6 +412,8 @@ def install(app, current_session):
             _,original=selected(p,t,ref,provider,tx)
             if not data.secret.strip() and original!=saved_secret:
                 raise ValueError('A chave mudou. Recarregue a página.')
+            draft=ref.collection('diagnostics').document('draft')
+            tested=draft.get(transaction=tx).to_dict() if data.automatic and enabled else None
             catalog={k:previous[k] for k in ('models','billing','checked','catalog_status') if k in previous and not data.secret.strip()}
             if verified:catalog={k:verified[k] for k in ('models','billing','checked')}|{'catalog_status':'listed'}
             if enabled and provider=='openrouter' and free and config.model not in catalog.get('models',[]):
@@ -371,13 +430,16 @@ def install(app, current_session):
             if data.automatic_messages:runtime['uses']['automatic_messages']=True
             if data.automatic:
                 runtime.update(automatic=True,limit_day=data.limit_day,limit_month=data.limit_month)
-                if not free and enabled:
-                    runtime['pricing_expires_at']=verified['checked']+timedelta(days=7) if not info.get('verified') else datetime.combine(
-                        date.fromisoformat(info['verified'])+timedelta(days=31),time.min,timezone.utc)
+                if expires:runtime['pricing_expires_at']=expires
             if not data.automatic and current.get('reserve') and current.get('reserve')!=provider:
                 for field in ('reserve','reserve_revision'):runtime[field]=current.get(field)
             if secret:runtime['encrypted']=p.vault.encrypt(tid+':offerAdvisor',secret)
             tx.set(ref,runtime)
+            if (tested and tested['at']>=now()-timedelta(hours=24) and
+                    tested['fingerprint']==diagnostic_fingerprint(data.expected_revision,config,secret,data)):
+                tx.set(ref.collection('diagnostics').document('full-'+revision),
+                       {field:value for field,value in tested.items() if field!='fingerprint'})
+                tx.delete(draft)
             tx.create(ref.collection('changes').document(),{'provider':provider,'model':config.model,'at':now()})
             return public(saved,secret)
         return {'profile':update(p.db.transaction()),'revision':revision,'budget_usd':effective_budget}
@@ -399,6 +461,123 @@ def install(app, current_session):
                     'evidence':stats.get('evidence') or None}
         return AI(p).generate(uid,tid,AIRequest(product=Draft(name='Escorredor de louças em aço inox',
             price_cents=7680,url='https://shopee.com.br/product/1/1')),preview=True)
+
+    @app.post(base+'/providers/{provider}/revoke-key')
+    def revoke_key(tid:str,provider:Provider,data:RevokeKey,session=Depends(current_session)):
+        uid=session['uid'];p,t,ref=context(uid,tid,True)
+        if provider=='ollama':raise ValueError('Ollama local usa a configuração do servidor.')
+        target=ref.collection('providers').document(provider)
+
+        @firestore.transactional
+        def revoke(tx):
+            p.require(uid,tid,'integrations',owner=True,write=True,tx=tx)
+            p.require(uid,tid,'ai',write=True,tx=tx)
+            current=ref.get(transaction=tx).to_dict() or {}
+            profile,secret=selected(p,t,ref,provider,tx)
+            if profile.get('revision')!=data.revision:
+                raise ValueError('A chave mudou. Atualize a página.')
+            if not secret:return
+            revision=secrets.token_hex(16)
+            tx.set(target,{'revision':revision,'revoked':True})
+            tx.delete(catalogue_ref(ref,provider))
+            if current.get('config',{}).get('provider')==provider:
+                tx.set(ref,{'config':AdvisorConfig().model_dump(),'revision':revision,
+                            'uses':{'messages':False,'selection':False},'budget_usd':0,'strategy':'free'})
+            elif current.get('reserve')==provider:
+                tx.update(ref,{'reserve':firestore.DELETE_FIELD,'reserve_revision':firestore.DELETE_FIELD})
+            tx.create(ref.collection('changes').document(),{'provider':provider,'at':now(),'action':'key_removed'})
+
+        revoke(p.db.transaction())
+        return {'saved':True}
+
+    @app.post(base+'/workspace/full-test')
+    def full_test(tid:str,data:FullSample,session=Depends(current_session)):
+        from .ai import AI
+        from .operations import promotional_price
+        from .offer_media import automatic_message
+        from .offer_selection import order
+        from .scout_niches import classify, guidance
+        from .selection_ai import hints, ranking_items
+
+        uid=session['uid'];p,t,ref=context(uid,tid,True)
+        active=ref.get().to_dict() or {}
+        if not data.authorized or p.profile.name!='development':
+            raise ValueError('Autorize o teste de geração no ambiente de desenvolvimento.')
+        if active.get('revision')!=data.revision:raise ValueError('A configuração mudou. Atualize a página.')
+        p.limit_auth(uid,'ai.connection')
+        uses=active.get('uses',{})
+        fingerprint=None
+        if data.profile:
+            form=data.profile.model_copy(update={'automatic':True})
+            config,secret,_,_,budget,expires=workspace_options(p,t,ref,form)
+            uses={'messages':form.messages,'selection':form.selection}
+            active={'config':config.model_dump(),'revision':data.revision,'budget_usd':budget,'pricing_expires_at':expires}
+            if secret:active['encrypted']=p.vault.encrypt(tid+':offerAdvisor',secret)
+            fingerprint=diagnostic_fingerprint(data.revision,config,secret,form)
+            diagnostic=ref.collection('diagnostics').document('draft')
+        else:
+            config=AdvisorConfig(**active.get('config',{}))
+            diagnostic=ref.collection('diagnostics').document('full-'+str(data.revision))
+        if config.provider=='none' or not (uses.get('messages') or uses.get('selection')):
+            raise ValueError('Escolha um modelo e habilite pelo menos uma tarefa para testar.')
+        ai=AI(p)
+        sample={**message_styles.SAMPLE,'name':'Fone de ouvido Bluetooth sem fio Bluetooth sem fio'}
+        tasks={}
+
+        def steps(stats, generated, integrated, valid):
+            connected=bool(stats.get('model_response'))
+            labels=('connection','generation','integration','validation')
+            checks=(connected,generated,integrated,valid)
+            values={}
+            previous=True
+            for label,ok in zip(labels,checks):
+                values[label]='done' if previous and ok else 'failed' if previous else 'skipped'
+                previous=previous and ok
+            evidence=stats.get('evidence',{})
+            reason=stats.get('status')
+            if generated and not integrated:reason='A resposta não alterou a composição ou a pontuação da amostra.'
+            if integrated and not valid:reason='A saída não passou pelas regras da operação.'
+            return {'steps':values,'reason':reason,'evidence':{k:v for k,v in evidence.items() if k!='ai_revision'},
+                    'failure':'limit' if evidence.get('outcome')=='rate' else None if previous else 'error',
+                    'connected':connected}
+
+        if uses.get('messages'):
+            result,stats=ai.central_advice(uid,tid,ref,active,[('style',sample['name'])],
+                copy_tone='estilo_'+data.style,task='sample',fresh=True)
+            copy=result.get('style')
+            message,title=message_styles.render(data.style,sample,copy)
+            message=automatic_message({**sample,'messageProductName':title},message)
+            valid=bool(copy and sample['url'] in message and promotional_price(sample) in message and 'Publicidade' in message)
+            tasks['copy']=steps(stats,bool(copy),bool(copy and title in message),valid)
+            if valid:tasks['copy']['message']=message
+
+        if uses.get('selection'):
+            instant=now()
+            rows=[('fone',{'name':'Fone de ouvido Bluetooth sem fio','price_cents':7990,'rate_percent':8}),
+                  ('headset',{'name':'Headset Bluetooth com microfone','price_cents':7990,'rate_percent':8})]
+            items=ranking_items(rows,{},[],'tecnologia',instant,config)
+            result,stats=ai.central_advice(uid,tid,ref,active,items,task='sample',fresh=True,
+                                          niche_guide=guidance('tecnologia'))
+            scores=lambda ranked:{identifier:entry['score'] for identifier,entry in ranked}
+            before=scores(order(rows,'tecnologia',[],{},instant))
+            after=scores(order(rows,'tecnologia',[],{},instant,hints=hints(result)))
+            examples=[('cozinha','Panela culinária'),('beleza','Panela para depilação com cera'),
+                      ('tecnologia','Fone de ouvido Bluetooth'),('moda','Tênis com tecnologia de amortecimento')]
+            checks=[{'niche':niche,'name':name,'compatible':classify(niche,{'name':name})=='compatible'}
+                    for niche,name in examples]
+            tasks['selection']=steps(stats,len(result)==len(rows),before!=after,all(row['compatible'] for row in checks))
+            tasks['selection']['examples']=checks
+            tasks['selection']['adjusted']=sum(before[k]!=after[k] for k in before)
+
+        failures=[task['failure'] for task in tasks.values() if task['failure']]
+        passed=not failures
+        if (ref.get().to_dict() or {}).get('revision')!=data.revision:
+            raise ValueError('A configuração mudou durante o teste. Atualize a página.')
+        summary={'passed':passed,'failure':'limit' if 'limit' in failures else 'error' if failures else None,
+                 'connected':any(task['connected'] for task in tasks.values()),'at':now(),
+                 'reason':next((task['reason'] for task in tasks.values() if task['failure']),None)}
+        diagnostic.set({**summary,**({'fingerprint':fingerprint} if fingerprint else {})})
+        return {**summary,'tasks':tasks}
 
     @app.post(base+'/workspace/evaluate')
     def evaluate(tid:str,data:Sample,session=Depends(current_session)):

@@ -9,6 +9,7 @@ import {LucideIcon,NavigationCards} from './navigation_cards'
 import {GroupAvatar,useGroupIdentity} from './groups_simple'
 import {QueueRemovalDialog,type RemovableOffer} from './queue_removal'
 import {OperationalLogs} from './operational_logs'
+import {messageEngineLabel,type MessageEngine} from './smartflow'
 
 type Row={origin?:string;niche?:string;id:string;url:string;state:string;fence:string;error?:string;retry_at?:string|null;product:Offer|null}
 type Mode='manual'|'queue'|'scout'|'separate'
@@ -48,7 +49,7 @@ function activityStatus(activity:Activity,niche?:string){
  return 'Aguardando a próxima busca'
 }
 const waiting=(job:Job)=>['pending','review','running'].includes(job.state)
-type Job={origin?:string;id:string;state:string;destinationId:string;fence:string;message:string;priority:number;blocked?:string;error?:string;automationId?:string|null;expeditedAt?:string;removedFromQueue?:boolean;request?:{scheduled_at?:string|null};snapshot:Offer}
+type Job={origin?:string;id:string;state:string;destinationId:string;fence:string;message:string;priority:number;blocked?:string;error?:string;automationId?:string|null;expeditedAt?:string;removedFromQueue?:boolean;request?:{scheduled_at?:string|null};snapshot:Offer;messageEngine?:MessageEngine}
 const labels:Record<string,string>={pending:'Aguardando',running:'Identificando produto',missing_offer:'Oferta removida',needs_input:'Precisa de dados',sent:'Enviada pelo aparelho · recebimento não confirmado',ready:'Pronta',review:'Aguardando aprovação',simulated:'Publicação simulada',unknown:'Resultado incerto',failed:'Falhou',cancelled:'Cancelada',expired:'Expirada'}
 
 function offerApi<T>(path:string,method='GET',body?:object){
@@ -368,6 +369,13 @@ export function OffersOperating({workspace,initialLink='',initialTab='products',
      <article className="operating-product" data-next={schedule?.next_id===j.id}><ProductPhoto src={j.snapshot.photo_asset?'/api/v1'+root+'/media/'+j.snapshot.photo_asset:null} name={j.snapshot.name}/><div className="operating-product-body">
      <strong className="queue-product-title" title={j.snapshot.name}>{j.snapshot.name}</strong>
      <small><b className="queue-product-price">{money(j.snapshot.price_cents)}</b> · {j.origin==='manual_scout'?'Garimpo manual':j.origin==='auto_scout'?'Garimpo automático':j.origin==='manual_link'?'Link manual':'Origem não registrada'}</small>
+     {automation&&history&&j.messageEngine&&<details><summary>{messageEngineLabel(j.messageEngine)}</summary>
+      <small>Preparada em {new Date(j.messageEngine.at).toLocaleString('pt-BR')}
+       {j.messageEngine.input_tokens!=null&&j.messageEngine.output_tokens!=null&&
+         ' · '+(j.messageEngine.input_tokens+j.messageEngine.output_tokens)+' tokens'}
+       {j.messageEngine.provider_code&&' · HTTP '+j.messageEngine.provider_code}</small>
+      <a href={'/app?'+new URLSearchParams({area:'automations',group:j.destinationId,view:'logs',execution:j.id})}>Ver logs da execução</a>
+     </details>}
      {j.state==='review'&&j.error&&<small>{j.error}</small>}
      {!history&&automation&&schedule?.advance_blockers?.[j.id]&&<small>{schedule.advance_blockers[j.id]}</small>}
      </div><div className="queue-product-controls">

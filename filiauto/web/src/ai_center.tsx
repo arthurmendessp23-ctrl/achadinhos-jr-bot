@@ -2,15 +2,28 @@ import {useEffect,useRef,useState} from 'react'
 import {api,errorMessage,type Workspace} from './api'
 import {Icon,PageHeading} from './ui'
 import {WhatsAppText} from './message_preferences'
+import {AIProviderGuide} from './ai_provider_guide'
 import './ai_center.css'
 
 type Config={provider:string;model:string;mode:string;requests_month:number|null;tokens_run:number;tokens_month:number|null;allow_paid:boolean;
  input_price_million?:number|null;output_price_million?:number|null;requests_day?:number|null;requests_minute?:number|null;tokens_day?:number|null;tokens_minute?:number|null}
 type Catalogue={models:string[];billing:Record<string,string>}
-type Profile=Partial<Catalogue>&{configured:boolean;config?:Config}
+type Profile=Partial<Catalogue>&{configured:boolean;config?:Config;revision?:string}
 type Uses={messages:boolean;selection:boolean;automatic_messages?:boolean}
 type State={names:Record<string,string>;providers:Record<string,Profile>;active:Partial<Config>;revision:string|null;
- uses:Uses;legacy_provider:string|null;budget_usd:number|null;limit_day?:number|null;limit_month?:number|null;automatic?:boolean}
+ uses:Uses;legacy_provider:string|null;budget_usd:number|null;limit_day?:number|null;limit_month?:number|null;automatic?:boolean;runtime?:Runtime}
+type Evidence={provider?:string;model?:string;task?:string;outcome?:string;input_tokens?:number;output_tokens?:number;provider_code?:number;calls?:number}
+type AIEvent={at:string;details:Evidence}
+type Runtime={status:string;reason?:string;latest?:AIEvent;last_success?:AIEvent;test?:{connected:boolean;passed:boolean;at:string;reason?:string}}
+type FullTest={passed:boolean;connected:boolean;tasks:Record<string,{steps:Record<string,string>;reason:string;evidence:Evidence;message?:string;adjusted?:number;examples?:{name:string;niche:string;compatible:boolean}[]}>}
+const runtimeLabels:Record<string,string>={not_configured:'Não configurada',key_saved:'Chave salva',working:'IA FUNCIONANDO',
+ waiting:'Aguardando utilização',fallback:'Fallback nativo',limit:'Limite atingido',error:'Erro'}
+const stepLabels:Record<string,string>={connection:'Conexão',generation:'Geração',integration:'Integração',validation:'Validação'}
+const stepStates:Record<string,string>={done:'Concluído',failed:'Falhou',skipped:'Não executado'}
+const taskLabel=(task?:string)=>task==='selection'?'Classificação de nichos':'Geração de mensagens'
+const aiReason:Record<string,string>={rate:'O provedor limitou novas chamadas.',invalid_output:'A resposta falhou na validação.',
+ budget_or_policy:'A operação atingiu uma guarda de orçamento, acesso ou frequência.',timeout:'O tempo de resposta expirou.',unavailable:'O provedor está indisponível.'}
+const tokens=(e:Evidence)=>e.input_tokens!=null&&e.output_tokens!=null?`${(e.input_tokens+e.output_tokens).toLocaleString('pt-BR')} tokens`:'Tokens indisponíveis'
 type Choice={provider:string;model:string;free:boolean;risk:boolean;tested:boolean;cost_30:number|null}
 type Analysis=Catalogue&{groups:{name:string;active:boolean;timezone:string;interval:number;slots_30:number}[];
  active_groups:number;paused_groups:number;slots_30:number;consumption:{days:number;economy:number;expected:number;peak:number;next_30_days:number;tokens_daily:number|null;cached:number;items:number}|null;
@@ -35,9 +48,11 @@ export function AICenter({workspace,canUseAI}:{workspace:Workspace;canUseAI:bool
  const [limitDay,setLimitDay]=useState(''),[limitMonth,setLimitMonth]=useState('')
  const [budget,setBudget]=useState('0'),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false)
  const [preview,setPreview]=useState<Preview|null>(null)
+ const [fullTest,setFullTest]=useState<FullTest|null>(null),[testing,setTesting]=useState(false)
  const [styles,setStyles]=useState<Styles|null>(null),[selection,setSelection]=useState('')
  const [styleNotice,setStyleNotice]=useState('')
  const help=useRef<HTMLDialogElement>(null),advanced=useRef<HTMLDetailsElement>(null)
+ const keyInput=useRef<HTMLInputElement>(null),modelInput=useRef<HTMLSelectElement>(null)
  useEffect(()=>{
   const controller=new AbortController()
   api<Styles>(path+'/message-styles','GET',undefined,controller.signal).then(value=>{
@@ -96,6 +111,26 @@ export function AICenter({workspace,canUseAI}:{workspace:Workspace;canUseAI:bool
  const previewReady=data?.uses.messages&&data.revision&&!data.legacy_provider&&
   data.active.provider===config.provider&&data.active.model===config.model&&!secret
  const example=styles?.options.find(option=>option.id===selection)?.example
+ const savedSelection=data?.revision&&!data.legacy_provider&&data.active.provider===config.provider&&data.active.model===config.model&&!secret
+ const sameUses=uses.messages===data?.uses.messages&&uses.selection===data?.uses.selection
+ const savedTest=Boolean(savedSelection&&sameUses&&config.allow_paid===data?.active.allow_paid&&
+  Number(budget||0)===(data?.budget_usd??0)&&limitDay===String(data?.limit_day??'')&&limitMonth===String(data?.limit_month??''))
+ const fullReady=Boolean(data&&(uses.messages||uses.selection)&&(savedTest||analysis?.selected_available))
+ const runtime=data?.runtime
+ async function refreshRuntime(){
+  const current=await api<State>(root+'/workspace','GET',undefined,AbortSignal.timeout(15000))
+  setData(previous=>previous&&previous.revision===current.revision?{...previous,runtime:current.runtime}:previous)
+ }
+ async function testFull(){
+  if(!window.confirm('Executar as tarefas salvas com produtos fictícios? O teste pode consumir sua cota ou orçamento autorizado.'))return
+  setTesting(true);setFullTest(null)
+  try{
+   const result=await api<FullTest>(root+'/workspace/full-test','POST',
+    {authorized:true,revision:data?.revision,style:selection||'interest',...(savedTest?{}:{profile:request()})},AbortSignal.timeout(40000))
+   setFullTest(result)
+   if(savedTest)await refreshRuntime()
+  }finally{setTesting(false)}
+ }
  function changeModel(model:string){setConfig({...config,model});setVerified('');setPreview(null);setAnalysis(null)}
  const request=()=>({config,secret,...uses,expected_revision:data?.revision,budget_usd:Number(budget||0),automatic:true,
   limit_day:limitDay?Number(limitDay):null,limit_month:limitMonth?Number(limitMonth):null})
@@ -128,13 +163,32 @@ export function AICenter({workspace,canUseAI}:{workspace:Workspace;canUseAI:bool
    <p>O teste de acesso consulta o catálogo. A prévia gerada usa uma amostra fictícia e pode consumir sua cota.</p>
    <form method="dialog"><button className="ai-outline">Fechar</button></form>
   </dialog>
+  {data&&<section className="ai-glass ai-runtime" aria-label="Estado operacional da inteligência artificial">
+   <div className="section-heading"><div>
+    <strong className="ai-runtime-status" data-state={runtime?.status} role="status">
+     {testing?'Testando conexão':runtimeLabels[runtime?.status||'']||'Estado indisponível'}
+    </strong>
+    {!testing&&runtime?.test?.connected&&<small>API conectada · resposta do modelo verificada em teste</small>}
+    {runtime?.reason&&<p>{runtime.reason}</p>}
+    {!runtime?.latest&&runtime?.test?.reason&&<p>{runtime.test.reason}</p>}
+    {runtime?.latest&&runtime.status!=='working'&&<p>
+     {aiReason[runtime.latest.details.outcome||'']||
+      (runtime.latest.details.provider_code?'O provedor retornou HTTP '+runtime.latest.details.provider_code:'A última tarefa seguiu com o motor nativo.')}
+    </p>}
+    {runtime?.last_success&&<p>{data.names[runtime.last_success.details.provider||'']||runtime.last_success.details.provider} / {runtime.last_success.details.model}
+     {' · '}{taskLabel(runtime.last_success.details.task)}{' · '}{new Date(runtime.last_success.at).toLocaleString('pt-BR')}
+     {' · '}{tokens(runtime.last_success.details)}</p>}
+   </div><button type="button" className="ai-outline" disabled={busy} onClick={()=>run(refreshRuntime)}>Atualizar estado</button></div>
+  </section>}
   <div className="ai-page-grid">
    <form className="ai-glass ai-config" onSubmit={event=>{event.preventDefault();void run(async()=>{
     const saved=await api<{revision:string;profile:Profile;budget_usd:number}>(root+'/workspace','PUT',request())
     if(!data)return
-    setData({...data,revision:saved.revision,active:saved.profile.config||config,uses,budget_usd:saved.budget_usd,legacy_provider:null,automatic:true,
+    setData({...data,revision:saved.revision,active:saved.profile.config||config,uses,budget_usd:saved.budget_usd,legacy_provider:null,automatic:true,runtime:{status:'key_saved'},
      providers:{...data.providers,[config.provider]:saved.profile}})
-    setSecret('');setVisible(false);setPreview(null);setNotice(uses.messages||uses.selection?'Preferências salvas e ativadas.':'Configuração salva. IA desativada.')
+    setSecret('');setVisible(false);setPreview(null);setFullTest(null);setNotice(uses.messages||uses.selection?'Preferências salvas e ativadas.':'Configuração salva. IA desativada.')
+    const current=await api<State>(root+'/workspace','GET',undefined,AbortSignal.timeout(15000))
+    setData(previous=>previous?.revision===current.revision?{...previous,runtime:current.runtime}:previous)
    })}}>
     <fieldset disabled={busy}>
      {data&&<>
@@ -145,7 +199,7 @@ export function AICenter({workspace,canUseAI}:{workspace:Workspace;canUseAI:bool
        setConfig(data.providers[provider]?.config||defaultConfig(provider));setCatalogue(null);setSecret('')
        setVisible(false);setManual(false);setAutoModel(false);setVerified('');setPreview(null);setNotice('');setAnalysis(null)
       }}>{Object.entries(data.names).map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label>
-      <label>Modelo<select value={autoModel?'!auto':manual?'!manual':config.model} onChange={e=>{
+      <label>Modelo<select ref={modelInput} value={autoModel?'!auto':manual?'!manual':config.model} onChange={e=>{
        const option=e.target.value
        setManual(option==='!manual');setAutoModel(option==='!auto');changeModel(option.startsWith('!')?'':option)
       }}>
@@ -157,10 +211,12 @@ export function AICenter({workspace,canUseAI}:{workspace:Workspace;canUseAI:bool
      </div>
      {manual&&<label>Identificador do modelo<input required maxLength={100} value={config.model} onChange={e=>changeModel(e.target.value)}/></label>}
      {config.provider!=='ollama'&&<label>Chave de API<span className="ai-password">
-      <input type={visible?'text':'password'} autoComplete="new-password" spellCheck={false} maxLength={1024} value={secret}
+      <input ref={keyInput} type={visible?'text':'password'} autoComplete="new-password" spellCheck={false} maxLength={1024} value={secret}
        placeholder={profile?.configured?'Chave já salva':'Cole sua chave de API'} onChange={e=>{setSecret(e.target.value);setVerified('');setCatalogue(null);setNotice('');setAnalysis(null)}}/>
       <button type="button" className="ai-outline" aria-label={visible?'Ocultar chave':'Mostrar chave'} aria-pressed={visible} onClick={()=>setVisible(!visible)}><Icon name="eye" size={18}/></button>
      </span></label>}
+     <AIProviderGuide key={config.provider} provider={config.provider} name={data.names[config.provider]||config.provider}
+      onReady={()=>{if(config.provider==='ollama')modelInput.current?.focus();else keyInput.current?.focus()}}/>
      <div className="ai-connection">
       <span className={verified?'ai-connected':'ai-hint'}>{verified?<><Icon name="check" size={17}/> Acesso ao modelo verificado no catálogo</>:profile?.configured?'Chave salva · teste o acesso':'Teste a chave para carregar os modelos'}</span>
       <button type="button" className="ai-outline" disabled={!profile?.configured&&!secret.trim()&&config.provider!=='ollama'} onClick={()=>run(test)}>Testar IA</button>
@@ -246,6 +302,15 @@ export function AICenter({workspace,canUseAI}:{workspace:Workspace;canUseAI:bool
        <label>Chamadas máximas por mês (opcional)<input type="number" min="1" max="31000000" value={limitMonth} onChange={e=>setLimitMonth(e.target.value)}/></label>
       </div>
       <small className="ai-hint">US$ 0 prioriza opções gratuitas verificáveis e modelos locais. Os limites opcionais podem reduzir o uso desta operação.</small>
+      {profile?.configured&&config.provider!=='ollama'&&<button className="ai-outline" type="button" onClick={()=>{
+       if(!window.confirm('Remover a chave do Filiauto? Se ela estiver ativa, as tarefas de IA serão desativadas. Revoque a chave também no painel do fornecedor.'))return
+       void run(async()=>{
+        await api(root+'/providers/'+config.provider+'/revoke-key','POST',{revision:profile.revision??null})
+        const state=await api<State>(root+'/workspace')
+        setData(state);setUses(state.uses);setBudget(String(state.budget_usd??0));setSecret('');setVerified('')
+        setAnalysis(null);setCatalogue(null);setFullTest(null);setPreview(null);setNotice('Chave removida da Central de IA.')
+       })
+      }}>Remover chave salva</button>}
       {data.automatic&&data.uses.selection&&data.active.provider===config.provider&&data.active.model===config.model&&!secret&&
        <button className="ai-outline" type="button" onClick={()=>{
         if(window.confirm('Avaliar o modelo salvo em quatro casos fictícios? Pode consumir cota do provedor.'))void run(async()=>{
@@ -254,6 +319,8 @@ export function AICenter({workspace,canUseAI}:{workspace:Workspace;canUseAI:bool
         })
        }}>Avaliar seleção com exemplos</button>}
      </details>
+     <button type="button" className="ai-outline" disabled={!fullReady} onClick={()=>run(testFull)}>Testar funcionamento completo</button>
+     {!fullReady&&<small className="ai-hint">Habilite uma tarefa e use Analisar minha operação para validar o modelo e os limites antes do teste.</small>}
      <button type="button" className="ai-outline ai-preview-button" disabled={!previewReady||!selection} onClick={()=>{
       if(window.confirm('Testar o estilo com o modelo salvo e um produto fictício? O teste pode consumir tokens.'))void run(async()=>{
        const result=await api<Preview>(root+'/workspace/preview','POST',{authorized:true,style:selection},AbortSignal.timeout(30000))
@@ -266,6 +333,7 @@ export function AICenter({workspace,canUseAI}:{workspace:Workspace;canUseAI:bool
     </fieldset>
     {notice&&<p role="status" className="ai-feedback">{notice}</p>}
    </form>
+   <div className="ai-preview-column">
    <section className="ai-glass ai-preview" aria-labelledby="ai-preview-title">
     <header><span className="ai-preview-check"><Icon name="check" size={18}/></span><div><h2 id="ai-preview-title">Prévia da mensagem</h2><p>{preview?.mode==='ai'?'Teste gerado pelo modelo salvo.':preview?.mode==='ai_cache'?'Resposta reaproveitada do modelo salvo.':preview?'Teste indisponível · exemplo nativo.':'Demonstração · preço e link fictícios.'}</p></div></header>
     <div className="ai-bubble" aria-live="polite">
@@ -283,6 +351,18 @@ export function AICenter({workspace,canUseAI}:{workspace:Workspace;canUseAI:bool
      {preview.evidence?.provider_code?' · HTTP '+preview.evidence.provider_code:''}
     </p>}
    </section>
+   {fullReady&&fullTest&&<section className="ai-glass ai-full-test" aria-live="polite">
+    <h2>{fullTest.passed?'Teste completo aprovado — integração preparada para uso.':'O teste encontrou pendências'}</h2>
+    <p>{fullTest.connected?'API conectada · Dados fictícios.':'Teste de geração com produtos fictícios.'}</p>
+    {Object.entries(fullTest.tasks).map(([task,result])=><div key={task}>
+     <h3>{taskLabel(task)}</h3>
+     <dl>{Object.entries(stepLabels).map(([id,label])=><div key={id} data-result={result.steps[id]}><dt>{label}</dt><dd>{stepStates[result.steps[id]]}</dd></div>)}</dl>
+     <p>{result.reason} · {result.evidence.calls??0} chamadas · {tokens(result.evidence)}{result.evidence.provider_code?' · HTTP '+result.evidence.provider_code:''}</p>
+     {result.message&&<WhatsAppText message={result.message}/>}
+     {result.examples&&<p>{result.examples.filter(value=>value.compatible).length} de {result.examples.length} nichos confirmados pelo motor nativo · {result.adjusted} pontuações ajustadas pela IA</p>}
+    </div>)}
+   </section>}
+   </div>
   </div>
  </div>
 }

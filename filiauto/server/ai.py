@@ -245,7 +245,7 @@ class AI:
         results,stats=Advice(self.db,ref,config,secret,revision).run(items,authorized=config.allow_paid,
             active=active,budget_usd=state.get('budget_usd'),limits=features['limits'],**options)
         from .selection_ai import advice_evidence
-        return results,{**stats,'evidence':advice_evidence(config,stats,'copy')}
+        return results,{**stats,'evidence':{**advice_evidence(config,stats,'copy'),'ai_revision':revision}}
 
     def automatic_title(self,uid,tid,offer,*,trace=None,evidence=None):
         ref=self.db.collection('tenants').document(tid).collection('settings').document('offerAdvisor')

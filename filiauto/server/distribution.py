@@ -900,17 +900,28 @@ class Distribution:
                     position=tail['lastAt']+timedelta(microseconds=1)
                 value['manualOrderAt']=position
                 tx.set(tail_ref,{'lastAt':position})
+            if require_photo and workflow=='automated':
+                from .operational_logs import safe_model
+                applied=ai_applied and not (automation_template or explicit)
+                source=('ai_cache' if not ai_evidence.get('calls') else 'ai_completed') if applied else (
+                    'ai_fallback' if ai_evidence else 'ai_native')
+                outcome=ai_evidence.get('outcome','not_requested')
+                if not applied and outcome=='accepted':outcome='stale'
+                engine={'source':source,'outcome':outcome,'at':value['createdAt']}
+                if applied and safe_model(ai_evidence.get('model')):
+                    engine.update(provider=ai_evidence['provider'],model=ai_evidence['model'])
+                engine.update({field:ai_evidence[field] for field in ('input_tokens','output_tokens','elapsed_ms','provider_code')
+                               if type(ai_evidence.get(field)) is int and 0<=ai_evidence[field]<=1_000_000_000})
+                value['messageEngine']=engine
+                tx.set(tenant.collection('destinations').document(did).collection('settings').document('messageEngine'),engine)
             tx.set(day,{'requests':usage.get('requests',0)+1})
             tx.create(ref,value)
             job_event(self.db,'queued',{'id':jid,**value},tx,photo=bool(snapshot.get('photo_asset')),
                       affiliate_link=bool(snapshot.get('url') and snapshot.get('source')=='shopee'),
                       message_ready=bool(value['message']),due_at=value['dueAt'],simulated=value['simulated'])
             if require_photo and workflow=='automated':
-                applied=ai_applied and not (automation_template or explicit)
-                source=('ai_cache' if not ai_evidence.get('calls') else 'ai_completed') if applied else (
-                    'ai_fallback' if ai_evidence else 'ai_native')
                 job_event(self.db,'message_ai',{'id':jid,**value},tx,
-                    **{'task':'copy','outcome':'not_requested',**ai_evidence,'reason':source})
+                    **{'task':'copy',**ai_evidence,'outcome':engine['outcome'],'reason':engine['source']})
             for mid in {snapshot.get('photo_asset'),snapshot.get('logo_asset')}-{None}:
                 tx.set(tenant.collection('media').document(mid).collection('references').document('distribution-'+jid),{'tenantId':tid,'kind':'distribution','jobId':jid})
             tx.create(tenant.collection('audit').document(),{'actor':uid,'action':'distribution.queued.simulation','resource':jid,'at':now()})

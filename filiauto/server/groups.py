@@ -358,8 +358,9 @@ def install(app,current_session):
     from fastapi import HTTPException,Response
     def service():return Groups(app.state.operations)
     @app.get('/api/v1/workspaces/{tid}/group-automations')
-    def group_automations(tid:str,session=Depends(current_session)):
+    def group_automations(tid:str,summary:bool=True,session=Depends(current_session)):
         from .distribution import Distribution
+        from .automations import Automations
         s=service()
         uid=session['uid']
         s.p.require(uid,tid,'destinations')
@@ -369,16 +370,34 @@ def install(app,current_session):
         q=tenant.collection('destinations').where(filter=firestore.FieldFilter('status','==','active'))
         rows=[]
         distribution=Distribution(s.op)
-        for item in q.stream():
+        automation=Automations(s.op)
+        destinations=list(q.stream())
+        registered_items=[item for item in destinations if has_automation(item.to_dict())] if summary else []
+        settings={}
+        if registered_items:
+            refs=[ref for item in registered_items for ref in (
+                s.db.collection('automationSchedules').document(key(tid+':'+key('group-automation:'+item.id)[:32])),
+                item.reference.collection('settings').document('messageEngine'))]
+            settings={item.reference.path:item.to_dict() for item in s.db.get_all(refs) if item.exists}
+        for item in destinations:
             group=item.to_dict()
             config=group.get('groupConfig')
             if not config:continue
             registered=has_automation(group)
             row={'id':item.id,'name':group['name'],'revision':group['revision'],'channel':group['channel'],
                  'mode':visible_mode(s.db,tid,item.id,group),'registered':registered}
-            if registered:
+            if registered and summary:
                 jobs=distribution.group_queue(tid,item.id,'automated')
+                schedule=settings.get('automationSchedules/'+key(tid+':'+key('group-automation:'+item.id)[:32]),{})
+                active=row['mode']=='automated'
+                phase=(schedule.get('phase') or 'waiting') if schedule.get('enabled') else 'not_scheduled' if active else 'paused'
+                if phase in {'searching','analyzing','preparing'} and schedule.get('leaseUntil',now())<=now():phase='waiting'
+                recent=schedule.get('lastResult') or {}
                 row.update(template=group.get('automationMessageTemplate'),
+                    phase=phase,
+                    found=recent.get('found'),eligible=recent.get('eligible'),
+                    coverage=automation.coverage(tid,item.id,group,schedule) if active else None,
+                    message_engine=settings.get(item.reference.path+'/settings/messageEngine'),
                     pending=jobs.where(filter=firestore.FieldFilter('state','in',['pending','running'])).count().get()[0][0].value,
                     sent=jobs.where(filter=firestore.FieldFilter('state','==','sent')).count().get()[0][0].value,
                     simulated=jobs.where(filter=firestore.FieldFilter('state','==','simulated')).count().get()[0][0].value)

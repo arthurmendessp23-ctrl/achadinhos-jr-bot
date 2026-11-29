@@ -44,7 +44,7 @@ export function ScoutFilters({value, change, requireNiche=false,collapseExtras=f
   requireNiche?: boolean
   collapseExtras?: boolean
 }) {
-  return <>
+  return <div className={collapseExtras?'scout-filter-grid':'scout-filter-fields'}>
     <NicheSelect label="Nicho dos produtos" required={requireNiche} showGuide
       placeholder={requireNiche?'Selecione um nicho':'Todos os produtos'} value={value.niche} change={niche=>change({...value,niche})}/>
     <div className="form-grid">
@@ -55,15 +55,13 @@ export function ScoutFilters({value, change, requireNiche=false,collapseExtras=f
     </div>
     <label>O que deseja priorizar?<select value={value.order==='popularity'?'sales':value.order}
       onChange={e=>change({...value, order:e.target.value})}>{orders.map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>
-    {collapseExtras?<details><summary>Comissão e descontos</summary><ExtraFilters value={value} change={change}/></details>:<ExtraFilters value={value} change={change}/>}
-  </>
-}
-
-function ExtraFilters({value,change}:{value:ScoutCriteria;change:(value:ScoutCriteria)=>void}) {
- return <>
     <label>Comissão mínima (%)<input type="number" min="0" max="100" step=".01" placeholder="Sem mínimo"
       value={value.rate} onChange={e=>change({...value, rate:e.target.value})}/></label>
-    <label className="check"><input type="checkbox" checked={value.discounted}
-      onChange={e=>change({...value, discounted:e.target.checked})}/>Somente produtos com desconto informado pela Shopee</label>
- </>
+    {collapseExtras?<details><summary>Filtros avançados</summary><DiscountFilter value={value} change={change}/></details>:<DiscountFilter value={value} change={change}/>}
+  </div>
+}
+
+function DiscountFilter({value,change}:{value:ScoutCriteria;change:(value:ScoutCriteria)=>void}) {
+ return <label className="check"><input type="checkbox" checked={value.discounted}
+  onChange={e=>change({...value, discounted:e.target.checked})}/>Somente produtos com desconto informado pela Shopee</label>
 }
