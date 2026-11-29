@@ -1,5 +1,5 @@
 import {useEffect,useState} from 'react'
-import {api,errorMessage,money,type Workspace,type Offer,type ArtConfig} from './api'
+import {affiliateCopy,api,errorMessage,money,type Workspace,type Offer,type ArtConfig} from './api'
 import {defaultArt} from './templates'
 import './studio_editor.css'
 
@@ -191,6 +191,10 @@ export function StudioSimple({workspace,initialOffer}:{workspace:Workspace;initi
   if(!navigator.clipboard){setNotice('Selecione e copie o texto no campo do link.');return}
   await navigator.clipboard.writeText(value);setNotice('Copiado.')
  }
+ async function affiliateLink(){
+  const result=await affiliateCopy(root,product.url)
+  return result.url
+ }
  const uploadControl=(slot:'photo_asset'|'logo_asset',label:string)=><label className="studio-upload secondary">{label}
   <input type="file" accept="image/png,image/jpeg,image/webp" disabled={!writable||locked} onChange={e=>{
    const selected=e.target.files?.[0];e.target.value='';if(selected)void run(()=>upload(selected,slot))
@@ -221,7 +225,7 @@ export function StudioSimple({workspace,initialOffer}:{workspace:Workspace;initi
      <div className="row-actions">
       <button type="button" className="secondary" disabled={!linkValid} onClick={()=>void run(async()=>{
        const result=await api<Offer>(root+'/lookup','POST',{url:product.url},AbortSignal.timeout(45000))
-       setProduct(current=>photoFields({...result,url:product.url},current))
+       setProduct(current=>photoFields(result,current))
        setNotice(result.photo_asset?'Produto e foto carregados.':'Produto carregado. Adicione uma foto.')
       })}>Buscar produto na Shopee</button>
      </div>
@@ -323,11 +327,12 @@ export function StudioSimple({workspace,initialOffer}:{workspace:Workspace;initi
      await api(root+'/jobs/'+job.id+'/cancel','POST',{});setJob(null);setNotice('Geração cancelada.')
     })}>Cancelar geração</button>}
     <div className="row-actions">
-     <button type="button" className="secondary" disabled={!linkValid} onClick={()=>void run(()=>copy(product.url))}>Copiar link</button>
-     <button type="button" className="secondary" disabled={!ready} onClick={()=>void run(()=>copy(
-      [product.name,money(price),artwork.config.studio.cta,product.url,'Preço e disponibilidade podem mudar.'].join('\n')
+     <button type="button" className="secondary" disabled={!linkValid||busy} onClick={()=>void run(async()=>copy(await affiliateLink()))}>Copiar link</button>
+     <button type="button" className="secondary" disabled={!ready||busy} onClick={()=>void run(async()=>copy(
+      [product.name,money(price),artwork.config.studio.cta,await affiliateLink(),'Preço e disponibilidade podem mudar.'].join('\n')
      ))}>Copiar mensagem</button>
-     {linkValid&&typeof navigator.share==='function'&&<button type="button" className="secondary" onClick={()=>void navigator.share({url:product.url}).catch(()=>{})}>Compartilhar link</button>}
+     {linkValid&&typeof navigator.share==='function'&&<button type="button" className="secondary" disabled={busy}
+      onClick={()=>void run(async()=>navigator.share({url:await affiliateLink()}))}>Compartilhar link</button>}
      {shareFile&&shareFile.source===downloadable&&
       <button type="button" className="secondary" onClick={()=>void navigator.share({files:[shareFile.image]}).catch(error=>{
        if(error.name!=='AbortError')setNotice('Não foi possível compartilhar. Baixe o PNG para enviar pelo seu aplicativo.')

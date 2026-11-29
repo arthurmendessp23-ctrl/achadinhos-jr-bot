@@ -348,7 +348,8 @@ class Scout:
             if managed and existing:
                 try:stored_photo(self.op,uid,tid,existing.get('photo_asset'))
                 except PhotoUnavailable:existing_photo=False
-                existing_photo=existing_photo and existing.get('product_key')==item['product_key'] and existing.get('url')==item['url']
+                existing_photo=(existing_photo and existing.get('product_key')==item['product_key']
+                                and (existing.get('original_url') or existing.get('url'))==item['url'])
             if existing and existing_photo and (not refresh or (
                 existing.get('verifiedAt',now()-timedelta(days=1)) > now()-timedelta(minutes=10)
                 and existing.get('price_cents') == item['price_cents']
@@ -367,7 +368,7 @@ class Scout:
                         self.reserve_catalogue(tx,tid,tenant,item['profileId'])
                     lookup_options['reserve']=reserve_detail
                 # The authenticated product feed already binds the IDs to its affiliate link.
-                # Query the canonical address without replacing the original affiliate URL.
+                # Query the canonical address while retaining the link received from the feed.
                 fresh=self.op.lookup(uid,tid,item['url'],catalogue_url=item.get('product_url'),**lookup_options)
                 if managed:stored_photo(self.op,uid,tid,fresh.get('photo_asset'))
                 self.tenant(uid,tid,True)

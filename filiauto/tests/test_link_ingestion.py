@@ -52,6 +52,66 @@ class LinkTest(unittest.TestCase):
         self.assertEqual(job['state'],'completed')
         with Image.open(self.operations.file(uid,self.ta,job['mediaId'])) as image:self.assertEqual(image.size,(1080,1920))
 
+    def test_configured_sub_id_flows_through_worker_art_queue_and_direct_link(self):
+        uid=self.a['localId']
+        root='/workspaces/'+self.ta
+        origin='https://shopee.com.br/product/1/2?modelId=7&utm_source=external'
+        canonical='https://shopee.com.br/product/1/2?modelId=7'
+        tracked='https://s.shopee.com.br/generatedfixture'
+        self.operations.save_integration(uid,self.ta,models.Integration(provider='shopee',app_id='fixture',secret='fixture'))
+        self.assertEqual(self.call(root+'/integrations/shopee/affiliate-links',{'sub_id':'mendes'},'PUT').status_code,200)
+        self.submit([origin])
+        product={'name':'Produto API de contrato','price_cents':2590,'source':'shopee',
+                 'image_url':'https://cf.shopee.com.br/fixture.png'}
+        with (patch('server.shopee.lookup',side_effect=lambda *_:dict(product)),
+              patch('server.shopee.fetch_image',return_value=self.image()),
+              patch('server.shopee.affiliate_link',return_value=tracked) as convert):
+            self.assertTrue(self.tick())
+            row=self.item()
+            offer=row['product']
+            self.assertEqual((offer['url'],offer['original_url'],offer['source']),(tracked,origin,'shopee'))
+            self.assertIn(tracked,offer['message'])
+            self.assertNotIn(origin,offer['message'])
+            fields={name:value for name,value in offer.items() if name in models.Draft.model_fields}
+            edited_offer=self.service().correct(uid,self.ta,row['id'],Correct(
+                expected_fence=row['fence'],expected_revision=offer['updatedAt'],
+                product=models.Draft(**{**fields,'message':offer['message']+'\nConfira as condições.'})))
+            self.assertEqual((edited_offer['url'],edited_offer['original_url'],edited_offer['source']),(tracked,origin,'shopee'))
+            self.assertFalse(edited_offer.get('commercial',{}).get('review_required'))
+            self.assertEqual(self.call(root+'/affiliate-link',{'url':origin}).json()['url'],tracked)
+            self.assertEqual(self.call(root+'/affiliate-link',{'url':tracked}).json()['url'],tracked)
+            shared=self.call(root+'/affiliate-link',{'url':origin,'message':f'Confira ({origin}).'}).json()
+            self.assertEqual(shared['message'],f'Confira ({tracked}).')
+            art=self.operations.queue_art(uid,self.ta,offer['id'],models.ArtRequest(format='story'))
+            self.assertEqual(self.repo.db.collection('jobs').document(art).get().get('snapshot')['url'],tracked)
+            group=Destinations(self.operations).save(uid,self.ta,models.Destination(name='Fila',channel='simulation',status='active'))
+            job=Distribution(self.operations).enqueue(uid,self.ta,models.DistributionRequest(offer_id=offer['id'],destination_id=group['id']))
+            self.assertEqual(job['snapshot']['url'],tracked)
+            self.assertIn(tracked,job['message'])
+            convert.assert_called_once()
+            self.assertEqual(convert.call_args.args[:2],(canonical,'mendes'))
+            extra='https://shopee.com.br/product/1/3'
+            edited=Distribution(self.operations).edit(uid,self.ta,job['id'],models.QueueEdit(
+                expected_fence=job['fence'],message=f"{tracked}\nConfira também ({extra}).\nhttps://example.com/ajuda"))
+            stored=Distribution(self.operations).job(uid,self.ta,job['id'])
+            self.assertEqual(edited['fence'],stored['fence'])
+            self.assertEqual(stored['message'],f"{tracked}\nConfira também ({tracked}).\nhttps://example.com/ajuda")
+            self.assertEqual(convert.call_args.args[:2],(extra,'mendes'))
+        self.login(self.b)
+        self.assertEqual(self.call(root+'/affiliate-link',{'url':origin}).status_code,404)
+        self.assertEqual(self.call('/workspaces/'+self.tb+'/affiliate-link',{'url':origin}).json()['url'],origin)
+
+    def test_configured_conversion_failure_cannot_store_raw_product_url(self):
+        root='/workspaces/'+self.ta
+        uid=self.a['localId']
+        self.operations.save_integration(uid,self.ta,models.Integration(provider='shopee',app_id='fixture',secret='fixture'))
+        self.call(root+'/integrations/shopee/affiliate-links',{'sub_id':'mendes'},'PUT')
+        url='https://shopee.com.br/product/1/8'
+        with patch('server.shopee.affiliate_link',side_effect=ValueError('Conversão recusada.')):
+            response=self.call(root+'/offers',{'name':'Produto','price_cents':1500,'url':url})
+        self.assertEqual(response.status_code,400,response.text)
+        self.assertIn('Conversão recusada',response.text)
+
     def test_partial_acceptance_idempotency_quota_and_cross_tenant(self):
         urls=['https://shopee.com.br/product/1/2','invalid','https://shopee.com.br/product/1/2']
         result=self.submit(urls)

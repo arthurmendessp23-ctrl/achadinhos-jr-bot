@@ -34,8 +34,9 @@ def read_offer(op,uid,tid,data):
         except (LookupError,shopee.ProductNotReturned) as failure:
             error=str(failure)
     if not offer and data.manual_name.strip() and data.manual_price_cents:
-        offer={'name':data.manual_name.strip(),'price_cents':data.manual_price_cents,
-               'price_scope':'single','source':'preview_manual','url':data.url}
+        from .affiliate_links import AffiliateLinks
+        offer=AffiliateLinks(op.platform,tid).offer(uid,{'name':data.manual_name.strip(),'price_cents':data.manual_price_cents,
+               'price_scope':'single','source':'preview_manual','url':data.url})
     if offer and data.manual_quantity:
         if not message_styles.commercial_facts(offer)['quantity']:
             offer['manual_quantity']=data.manual_quantity
@@ -81,7 +82,7 @@ def install(app,current_session):
             if not applied and stats.get('status')=='concluído':
                 stats['status']='A resposta não alterou a mensagem com os dados confirmados.'
         return {'product':{'name':offer['name'],'price_cents':offer['price_cents'],'source':offer['source'],
-                            'url':data.url,'photo':'data:image/jpeg;base64,'+b64encode(photo).decode('ascii') if photo else None,
+                            'url':offer['url'],'original_url':data.url,'photo':'data:image/jpeg;base64,'+b64encode(photo).decode('ascii') if photo else None,
                             'variant_confirmed':bool(offer.get('variant_key')),
                             **facts,'manual_quantity':offer.get('manual_quantity')},
                 'reason':error or (stats.get('status') if data.use_ai else None),
@@ -155,7 +156,7 @@ def install(app,current_session):
                 if template and p.features(tid)['features'].get('custom_messages'):
                     snap['message']=render_message(template,offer)
                 message=automatic_message(snap,automatic_caption(snap['message']))
-                accepted=data.url in message and bool(message.strip())
+                accepted=offer['url'] in message and bool(message.strip())
                 step('message','done' if accepted else 'failed','Texto preparado pelo motor nativo.' if accepted else 'A mensagem falhou na validação.')
                 if accepted:
                     step('prepare','done','Oferta validada em memória.')

@@ -10,6 +10,20 @@ export async function api<T>(path: string, method = 'GET', body?: object, signal
   if (!response.ok) throw new ApiError(response.status, data.detail || 'Não foi possível concluir.')
   return data
 }
+export function affiliateCopy(root:string,url:string,message=''){
+ return api<{url:string;message:string}>(root+'/affiliate-link','POST',{url,message},AbortSignal.timeout(30000))
+}
+
+export async function openAffiliateProduct(root:string,url:string){
+ const tab=window.open('about:blank','_blank')
+ if(!tab)throw new Error('Permita abrir uma aba para ver o produto.')
+ tab.opener=null
+ try{
+  const shared=await affiliateCopy(root,url)
+  tab.location.replace(shared.url)
+ }catch(error){tab.close();throw error}
+}
+
 export function errorMessage(error: unknown) {
   return error instanceof ApiError ? error.message : 'Não foi possível conectar. Tente novamente.'
 }

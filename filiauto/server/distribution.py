@@ -152,6 +152,16 @@ class Distribution:
     def edit(self,uid,tid,jid,data):
         ref=self.db.collection('distributionJobs').document(identifier(jid))
         if data.scheduled_at and not now()-timedelta(minutes=5)<=data.scheduled_at<=now()+timedelta(days=366):raise ValueError('Programe até um ano à frente.')
+        message=data.message
+        if message is not None:
+            from .affiliate_links import AffiliateLinks
+            job=self.job(uid,tid,jid,True)
+            if job['state'] not in {'pending','review'} or job['fence']!=data.expected_fence:raise ValueError('A tarefa mudou ou já está sendo processada. Atualize a fila.')
+            self.dest.get(uid,tid,job['destinationId'])
+            if job.get('automationId'):self.p.require(uid,tid,'automations',write=True)
+            link=job['snapshot'].get('url','')
+            if link and link not in message:raise ValueError('Preserve o link de afiliado original na mensagem.')
+            message=AffiliateLinks(self.p,tid).text(uid,message,keep=link)
         @firestore.transactional
         def save(tx):
             job=self.job(uid,tid,jid,True,tx)
@@ -159,10 +169,10 @@ class Distribution:
             self.dest.get(uid,tid,job['destinationId'],tx)
             if job.get('automationId'):self.p.require(uid,tid,'automations',write=True,tx=tx)
             changes={'fence':secrets.token_hex(16),'state':'review','updatedAt':now()}
-            if data.message is not None:
+            if message is not None:
                 link=job['snapshot'].get('url','')
-                if link and link not in data.message:raise ValueError('Preserve o link de afiliado original na mensagem.')
-                changes.update({'message':data.message,'operatorMessage':data.message})
+                if link and link not in message:raise ValueError('Preserve o link de afiliado original na mensagem.')
+                changes.update({'message':message,'operatorMessage':message})
             if data.priority is not None:changes['priority']=data.priority
             if data.scheduled_at:
                 at=data.scheduled_at
@@ -810,11 +820,14 @@ class Distribution:
             identity.append(str(dest.get('operationStartedAt')))
         jid=key(json_key(*identity))[:32]
         ref=self.db.collection('distributionJobs').document(jid)
+        from .affiliate_links import AffiliateLinks
+        exists=ref.get().exists
+        prepared_link=offer if exists else AffiliateLinks(self.p,tid).offer(uid,offer)
         suggested=None
         styled_copy=None
         ai_evidence={}
         trace={'operation':tid,'group':did,'automation':automation_id,'offer':oid,'correlation':correlation}
-        if require_photo and workflow=='automated' and offer.get('source')=='shopee' and not ref.get().exists:
+        if require_photo and workflow=='automated' and offer.get('source')=='shopee' and not exists:
             from .ai import AI
             from .message_preferences import MessagePreferences
             preferences=MessagePreferences(self.p)
@@ -846,6 +859,7 @@ class Distribution:
                 raise ValueError('Selecione o produto pelo Garimpo manual para adicioná-lo a este fluxo.')
             # Re-evaluate all content/niches in the transaction; timing is respected at execution.
             if not self.dest.check(uid,tid,did,oid,tx=tx,workflow=workflow)['rules_accepted']:raise ValueError('Regras alteradas. Revise a oferta.')
+            canonical={**canonical,**{field:prepared_link[field] for field in ('url','original_url','message') if field in prepared_link}}
             day=tenant.collection('usage').document('distribution-'+now().strftime('%Y-%m-%d'))
             usage=day.get(transaction=tx).to_dict() or {}
             if usage.get('requests',0)>=self.p.features(tid,tx)['limits'].get('distribution_requests_day',1000):raise ValueError('Limite diário de tarefas atingido.')
@@ -993,7 +1007,7 @@ class Distribution:
             url=snapshot.get('resolved_url') or snapshot['url']
             expected=':'.join(product_ids(url))
             if snapshot.get('product_key',expected)!=expected:raise PhotoUnavailable('photo_invalid')
-            refreshed=self.op.lookup(uid,tid,snapshot['url'],catalogue_url=url,require_photo=True,
+            refreshed=self.op.lookup(uid,tid,snapshot['url'],catalogue_url=url,require_photo=True,track_link=False,
                                      photo_event=lambda stage,reason:job_event(self.db,'offer_photo_'+stage,job,reason=reason))
             if refreshed.get('product_key')!=expected:raise PhotoUnavailable('photo_invalid')
             asset=refreshed.get('photo_asset')

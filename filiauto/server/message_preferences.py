@@ -92,7 +92,11 @@ class MessagePreferences:
     def save(self,uid,tid,group,data):
         self.p.require(uid,tid,'custom_messages',owner=True,write=True)
         body=current_body(data.body.strip()) if data.body else None
-        if body is not None:validate_body(body)
+        if body is not None:
+            from .affiliate_links import AffiliateLinks
+            validate_body(body)
+            self.require_scope(uid,tid,group,write=True)
+            body=AffiliateLinks(self.p,tid).text(uid,body)
         @firestore.transactional
         def update(tx):
             self.p.require(uid,tid,'custom_messages',owner=True,write=True,tx=tx)

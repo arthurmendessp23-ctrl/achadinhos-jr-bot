@@ -71,7 +71,9 @@ class Templates:
         ref=col.document(identifier(rid) if rid else secrets.token_hex(16))
         if kind=='messages':
             from .message_preferences import validate_body
+            from .affiliate_links import AffiliateLinks
             validate_body(data.body)
+            data=data.model_copy(update={'body':AffiliateLinks(self.p,tid).text(uid,data.body)})
             # Literal numbers remain explicitly customer-authored copy, never AI claims.
         @firestore.transactional
         def save(tx):

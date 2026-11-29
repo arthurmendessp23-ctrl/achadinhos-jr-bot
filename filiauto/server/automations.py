@@ -397,7 +397,8 @@ class Automations:
                     if managed:
                         verified=tenant.collection('offers').document(oid).get().to_dict() or {}
                         if (verified.get('source')!='shopee' or verified.get('product_key')!=item['product_key']
-                                or verified.get('url')!=item['url'] or not verified.get('verifiedAt')
+                                or (verified.get('original_url') or verified.get('url'))!=item['url']
+                                or not verified.get('verifiedAt')
                                 or not verified.get('photo_asset') or not verified.get('name') or not verified.get('price_cents')):
                             defer_candidate(self.db.transaction(),row.reference)
                             result['rejected']+=1

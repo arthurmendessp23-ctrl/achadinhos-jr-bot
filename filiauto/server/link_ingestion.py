@@ -143,12 +143,15 @@ class Links:
             if not offer:raise AccessDenied
             if offer.get('origin')=='auto_scout':
                 raise ValueError('Esta oferta pertence à Automação. Escolha o produto pelo Garimpo manual para prepará-lo.')
-            if not existing:tx.create(ref,{'tenantId':tid,'actor':uid,'url':offer['url'],'offerId':oid,'origin':offer.get('origin','unknown'),'state':'ready','createdAt':now(),'attempts':0,'fence':secrets.token_hex(16)})
+            if not existing:tx.create(ref,{'tenantId':tid,'actor':uid,'url':offer.get('original_url') or offer['url'],'offerId':oid,'origin':offer.get('origin','unknown'),'state':'ready','createdAt':now(),'attempts':0,'fence':secrets.token_hex(16)})
         save(self.db.transaction());return {'id':ref.id}
 
     def correct(self, uid, tid, iid, data):
         ref, value = self.get(uid, tid, iid)
-        if data.product.url != value['url']:raise ValueError('Preserve o link original desta oferta.')
+        if data.product.url != value['url']:
+            current=self.op.draft(uid,tid,value['offerId']) if value.get('offerId') else {}
+            if data.product.url!=current.get('url') or value['url'] not in {current.get('original_url'),current.get('url')}:
+                raise ValueError('Preserve o vínculo com o link original desta oferta.')
         if value.get('offerId') and data.expected_revision is None:raise ValueError('Atualize a oferta antes de editar.')
         def guard(tx):
             _, current = self.get(uid, tid, iid, tx)
@@ -192,7 +195,7 @@ class Links:
             # Inherit only this tenant's saved identity, never another customer's.
             brand=self.db.collection('tenants').document(tid).collection('settings').document('brand').get().to_dict() or {}
             allowed={k:v for k,v in {**item,**brand}.items() if k in models.Draft.model_fields}
-            product=models.Draft(**{**allowed,'message':'','niche':value.get('niche',''),'url':value['url'],'original_url':value['url'],'import_key':'links:'+ref.id,'pending_id':value.get('legacyPendingId')})
+            product=models.Draft(**{**allowed,'message':'','niche':value.get('niche',''),'url':item['url'],'original_url':value['url'],'import_key':'links:'+ref.id,'pending_id':value.get('legacyPendingId')})
             self.p.actor_active(uid)
             def guard(tx):
                 current=ref.get(transaction=tx).to_dict() or {}

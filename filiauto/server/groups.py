@@ -113,6 +113,19 @@ class Groups:
         pid=key('group-scout:'+did)[:32];aid=key('group-automation:'+did)[:32];nid=key('group-niche:'+did)[:32]
         library_id=key('group-prepared:'+did)[:32]
         ref=tenant.collection('destinations').document(did);revision=secrets.token_hex(16)
+        from .affiliate_links import AffiliateLinks
+        links=AffiliateLinks(self.p,tid)
+        if template:
+            from .message_preferences import validate_body
+            self.p.require(uid,tid,'custom_messages',owner=True,write=True)
+            validate_body(template)
+            template=links.text(uid,template)
+        if self.p.features(tid)['features'].get('custom_messages'):
+            old_template=(ref.get().to_dict() or {}).get('message_template')
+            if data.message_template!=old_template:
+                from .message_preferences import validate_body
+                validate_body(data.message_template)
+                data=data.model_copy(update={'message_template':links.text(uid,data.message_template)})
         @firestore.transactional
         def save(tx):
             self.p.require(uid,tid,'destinations',owner=True,write=True,tx=tx)

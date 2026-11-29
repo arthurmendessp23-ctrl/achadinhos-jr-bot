@@ -10,6 +10,17 @@ import {MessagePreferences} from './message_preferences'
 import {TutorialButton} from './tutorials'
 export function SettingsSimple({workspace,status,refresh,onWelcome,scope='integrations',initial=scope==='settings'?'brand':new URLSearchParams(location.search).get('provider')==='shopee'?'shopee':'whatsapp'}:{workspace:Workspace;status:PlatformStatus;refresh:()=>void;onWelcome?:()=>void;scope?:'integrations'|'settings';initial?:string}){
  const root='/workspaces/'+workspace.tenant_id,[tab,setTab]=useState(initial==='cloud'?'whatsapp':initial),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[appId,setAppId]=useState(''),[secret,setSecret]=useState('')
+ const tracking=root+'/integrations/shopee/affiliate-links'
+ const [trackingValue,setTrackingValue]=useState<{path:string;value:string}|null>(null)
+ const subId=trackingValue?.path===tracking?trackingValue.value:null
+ const setSubId=(value:string)=>setTrackingValue({path:tracking,value})
+ useEffect(()=>{
+  if(workspace.role!=='owner'||tab!=='shopee')return
+  const controller=new AbortController()
+  api<{sub_id:string}>(tracking,'GET',undefined,controller.signal).then(result=>{if(!controller.signal.aborted)setSubId(result.sub_id)})
+   .catch(error=>{if(!controller.signal.aborted)setNotice(errorMessage(error))})
+  return()=>controller.abort()
+ },[tracking,tab,workspace.role])
  const [connections,setConnections]=useState<{id:string;name:string;status:string;diagnostic:string;provider:string;number?:string;revision:string}[]>([]),[features,setFeatures]=useState<Record<string,boolean>>({}),[integrations,setIntegrations]=useState<{provider:string;status:string}[]>([])
  async function load(){const [c,p,i]=await Promise.all([api<typeof connections>(root+'/channels'),api<{features:typeof features}>(root+'/policy'),api<typeof integrations>(root+'/integrations')]);setConnections(c);setFeatures(p.features);setIntegrations(i)}
  useEffect(()=>{if(workspace.role==='owner')load().catch(e=>setNotice(errorMessage(e)))},[root])
@@ -23,6 +34,15 @@ export function SettingsSimple({workspace,status,refresh,onWelcome,scope='integr
  {(tab==='whatsapp'||tab==='shopee')&&<div className="tutorial-entry"><TutorialButton guide={tab}/></div>}
  {tab==='whatsapp'&&<><WhatsAppWebTab workspace={workspace}/>{features.private_bot&&<details className="panel"><summary>Bot privado e números autorizados</summary><PrivateBotPanel workspace={workspace}/></details>}</>}
  {tab==='shopee'&&<section className="panel"><h2>Shopee Afiliados</h2><p>App Secret é a chave do acesso oficial de afiliados, não a senha pessoal da Shopee. Sem API, você pode preencher suas ofertas manualmente.</p><p>Status: {integrations.find(i=>i.provider==='shopee')?.status==='verified'?'Conectada · acesso verificado':integrations.some(i=>i.provider==='shopee')?'Credencial salva · aguardando validação':'Não configurada'}</p><form onSubmit={e=>{e.preventDefault();run(async()=>{await api(root+'/integrations','PUT',{provider:'shopee',app_id:appId,secret});setSecret('');setNotice('Credencial cifrada salva. A chave não será exibida novamente.')})}}><label>App ID<input required value={appId} onChange={e=>setAppId(e.target.value)}/></label><label>App Secret<input type="password" required autoComplete="new-password" value={secret} onChange={e=>setSecret(e.target.value)}/></label><button className="primary" disabled={busy}>Salvar Shopee</button></form>{integrations.some(i=>i.provider==='shopee')&&<button className="text-button" disabled={busy} onClick={()=>run(()=>api(root+'/integrations/shopee','DELETE'))}>Desconectar Shopee</button>}</section>}
+ {tab==='shopee'&&subId!==null&&<section className="panel"><h2>Sub ID dos links de afiliado</h2>
+  <form onSubmit={event=>{event.preventDefault();void run(async()=>{
+   const saved=await api<{sub_id:string}>(tracking,'PUT',{sub_id:subId})
+   setSubId(saved.sub_id);setNotice(saved.sub_id?'Sub ID salvo para os links desta operação.':'Conversão automática desativada.')
+  })}}><label>Sub ID<input maxLength={50} pattern="[A-Za-z0-9_\-]*" placeholder="campanha"
+    value={subId} onChange={event=>setSubId(event.target.value)}/></label>
+   <button className="primary" disabled={busy}>Salvar Sub ID</button></form>
+  <small>Deixe em branco para desativar a conversão automática.</small>
+ </section>}
  {tab==='shopee'&&<ShopeeProbe workspace={workspace} onVerified={load}/>}
  {tab==='brand'&&<BrandEditor workspace={workspace}/>} {tab==='security'&&<Security workspace={workspace} status={status} refresh={refresh}/>} {tab==='messages'&&<MessagePreferences workspace={workspace}/>}
  {scope==='settings'&&onWelcome&&<button type="button" className="secondary" onClick={onWelcome}>Editar preferências de boas-vindas</button>}

@@ -1,6 +1,6 @@
 import {ScoutFilters,emptyScoutCriteria,scoutPayload} from './scout_filters'
 import {useEffect,useState} from 'react'
-import {api,errorMessage,money,type Workspace,type Offer} from './api'
+import {api,errorMessage,money,openAffiliateProduct,type Workspace,type Offer} from './api'
 import {Empty,Icon,ProductPhoto} from './ui'
 import './scout_list.css'
 type Candidate={id:string;name:string;price_cents:number;image_url?:string|null;commission_cents?:number|null;discount_percent:number|null;rate_percent:number|null;rating:number|null;product_url:string}
@@ -58,7 +58,10 @@ export function ScoutPanel({workspace,onArt,suggestedNiche=''}:{workspace:Worksp
     </div>}
    </div>
    <div className="scout-product-actions">
-    <a className="secondary" href={item.product_url} target="_blank" rel="noreferrer">Ver produto</a>
+    <button className="secondary" type="button" disabled={busy} onClick={async()=>{
+     try{await openAffiliateProduct(root,item.product_url)}
+     catch(error){setNotice(errorMessage(error))}
+    }}>Ver produto</button>
     <button className="primary" disabled={busy||workspace.role!=='owner'} onClick={()=>prepare(item.id)}>Adicionar oferta</button>
     <details><summary aria-label="Mais ações">⋯</summary><button className="secondary" disabled={busy||workspace.role!=='owner'} onClick={()=>prepare(item.id,true)}>Criar arte</button></details>
    </div>

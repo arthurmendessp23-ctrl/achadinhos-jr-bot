@@ -125,6 +125,9 @@ class Destinations:
         if any(w.start==w.end or any(d not in range(7) for d in w.weekdays) for w in data.windows):raise ValueError('Revise os dias e horários. Para funcionar o dia inteiro, não configure janelas.')
         from .message_preferences import validate_body
         validate_body(data.message_template)
+        if self.p.features(tid)['features'].get('custom_messages',True):
+            from .affiliate_links import AffiliateLinks
+            data=data.model_copy(update={'message_template':AffiliateLinks(self.p,tid).text(uid,data.message_template)})
         @firestore.transactional
         def save(tx):
             self.tenant(uid,tid,True,tx)

@@ -13,6 +13,21 @@ from server.config import PROFILES
 
 
 class AdapterTest(unittest.TestCase):
+    def test_affiliate_mutation_sends_sub_id_and_rejects_foreign_result(self):
+        payload={'data':{'generateShortLink':{'shortLink':'https://s.shopee.com.br/tracked'}}}
+        with patch('server.shopee.httpx.Client') as factory:
+            response=factory.return_value.__enter__.return_value.post
+            response.return_value=httpx.Response(200,json=payload,request=httpx.Request('POST',shopee.API))
+            url='https://shopee.com.br/product/1/2?modelId=3'
+            credentials={'app_id':'fixture','secret':'example'}
+            self.assertEqual(shopee.affiliate_link(url,'mendes',credentials),'https://s.shopee.com.br/tracked')
+            wire=response.call_args.kwargs['content'].decode()
+            self.assertIn('mendes',wire)
+            self.assertIn('modelId=3',wire)
+            payload['data']['generateShortLink']['shortLink']='https://example.test/foreign'
+            response.return_value=httpx.Response(200,json=payload,request=httpx.Request('POST',shopee.API))
+            with self.assertRaises(ValueError):shopee.affiliate_link(url,'mendes',credentials)
+
     def test_universal_whatsapp_message_preserves_verified_price_semantics(self):
         from server.operations import promotional_message
         offer={'name':'Produto','price_cents':2999,'url':'https://s.shopee.com.br/exemplo'}

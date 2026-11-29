@@ -1,5 +1,7 @@
 ## Central de automações Pro
 
+- Com Sub ID ativo em `settings/affiliateLinks`, gere o link de divulgação Shopee com a credencial da operação e o controle existente de tráfego. Guarde o link recebido como origem e a URL do anúncio como evidência. Reutilize conversões pela versão da credencial, Sub ID e anúncio/variante. A regra vale para novos preparos, compartilhamentos e edições de texto. Preserve os snapshots das tarefas já preparadas e retenha os links de outros serviços.
+
 - A foto de uma oferta de origem `auto_scout` fica disponível até o transporte aceitar a publicação. A transação de envio grava a solicitação de limpeza, e `Storage.retire_published_photos` reaproveita o fence e a baixa de bytes. Preserve fotos referenciadas por tarefas pendentes ou incertas, artes, favoritos e trabalho manual. Limpe só as referências de foto de registros automáticos elegíveis e conserve o histórico comercial.
 
 - O reabastecimento canônico usa `queue_coverage` com snapshots aptos, janela, validade e cadência. A média persistida mede o tempo até uma reposição produtiva. Preserve o cursor, o fence da rodada e as esperas reais de fornecedor. `message_ai`, `scout_ai` e `ai_requested` registram somente evidência permitida. O [guia de cobertura e SmartFlow](docs/FILIAUTO_COBERTURA_SMARTFLOW.md) documenta o comportamento e os tokens visuais compartilhados em `premium.css`.

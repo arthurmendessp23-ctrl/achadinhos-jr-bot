@@ -113,7 +113,7 @@ Compose define `FILIAUTO_CONTAINER`, `FILIAUTO_DATA`, `FIRESTORE_EMULATOR_HOST` 
 
 1. **Criar conta e escolher plano.** Abra a landing, selecione o plano disponível e crie a conta. No sandbox, use o console local do Auth para obter o link de verificação da sua conta de teste. Depois, entre por **Entrar**. Se escolher Pro, conclua o trial ou checkout simulado na área de assinatura.
 2. **Boas-vindas.** Personalize os nichos e preferências em cinco etapas. Você pode pular e editar as respostas depois em **Configurações**.
-3. **Conectar Shopee.** Em **Integrações → Shopee**, salve o App ID e o App Secret da API de Afiliados habilitada. Execute o teste de conexão da área para conferir o retorno.
+3. **Conectar Shopee.** Em **Integrações → Shopee**, salve o App ID e o App Secret da API de Afiliados habilitada. Execute o teste de conexão da área para conferir o retorno. Em **Sub ID dos links de afiliado**, o proprietário pode salvar o Sub ID da operação. O Filiauto gera links oficiais com esse identificador ao preparar novas ofertas, mensagens, artes com link ou QR e compartilhamentos. O registro da oferta conserva a URL de origem. Se a Shopee recusar a geração ou pedir espera, o Filiauto informa o erro e não usa a URL de origem como substituta.
 4. **Conectar WhatsApp e adicionar grupos.** Em **Integrações → WhatsApp**, clique em **Conectar WhatsApp** e confirme a avaliação local. Para conectar pelo mesmo celular, use **Conectar por telefone**, informe o número com DDI e DDD e copie o código. Confirme pela notificação do WhatsApp ou pelo menu **Aparelhos conectados → Conectar aparelho → Conectar usando número de telefone**. O QR Code também está disponível. Em **Meus grupos**, escolha a conexão e um grupo disponível. O envio local exige autorização por grupo e consentimento dos destinatários. Para experimentar sem destinatários reais, use **Demonstração**.
 
    O celular precisa conseguir abrir o painel. O endereço local `127.0.0.1:8769` aponta para o próprio computador onde o navegador está sendo executado.
@@ -124,7 +124,7 @@ Compose define `FILIAUTO_CONTAINER`, `FILIAUTO_DATA`, `FIRESTORE_EMULATOR_HOST` 
 9. **Personalizar mensagens.** No Pro ou trial elegível, abra **Configurações → Modelo de mensagem** e selecione o padrão da operação ou um grupo. Insira as variáveis, mantenha o link obrigatório, confira a prévia e salve. A mudança vale para novas mensagens.
 10. **Criar arte.** Abra **Criar arte** e escolha Oferta Imperdível, Premium, Promo Relâmpago ou Moderno. Importe um produto do Garimpo ou das Ofertas Manuais, busque pelo link ou preencha os dados. A prévia se atualiza enquanto você edita.
 11. **Experimentar o bot privado.** Em **Integrações → WhatsApp → Bot privado e números autorizados**, use o simulador e a lista autorizada se o recurso estiver habilitado. O menu de teste oferece **1** para mensagem e **2** para arte.
-12. **Acompanhar vendas.** Em **Resultados**, escolha Shopee ou importação CSV, selecione um período e confira indicadores e gráfico. Sub ID para rastreamento deve ser aplicado na geração do link na Shopee. O Filiauto preserva o link e ainda não adiciona Sub ID automaticamente.
+12. **Acompanhar vendas.** Em **Resultados**, escolha Shopee ou importação CSV, selecione um período e confira indicadores e gráfico. Use os links gerados com o Sub ID da operação para identificar o tráfego nos relatórios de afiliados da Shopee.
 
 ## Automação
 

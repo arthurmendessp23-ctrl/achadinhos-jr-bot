@@ -5,7 +5,7 @@ import {useEffect, useRef, useState} from 'react'
 import type {Brand} from './presentation'
 import {OfferHistory} from './presentation'
 import {defaultArt,families} from './templates'
-import {api, errorMessage, money, type Offer, type Workspace} from './api'
+import {affiliateCopy, api, errorMessage, money, type Offer, type Workspace} from './api'
 
 const blank = (): Offer => ({id: '', name: '', price_cents: 0, url: '', message: '', photo_asset: null,
   brand: 'Minha vitrine', color: '#164b3b', source: 'manual'})
@@ -114,7 +114,11 @@ export function Composer({workspace, existing, onSaved, artsEnabled,templatesEna
         <textarea id="copy" rows={7} maxLength={3000} value={data.message} onChange={e => setData({...data, message: e.target.value})}/>
         <div className="row-actions"><button className="primary" disabled={busy}>{busy ? 'Salvando…' : 'Salvar rascunho'}</button>
           <button type="button" className="secondary" disabled={!data.message} onClick={async () => {
-            try {await navigator.clipboard.writeText(data.message); setNotice('Mensagem copiada.')} catch {setNotice('Selecione o texto para copiar neste navegador.')}
+            try {
+              const shared=await affiliateCopy(root,data.url,data.message)
+              await navigator.clipboard.writeText(shared.message)
+              setNotice('Mensagem copiada.')
+            } catch (error) {setNotice(errorMessage(error))}
           }}>Copiar texto</button></div>
         <OfferTargets workspace={workspace} save={save} disabled={busy||!!job||!data.name||!data.price_cents}/>
         </FieldFlow></fieldset>
@@ -144,7 +148,7 @@ export function Composer({workspace, existing, onSaved, artsEnabled,templatesEna
           else setNotice('A geração já terminou. Aguarde a atualização da prévia.')
         } catch (e) {setNotice(errorMessage(e))}
       }}>Cancelar geração</button>}
-      {data.url&&<button type="button" className="secondary full" onClick={async()=>{try{await navigator.clipboard.writeText(data.url);setNotice('Link de afiliado copiado. O PNG não tem link clicável; adicione-o no recurso de link do canal quando disponível.')}catch{setNotice('Selecione o link da oferta para copiar neste navegador.')}}}>Copiar link de afiliado para acompanhar a arte</button>}
+      {data.url&&<button type="button" className="secondary full" onClick={async()=>{try{const shared=await affiliateCopy(root,data.url);await navigator.clipboard.writeText(shared.url);setNotice('Link de afiliado copiado.')}catch(error){setNotice(errorMessage(error))}}}>Copiar link de afiliado para acompanhar a arte</button>}
       {showArt && <a className="download" href={'/api/v1' + art} download="filiauto-oferta.png">Baixar PNG</a>}
     </section></aside></div>
   </>

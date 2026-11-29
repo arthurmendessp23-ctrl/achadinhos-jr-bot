@@ -1,3 +1,11 @@
+## Links de afiliado com Sub ID por operação (29/11/2026)
+
+O proprietário configura o Sub ID em **Integrações → Shopee → Sub ID dos links de afiliado**. A API oficial gera a URL de divulgação com a credencial da operação. A oferta conserva a URL de origem e a URL verificada do anúncio. A conversão atende leitura de links, Garimpo manual e automático, mensagens, novas tarefas, artes com link ou QR e compartilhamento. Links de outros serviços e snapshots já preparados são preservados. O cache é isolado por operação, versão de credencial, Sub ID e variante. Se houver erro ou espera da Shopee, o fluxo informa a falha e evita divulgar a URL sem conversão.
+
+Em desenvolvimento, a Shopee aceitou uma conversão com um produto confirmado e a credencial já cadastrada. O Sub ID `mendes` ficou ativo na operação **Achadinhos JR**. O worker foi reiniciado com o volume existente e a API respondeu ao healthcheck. O teste não publicou no WhatsApp nem mediu atribuição em relatórios.
+
+Passaram 33 testes de links, adaptadores, prévia, estúdio e modelos e dois testes do Garimpo automático. A publicação simulada confirmou a URL convertida na legenda. O build TypeScript/Vite passou.
+
 ## Resumo nativo e legenda de WhatsApp (29/11/2026)
 
 O motor nativo antes reaproveitava quase todo o título do anúncio. As novas mensagens usam um nome de apresentação curto, mantêm o título original nos dados comerciais e aplicam o mesmo gerador na prévia e no preparo. O teste com o anúncio de exemplo reconhece **Kit com 3 bodys femininos** e calcula **aprox. R$ 23,67** por unidade quando o preço fixo de R$ 71,00 está confirmado. A legenda inicia com **Publicidade** uma única vez, usa asteriscos simples e preserva a URL em texto simples. Kits mistos e faixas de variantes ficam sem divisão.

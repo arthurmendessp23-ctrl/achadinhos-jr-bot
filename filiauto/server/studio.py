@@ -76,12 +76,15 @@ def install(app,current_session):
             def load(asset):
                 return art.product_image(op.file(uid,tid,asset).read_bytes(),stored=True) if asset else None
             product=data.product()
+            from .affiliate_links import AffiliateLinks
+            if data.config.studio.link_mode in {'visible','qr'}:
+                product=AffiliateLinks(op.platform,tid).offer(uid,product)
             product['_logo']=load(data.logo_asset)
             png=art.render(product,load(data.photo_asset),data.format,data.remove_background)
             op.platform.require(uid,tid,'arts')
         finally:
             PREVIEW_SLOTS.release()
-        warning=studio_art.url_warning(data.url,data.config.studio.link_mode)
+        warning=studio_art.url_warning(product['url'],data.config.studio.link_mode)
         return Response(png,media_type='image/png',headers={'Cache-Control':'private, no-store',
                         'X-Studio-Link-Warning':warning})
 

@@ -128,7 +128,7 @@ class Operations:
         return path
 
     def lookup(self, uid, tid, url, *, catalogue_url=None, include_photo=True, reserve=None,
-               require_photo=False, photo_sources=(), photo_event=None, preview=False):
+               require_photo=False, photo_sources=(), photo_event=None, preview=False, track_link=True):
         from .lookup_errors import LookupError
         self.collection(uid, tid, "connections", "integrations", write=True)
         ref = self.db.collection("tenants").document(tid).collection("connections").document("shopee")
@@ -147,7 +147,9 @@ class Operations:
         except ValueError:
             if not preview:self.history(uid,tid,'integration.failed','shopee')
             raise LookupError('provider') from None
-        item.update({'original_url':url,'resolved_url':resolved,'url':url})
+        from .affiliate_links import AffiliateLinks
+        effective=AffiliateLinks(self.platform,tid).convert(uid,url,resolved=resolved,reserve=reserve) if track_link else url
+        item.update({'original_url':url,'resolved_url':resolved,'url':effective})
         image_url = item.pop("image_url", None)
         image_urls=item.pop('image_urls',[])
         if preview:
@@ -233,10 +235,12 @@ class Operations:
                 value["verification_id"] = verification
                 value['verifiedAt'] = snapshot.get('verifiedAt',now())
                 value['maximum_price_cents']=snapshot.get('maximum_price_cents')
-                for field in ('product_key','price_scope','variant_key','equivalence_key','rating_count'):
+                for field in ('product_key','price_scope','variant_key','equivalence_key','rating_count','resolved_url','original_url'):
                     if snapshot.get(field) is not None:value[field]=snapshot[field]
                 if snapshot.get('nicheEvidence'):
                     value['nicheEvidence']=snapshot['nicheEvidence']
+        from .affiliate_links import AffiliateLinks
+        value=AffiliateLinks(self.platform,tid).offer(uid,value)
         supplied_message=value['message']
         value["updatedAt"] = now()
         value["status"] = "draft"
@@ -254,7 +258,9 @@ class Operations:
             previous = ref.get(transaction=tx).to_dict()
             pending_ref=self.db.collection('tenants').document(tid).collection('pendingOffers').document(identifier(data.pending_id)) if data.pending_id else None
             pending=pending_ref.get(transaction=tx).to_dict() if pending_ref else None
-            if pending_ref and (not pending or pending['url']!=value['url']):raise ValueError('O link pendente não corresponde à oferta desta operação.')
+            if pending_ref and (not pending or (pending['url']!=data.url and not (
+                    value['source']=='shopee' and pending['url']==value.get('original_url')))):
+                raise ValueError('O link pendente não corresponde à oferta desta operação.')
             existing = previous is not None
             if existing and data.import_key and not draft_id:
                 reused = True
@@ -279,10 +285,12 @@ class Operations:
                 if not meta or meta.get('state','active')!='active':raise ValueError('O arquivo não está disponível para uso.')
             value['status']=(previous or {}).get('status','draft') if draft_id else 'draft'
             if previous and commercial is None:
+                fields=('price_cents','name','photo_asset') if previous.get('source')=='shopee' else ('price_cents',)
+                link_changed=previous.get('url') not in {data.url,value.get('url')}
                 if manual_reviewed:
                     value['source']='manual';value['verification_id']=None
                     value['commercial']={'state':'manual_reviewed','review_required':False,'approvedAt':now(),'actor':uid}
-                elif any(previous.get(k)!=value.get(k) for k in (('price_cents','url','name','photo_asset') if previous.get('source')=='shopee' else ('price_cents','url'))):
+                elif link_changed or any(previous.get(field)!=value.get(field) for field in fields):
                     value['commercial']={'state':'manual_changes','review_required':True,'checkedAt':now()}
             count = col.count().get(transaction=tx)[0][0].value if not existing else 0
             if not existing and count >= effective_limit:
@@ -380,8 +388,10 @@ class Operations:
     def queue_art(self, uid, tid, draft_id, request, *, presentation=None, guard=None):
         self.collection(uid, tid, "offers", "arts", write=True)
         item = self.draft(uid, tid, draft_id, write=True)
+        from .affiliate_links import AffiliateLinks
         if presentation:
-            item={**item,**{k:v for k,v in presentation.items() if k in {'brand','color','secondary_color','logo_asset','art_config','headline'}}}
+            item={**item,**{k:v for k,v in presentation.items() if k in {'brand','color','secondary_color','logo_asset','art_config','headline','url','original_url','message'}}}
+        else:item=AffiliateLinks(self.platform,tid).offer(uid,item)
         if item.get('status')=='archived':
             raise ValueError('Restaure a oferta antes de gerar uma nova arte.')
         if item.get('commercial',{}).get('review_required'):

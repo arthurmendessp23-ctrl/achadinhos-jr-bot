@@ -4,10 +4,20 @@ import secrets
 
 from fastapi import Depends, HTTPException, Request, Query
 from fastapi.responses import FileResponse
+from pydantic import Field
 
 from . import models
 from .repository import AccessDenied, key, now
 from .operations import identifier
+
+
+class AffiliateTracking(models.Command):
+    sub_id: str = Field(max_length=50,pattern=r'^[a-zA-Z0-9_-]*$')
+
+
+class AffiliateCopy(models.Command):
+    url: str = Field(max_length=2000)
+    message: str = Field('',max_length=5000)
 
 
 def install(app, current_session):
@@ -155,6 +165,33 @@ def install(app, current_session):
     @app.post("/api/v1/workspaces/{tid}/lookup")
     def lookup(tid: str, data: models.ProductLookup, session=Depends(current_session)):
         return operations().lookup(session["uid"], tid, data.url)
+
+    @app.get('/api/v1/workspaces/{tid}/integrations/shopee/affiliate-links')
+    def affiliate_settings(tid: str, session=Depends(current_session)):
+        from .affiliate_links import AffiliateLinks, settings
+        platform().require(session['uid'],tid,'integrations',owner=True)
+        return {'sub_id':(settings(AffiliateLinks(platform(),tid).tenant).get().to_dict() or {}).get('sub_id','')}
+
+    @app.put('/api/v1/workspaces/{tid}/integrations/shopee/affiliate-links')
+    def save_affiliate_settings(tid: str, data: AffiliateTracking, session=Depends(current_session)):
+        from .affiliate_links import AffiliateLinks, settings
+        uid=session['uid']
+        platform().require(uid,tid,'integrations',owner=True,write=True)
+        settings(AffiliateLinks(platform(),tid).tenant).set({'sub_id':data.sub_id,'updatedAt':now()})
+        operations().history(uid,tid,'integration.affiliate_tracking','shopee')
+        return {'sub_id':data.sub_id}
+
+    @app.post('/api/v1/workspaces/{tid}/affiliate-link')
+    def affiliate_link(tid: str, data: AffiliateCopy, session=Depends(current_session)):
+        from .affiliate_links import AffiliateLinks
+        from urllib.parse import urlsplit
+        uid=session['uid']
+        platform().require(uid,tid,'offers')
+        url=urlsplit(data.url)
+        if data.url and (url.scheme!='https' or not url.hostname):
+            raise ValueError('Informe um link HTTPS válido.')
+        platform().limit_auth(uid,'shopee.affiliate_link')
+        return AffiliateLinks(platform(),tid).offer(uid,{'url':data.url,'message':data.message})
 
     @app.post("/api/v1/workspaces/{tid}/media")
     async def upload(tid: str, request: Request, session=Depends(current_session)):

@@ -14,6 +14,28 @@ import httpx
 
 API = "https://open-api.affiliate.shopee.com.br/graphql"
 
+
+def affiliate_link(url, sub_id, credentials):
+    from .short_links import SHORT_HOSTS, validate
+    product_ids(url)
+    query='mutation { generateShortLink(input: {originUrl: '+json.dumps(url)+', subIds: ['+json.dumps(sub_id)+']}) { shortLink } }'
+    body=json.dumps({'query':query},separators=(',',':')).encode()
+    stamp=str(int(time.time()))
+    app_id,secret=credentials['app_id'],credentials['secret']
+    signature=hashlib.sha256(app_id.encode()+stamp.encode()+body+secret.encode()).hexdigest()
+    try:
+        with httpx.Client(timeout=10,trust_env=False,follow_redirects=False) as client:
+            response=client.post(API,content=body,headers={'Content-Type':'application/json',
+                'Authorization':f'SHA256 Credential={app_id}, Timestamp={stamp}, Signature={signature}'})
+        result=check_response(response)
+        if not result.get('errors'):
+            link=result['data']['generateShortLink']['shortLink']
+            if validate(link).hostname in SHORT_HOSTS:return link
+    except RequestWait:raise
+    except (httpx.HTTPError,KeyError,TypeError,ValueError,AttributeError):
+        pass
+    raise ValueError('A Shopee não confirmou a conversão do link com o Sub ID ativo.')
+
 class CatalogueError(ValueError):
     def __init__(self, kind, code=None, provider_category=None):
         self.kind, self.code, self.provider_category = kind, code, provider_category

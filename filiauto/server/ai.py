@@ -280,6 +280,9 @@ class AI:
     def generate(self,uid,tid,request,*,preview=False):
         self.p.require(uid,tid,'offers',write=True)
         data=request.product.model_dump()
+        if not preview:
+            from .affiliate_links import AffiliateLinks
+            data['url']=AffiliateLinks(self.p,tid).convert(uid,data['url'])
         preferences=MessagePreferences(self.p)
         def copy(headline=None):
             message=preferences.render(tid,{**data,**({'headline':headline} if headline else {})})
