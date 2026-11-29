@@ -318,6 +318,9 @@ class PrivateBot:
                     metadata=tenant.collection('media').document(media).get(transaction=tx).to_dict() or {}
                     if metadata.get('state')!='active':raise ValueError('Arte indisponível.')
                 text=('Sua arte está pronta no simulador.\n\n'+offer.get('url','')).strip() if media else offer.get('message') or promotional_message(offer)
+                if not media:
+                    from .message_copy import clean_message
+                    text=clean_message(text,offer.get('url',''))
                 replies=(state.get('replies',[])+[{'at':now(),'text':text,'mediaId':media,'offerId':oid,'simulated':True}])[-10:]
                 tx.update(conversation,{'replies':replies,'busyJob':None,'updatedAt':now()})
                 tx.update(ref,{'state':'completed','completedAt':now(),'offerId':oid,'artJobId':art_job_id,'mediaId':media,'real_delivery':False})

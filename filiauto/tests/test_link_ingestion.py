@@ -81,7 +81,7 @@ class LinkTest(unittest.TestCase):
             self.assertEqual(self.call(root+'/affiliate-link',{'url':origin}).json()['url'],tracked)
             self.assertEqual(self.call(root+'/affiliate-link',{'url':tracked}).json()['url'],tracked)
             shared=self.call(root+'/affiliate-link',{'url':origin,'message':f'Confira ({origin}).'}).json()
-            self.assertEqual(shared['message'],f'Confira ({tracked}).')
+            self.assertEqual(shared['message'],f'🛒 *COMPRE AQUI*\n{tracked}')
             art=self.operations.queue_art(uid,self.ta,offer['id'],models.ArtRequest(format='story'))
             self.assertEqual(self.repo.db.collection('jobs').document(art).get().get('snapshot')['url'],tracked)
             group=Destinations(self.operations).save(uid,self.ta,models.Destination(name='Fila',channel='simulation',status='active'))
@@ -91,11 +91,13 @@ class LinkTest(unittest.TestCase):
             convert.assert_called_once()
             self.assertEqual(convert.call_args.args[:2],(canonical,'mendes'))
             extra='https://shopee.com.br/product/1/3'
+            extra_tracked='https://s.shopee.com.br/extra-fixture'
+            convert.return_value=extra_tracked
             edited=Distribution(self.operations).edit(uid,self.ta,job['id'],models.QueueEdit(
                 expected_fence=job['fence'],message=f"{tracked}\nConfira também ({extra}).\nhttps://example.com/ajuda"))
             stored=Distribution(self.operations).job(uid,self.ta,job['id'])
             self.assertEqual(edited['fence'],stored['fence'])
-            self.assertEqual(stored['message'],f"{tracked}\nConfira também ({tracked}).\nhttps://example.com/ajuda")
+            self.assertEqual(stored['message'],f"Confira também ({extra_tracked}).\nhttps://example.com/ajuda\n\n🛒 *COMPRE AQUI*\n{tracked}")
             self.assertEqual(convert.call_args.args[:2],(extra,'mendes'))
         self.login(self.b)
         self.assertEqual(self.call(root+'/affiliate-link',{'url':origin}).status_code,404)

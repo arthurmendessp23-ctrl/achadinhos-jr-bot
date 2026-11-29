@@ -32,7 +32,7 @@ class AdapterTest(unittest.TestCase):
         from server.operations import promotional_message
         offer={'name':'Produto','price_cents':2999,'url':'https://s.shopee.com.br/exemplo'}
         plain=promotional_message(offer)
-        self.assertIn('Publicidade',plain)
+        self.assertNotIn('Publicidade',plain)
         self.assertIn('por R$ 29,99',plain)
         self.assertIn('🛒 *COMPRE AQUI*\n'+offer['url'],plain)
         self.assertNotIn('De ~',promotional_message({**offer,'conditions':{'previous_price_cents':3999,'confirmed':False}}))

@@ -4,22 +4,21 @@ import re
 from typing import Literal
 
 from .operations import promotional_price, reais
+from .message_copy import CTA, clean_message, is_notice
 
 Style = Literal['auto', 'natural', 'direct', 'interest', 'minimal', 'spontaneous']
 RECOMMENDED = 'auto'
 DESCRIPTION = 'O Filiauto identifica o melhor destaque de cada produto e escolhe como apresentar a oferta.'
 STYLES = {
     'auto': ('Escolher automaticamente', DESCRIPTION),
-    'natural': ('Natural e chamativo', 'Começa pelo uso do produto e apresenta o preço em seguida.'),
+    'natural': ('Natural e chamativo', 'Apresenta o nome do produto e o preço em sequência.'),
     'direct': ('Promoção direta', 'Coloca o produto e o preço na abertura.'),
-    'interest': ('Desperta interesse', 'Abre com uma pergunta sobre a finalidade do produto.'),
+    'interest': ('Desperta interesse', 'Abre com uma pergunta curta sobre o produto.'),
     'minimal': ('Minimalista', 'Mostra produto, preço e link.'),
     'spontaneous': ('Espontâneo', 'Mostra o preço e explica o cálculo por unidade em uma frase.'),
 }
 SAMPLE = {'name': 'Fone de ouvido Bluetooth sem fio na cor preta', 'price_cents': 7990,
           'url': 'https://exemplo.invalid/fone-bluetooth'}
-NOTICE = 'Preço e disponibilidade podem mudar.'
-DISCLOSURE = 'Publicidade'
 PRODUCTS = {
     'potes': ('pote', 'cozinha'), 'fraldas': ('fralda', 'fraldas'),
     'camisetas': ('camiseta', 'roupas'), 'meias': ('meia', 'roupas'),
@@ -107,14 +106,14 @@ def commercial_facts(offer):
 
 
 def opening_key(value):
-    line=next((line for line in value.splitlines() if line.strip() and line.strip()!=DISCLOSURE),'')
+    line=next((line for line in value.splitlines() if line.strip() and not is_notice(line)),'')
     return hashlib.sha256(line.encode()).hexdigest() if line else ''
 
 
 def presentation_title(offer, suggestion=None):
     original=native_title(offer['name'])
     if not suggestion:return original
-    title=native_title(suggestion)
+    title=native_title(clean_message(suggestion))
     facts=commercial_facts(offer)
     essential=[*SPEC.findall(original),*MODEL.findall(original),*BRAND.findall(original),*re.findall(r'\b\w*\d\w*\b',original)]
     product_word=next((word for word in re.findall(r'[^\W\d_]+',original.casefold())
@@ -147,22 +146,14 @@ def render(style, offer, copy=None, *, previous_opening=''):
     display_price=reais(offer['price_cents'])
     range_price=f'a partir de {display_price}' if facts['price_scope']=='range_min' else f'por {display_price}'
     simplified=re.sub(r'^(?:kit|pacote|combo|caixa)\s*(?:com|de)?\s+(?=\d)', '', title, flags=re.I) if facts['quantity'] else title
-    options={
-        'cozinha': ('Para organizar a cozinha', 'Para o dia a dia na cozinha', 'Quer praticidade na cozinha?', 'Organizando a cozinha?'),
-        'fraldas': ('Fraldas para o dia a dia', 'Fraldas para repor o estoque', 'Precisando repor as fraldas?', 'Comparando pacotes de fraldas?'),
-        'roupas': ('Para compor o visual', 'Peças para o dia a dia', 'Procurando uma opção para o dia a dia?', 'Quer uma opção para compor o visual?'),
-        'eletronicos': ('Para usar no dia a dia', 'Para seus dispositivos', 'Conferindo as especificações?', 'Procurando um equipamento desse tipo?'),
-    }.get(facts['category'])
-    if style in {'natural','interest'}:
-        offset=0 if style=='natural' else 2
-        openings=[f'*{options[i]}*' for i in (offset,offset+1)] if options else []
+    if style=='interest':
+        openings=(f'*Procurando {title}?*',f'*{title} está na sua lista?*')
         index=hashlib.sha256(title.encode()).digest()[0]%2
-        opening=openings[index] if openings else ''
-        if opening and opening_key(opening)==previous_opening:opening=openings[1-index]
-        if style=='interest' and not opening:
-            body=[f'*{title} está na sua lista?*',detail,f'💰 {price}',unit]
-        else:
-            body=[opening,f'*{title}*',detail,f'💰 {price}',unit]
+        opening=openings[index]
+        if opening_key(opening)==previous_opening:opening=openings[1-index]
+        body=[opening,detail,f'💰 {price}',unit]
+    elif style=='natural':
+        body=[f'📦 *{title}*',detail,f'💰 {price}',unit]
     elif style=='direct':
         opening=f'🔥 *{simplified.upper()} {range_price.upper()}!*'
         unit_name='um' if facts['unit']=='body' else facts['unit']
@@ -174,12 +165,10 @@ def render(style, offer, copy=None, *, previous_opening=''):
     if style in {'direct','minimal','spontaneous'} and price.startswith('De '):
         body.insert(1,price.splitlines()[0])
     link=offer.get('url')
-    if link:body.append(f'🛒 {link}' if style=='minimal' else f'🛒 *COMPRE AQUI*\n{link}')
-    body.append(NOTICE)
+    if link:body.append(f'{CTA}\n{link}')
     if offer.get('manual_quantity') and (not facts['quantity'] or not QUANTITY.search(title)):
         body.insert(1,f'Quantidade informada: {offer["manual_quantity"]}')
-    if link:body.insert(0,DISCLOSURE)
-    return '\n\n'.join(filter(None,body)),title
+    return clean_message('\n\n'.join(filter(None,body)),link),title
 
 
 def catalogue():

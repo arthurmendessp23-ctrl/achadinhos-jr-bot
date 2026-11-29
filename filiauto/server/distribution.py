@@ -16,6 +16,7 @@ from .scout_niches import classify,known as known_niche
 from .shopee import RequestWait
 from .operational_logs import job_event
 from .offer_media import MEDIA_WAIT, PhotoUnavailable, automatic_caption, automatic_message, required as photo_required, stored_photo
+from .message_copy import clean_message
 
 
 def publication_key(offer):
@@ -161,7 +162,7 @@ class Distribution:
             if job.get('automationId'):self.p.require(uid,tid,'automations',write=True)
             link=job['snapshot'].get('url','')
             if link and link not in message:raise ValueError('Preserve o link de afiliado original na mensagem.')
-            message=AffiliateLinks(self.p,tid).text(uid,message,keep=link)
+            message=clean_message(AffiliateLinks(self.p,tid).text(uid,message,keep=link),link)
         @firestore.transactional
         def save(tx):
             job=self.job(uid,tid,jid,True,tx)
@@ -831,9 +832,8 @@ class Distribution:
             from .ai import AI
             from .message_preferences import MessagePreferences
             preferences=MessagePreferences(self.p)
-            standard=models.Destination(name='Padrão').message_template
             legacy=dest.get('message_template')
-            _,style=preferences.resolve(tid,group=did,legacy_body=legacy if legacy!=standard else None)
+            _,style=preferences.resolve(tid,group=did,legacy_body=None if models.is_default_message_template(legacy) else legacy)
             explicit_template=preferences.enabled(tid) and (dest.get('automationMessageTemplate') or dest.get('message_template_id'))
             if style and not explicit_template:
                 copy,revision,stats=AI(self.p).styled_copy(uid,tid,offer,style,trace=trace)
@@ -888,6 +888,7 @@ class Distribution:
                 snapshot['message']=canonical['message']
             if workflow=='automated':
                 snapshot['message']=automatic_caption(snapshot['message'])
+            snapshot['message']=clean_message(snapshot['message'],snapshot.get('url',''),require_link=True)
             for mid in {snapshot.get('photo_asset'),snapshot.get('logo_asset')}-{None}:
                 meta=tenant.collection('media').document(mid).get(transaction=tx).to_dict()
                 if not meta or meta.get('state','active')!='active':raise ValueError('Mídia indisponível.')
@@ -896,7 +897,7 @@ class Distribution:
                 'priority':data.priority,'snapshot':snapshot,'offerRevision':offer['updatedAt'],'destinationRevision':current['revision'],
                 'request':data.model_dump(mode='json'),'message':snapshot['message'],
                 'simulated':dest['channel']=='simulation','real_delivery':False,'fence':secrets.token_hex(16),'attempts':0,'automationId':automation_id,
-                **({'operatorMessage':canonical['message']} if explicit else {})}
+                **({'operatorMessage':snapshot['message']} if explicit else {})}
             value['expiresAt']=expires
             value['groupBinding']=self.queue_binding(current)
             value['workflow']=workflow
@@ -1290,7 +1291,9 @@ class Distribution:
                 self.p.actor_active(job['actor'])
                 self.automation_guard(job['actor'],job['tenantId'],job.get('automationId'))
                 if photo_required(job):job=self.ensure_photo(ref,job)
-                if job.get('simulated',True):receipt=simulate_transport(job)
+                if job.get('simulated',True):
+                    preview={**job,'message':clean_message(job['message'],job['snapshot'].get('url',''),require_link=True)}
+                    receipt=simulate_transport(preview)
                 elif self.transport:receipt=self.transport(job)
                 else:raise ValueError('Transporte local indisponível.')
                 self.p.actor_active(job['actor'])

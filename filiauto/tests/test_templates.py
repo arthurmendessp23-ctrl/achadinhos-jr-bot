@@ -9,7 +9,7 @@ from server.art_v3 import render as classic_render
 from server.templates import Templates,render_message
 from server.destinations import Destinations
 from server.distribution import Distribution
-from server.message_preferences import DEFAULT_BODY,PREVIOUS_DEFAULT_BODY,MessagePreferences
+from server.message_preferences import DEFAULT_BODY,_LEGACY_DEFAULT_BODY,MessagePreferences
 from server.repository import AccessDenied,now
 
 
@@ -45,7 +45,7 @@ class TemplatesTest(unittest.TestCase):
         text=render_message('{preco_anterior}\n{cupom}\n{desconto}',confirmed)
         self.assertIn('TESTE',text);self.assertIn('R$ 29,90',text);self.assertIn(offer['url'],text)
         self.assertNotIn('Link de afiliado.',text)
-        self.assertIn('#publicidade',render_message('{nome}\n{link}\n#publicidade',offer))
+        self.assertNotIn('#publicidade',render_message('{nome}\n{link}\n#publicidade',offer))
         with self.assertRaises(ValueError):models.Draft(name='Produto',price_cents=100,conditions={'previous_price_cents':200})
         with self.assertRaises(ValueError):models.Draft(name='Produto',price_cents=100,conditions={'previous_price_cents':90,'confirmed':True})
         with self.assertRaises(ValueError):self.service().save(self.a['localId'],self.ta,'messages',models.MessageTemplate(name='Variável indevida',body='{segredo}'))
@@ -54,7 +54,7 @@ class TemplatesTest(unittest.TestCase):
         uid=self.a['localId']
         path='/workspaces/'+self.ta+'/message-preference'
         service=MessagePreferences(self.repo)
-        service.ref(self.ta,'').set({'body':PREVIOUS_DEFAULT_BODY,'revision':0})
+        service.ref(self.ta,'').set({'body':_LEGACY_DEFAULT_BODY+'\nLink de afiliado.','revision':0})
         self.assertEqual(self.call(path,method='GET').json()['body'],DEFAULT_BODY)
         original='https://s.shopee.com.br/exemplo?utm=valor%2Boriginal'
         product={'name':'Produto de teste','price_cents':1990,'url':original}
@@ -90,7 +90,7 @@ class TemplatesTest(unittest.TestCase):
         self.assertNotIn('Link de afiliado.',job['message'])
         self.assertIn('Minha vitrine',enqueue(offer['id'],other['id'])['message'])
         edited=self.operations.save_draft(uid,self.ta,draft.model_copy(update={'message':'Texto individual '+original}))
-        self.assertEqual(enqueue(edited['id'],group['id'])['message'],'Texto individual '+original)
+        self.assertEqual(enqueue(edited['id'],group['id'])['message'],'Texto individual\n\n🛒 *COMPRE AQUI*\n'+original)
         self.assertEqual(self.call(scoped,{'body':None,'revision':1},'PUT').status_code,200)
         self.assertEqual(distribution.job(uid,self.ta,job['id'])['message'],job['message'])
 
@@ -119,7 +119,7 @@ class TemplatesTest(unittest.TestCase):
         for message in examples:
             self.assertIn('R$ 79,90',message)
             self.assertIn('https://exemplo.invalid/fone-bluetooth',message)
-            self.assertIn('Publicidade',message)
+            self.assertNotIn('Publicidade',message)
         self.assertEqual(self.call(path,{'style':'interest','revision':0},'PUT').status_code,200)
         self.assertEqual(self.call(path,{'style':'natural','revision':0},'PUT').status_code,400)
         self.assertEqual(self.call(path,method='GET').json()['style'],'interest')
@@ -127,20 +127,20 @@ class TemplatesTest(unittest.TestCase):
                  'conditions':{'confirmed':True,'previous_price_cents':3990},
                  'url':'https://s.shopee.com.br/exemplo?sub_id=original%2Bvalor'}
         native=preferences.render(self.ta,product)
-        for value in ('*Panela de inox 5 L*','A partir de *R$ 19,90*','~R$ 39,90~',product['url'],'Publicidade'):
+        for value in ('Panela de inox 5 L','A partir de *R$ 19,90*','~R$ 39,90~',product['url'],'COMPRE AQUI'):
             self.assertIn(value,native)
         group=Destinations(self.operations).save(uid,self.ta,models.Destination(name='Grupo',status='active',channel='simulation'))
         scoped=path+'?group='+group['id']
         model='/workspaces/'+self.ta+'/message-preference?group='+group['id']
         self.assertEqual(self.call(scoped,{'style':'minimal','revision':0},'PUT').status_code,200)
-        self.assertTrue(preferences.render(self.ta,product,group=group['id']).startswith('Publicidade\n\n*PANELA'))
+        self.assertTrue(preferences.render(self.ta,product,group=group['id']).startswith('*PANELA'))
         self.assertEqual(self.call(model,{'body':'Minha loja: {nome}\n{link}'},'PUT').status_code,200)
         self.assertTrue(preferences.render(self.ta,product,group=group['id']).startswith('Minha loja'))
         tenant=self.repo.db.collection('tenants').document(self.ta)
         tenant.update({'features':{'custom_messages':False,'ai':False}})
         self.assertEqual(self.call(model,{'body':'Outro: {link}','revision':1},'PUT').status_code,404)
         self.assertEqual(self.call(path,{'style':'spontaneous','revision':1},'PUT').status_code,200)
-        self.assertTrue(preferences.render(self.ta,product,group=group['id']).startswith('Publicidade\n\n*PANELA'))
+        self.assertTrue(preferences.render(self.ta,product,group=group['id']).startswith('*PANELA'))
         self.assertIn('a partir de R$ 19,90',preferences.render(self.ta,product))
         self.login(self.b)
         self.assertEqual(self.call(path,method='GET').status_code,404)

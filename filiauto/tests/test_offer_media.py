@@ -28,7 +28,7 @@ class OfferMediaTest(TestCase):
                    '*27,5% de desconto*\n\nhttps://s.shopee.com.br/exemplo\n\n'
                    '⚠️ Preço sujeito a alteração.\nPublicidade.')
         result = automatic_caption(message)
-        self.assertEqual(result, 'Publicidade\n\n'+message.replace('*27,5% de desconto*\n', '').removesuffix('\nPublicidade.'))
+        self.assertEqual(result, 'Camiseta 100% algodão\n\nDe ~R$ 40,00~\nPor *R$ 29,00*\n\nhttps://s.shopee.com.br/exemplo')
         self.assertEqual(automatic_caption(result), result)
 
     def test_custom_message_is_preserved_and_completed_with_verified_fields(self):
@@ -36,7 +36,8 @@ class OfferMediaTest(TestCase):
               'conditions':{'confirmed':False,'previous_price_cents':3000}}
         custom='🔥 Minha chamada\n'+item['url']
         full=automatic_message(item,custom)
-        self.assertTrue(full.startswith('Publicidade\n\n'+custom))
+        self.assertTrue(full.startswith('🔥 Minha chamada'))
+        self.assertTrue(full.endswith('COMPRE AQUI*\n'+item['url']))
         self.assertEqual(full.count(item['url']),1)
         self.assertIn('R$ 20,50',full)
         self.assertNotIn('R$ 30,00',full)

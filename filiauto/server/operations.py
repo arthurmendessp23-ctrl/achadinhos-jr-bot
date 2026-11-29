@@ -39,7 +39,6 @@ def promotional_price(data):
     return price_line
 
 
-PRICE_NOTICE="⚠️ Preço e disponibilidade podem mudar a qualquer momento."
 
 
 def promotional_message(data):
@@ -241,7 +240,8 @@ class Operations:
                     value['nicheEvidence']=snapshot['nicheEvidence']
         from .affiliate_links import AffiliateLinks
         value=AffiliateLinks(self.platform,tid).offer(uid,value)
-        supplied_message=value['message']
+        from .message_copy import clean_message
+        supplied_message=clean_message(value['message'],value['url'])
         value["updatedAt"] = now()
         value["status"] = "draft"
         if commercial is not None:value['commercial']=commercial

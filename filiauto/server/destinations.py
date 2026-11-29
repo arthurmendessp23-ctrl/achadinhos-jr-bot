@@ -37,7 +37,7 @@ def publication_capacity(rules, count):
 def message(template,offer):
     from .operations import promotional_message
     from .templates import render_message
-    if template==models.Destination(name='Padrão').message_template:return promotional_message(offer)
+    if models.is_default_message_template(template):return promotional_message(offer)
     return render_message(template,offer)
 
 
@@ -134,8 +134,7 @@ class Destinations:
             old=ref.get(transaction=tx).to_dict()
             count=tenant.collection('destinations').count().get(transaction=tx)[0][0].value
             if not self.p.features(tid,tx)['features'].get('custom_messages',True):
-                standard=models.Destination(name='Padrão').message_template
-                if data.message_template!=standard or data.message_template_id:raise ValueError('A personalização de mensagens por grupo exige acesso Pro.')
+                if not models.is_default_message_template(data.message_template) or data.message_template_id:raise ValueError('A personalização de mensagens por grupo exige acesso Pro.')
             if not old and count>=self.p.features(tid,tx)['limits'].get('destinations',100):raise ValueError('Limite de destinos atingido.')
             for nid in set(data.niche_ids):
                 if not tenant.collection('niches').document(identifier(nid)).get(transaction=tx).exists:raise AccessDenied

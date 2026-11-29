@@ -16,8 +16,8 @@ PRODUCT={'name':'Kit com 5 potes herméticos com tampa de 500 mL',
 BODY={**PRODUCT,'name':'Kit 3 Body Feminino Manga Mula Body Feminino Drapeado Um Ombro Só Bory Feminino Suplex Premium',
       'price_cents':7100}
 BODY_CAPTION='\n\n'.join((
-    'Publicidade','🔥 *3 BODYS FEMININOS POR R$ 71,00!*','💰 *CADA UM SAI POR APROX. R$ 23,67!*',
-    '🛒 *COMPRE AQUI*\n'+LINK,'Preço e disponibilidade podem mudar.',
+    '🔥 *3 BODYS FEMININOS POR R$ 71,00!*','💰 *CADA UM SAI POR APROX. R$ 23,67!*',
+    '🛒 *COMPRE AQUI*\n'+LINK,
 ))
 
 
@@ -30,8 +30,8 @@ class MessageFactsTest(TestCase):
         for reply in messages:
             self.assertIn('R$ 39,90',reply)
             self.assertIn('R$ 7,98',reply)
-            self.assertTrue(reply.startswith('Publicidade\n\n'))
-            self.assertEqual(reply.count('Publicidade'),1)
+            self.assertNotIn('Publicidade',reply)
+            self.assertTrue(reply.endswith('COMPRE AQUI*\n'+LINK))
             self.assertEqual(reply.count(LINK),1)
         self.assertEqual(message_styles.render('auto',PRODUCT),message_styles.render('direct',PRODUCT))
         self.assertEqual(message_styles.commercial_facts({**PRODUCT,'price_cents':3993})['unit_cents'],799)
@@ -78,7 +78,7 @@ class MessageFactsTest(TestCase):
             self.assertEqual(title,'Kit com 3 bodys femininos')
             self.assertNotIn('**',caption)
             self.assertNotIn('#publi',caption)
-            self.assertIn(LINK,caption.splitlines()[-3] if style!='minimal' else caption)
+            self.assertEqual(caption.splitlines()[-1],LINK)
 
 
 class OfferPreviewTest(TestCase):
@@ -115,12 +115,17 @@ class OfferPreviewTest(TestCase):
             self.assertEqual(native['product']['url'],LINK)
             provider.assert_not_called()
             assisted=self.call(path,{'url':LINK,'compare':True,'use_ai':True}).json()
-            self.assertTrue(assisted['variants']['direct']['applied'],assisted)
+            self.assertEqual(set(native['variants']),set(message_styles.STYLES))
+            for style in message_styles.STYLES:
+                self.assertTrue(assisted['variants'][style]['applied'],(style,assisted))
+                for version in (assisted,native):
+                    self.assertTrue(version['variants'][style]['message'].endswith('COMPRE AQUI*\n'+LINK))
+                    self.assertNotRegex(version['variants'][style]['message'].casefold(),r'publi|comiss|disponibilidade')
             self.assertEqual(assisted['ai']['output_tokens'],15)
             provider.assert_called_once()
             provider.side_effect=ValueError('Resposta controlada inválida.')
-            refused=self.call(path,{'url':LINK,'use_ai':True}).json()
-            self.assertFalse(refused['variants']['auto']['applied'])
+            refused=self.call(path,{'url':LINK,'use_ai':True,'compare':True}).json()
+            self.assertEqual(refused['variants'],native['variants'])
             self.assertTrue(refused['product']['unit_cents']==798)
             fallback=self.call(path,{'url':LINK,'use_ai':True,'manual_only':True,'manual_name':'Kit com 5 potes',
                                         'manual_price_cents':3990,'manual_quantity':5}).json()

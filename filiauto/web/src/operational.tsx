@@ -78,7 +78,7 @@ export function Composer({workspace, existing, onSaved, artsEnabled,templatesEna
     setData(result); setSavedId(result.id); onSaved()
     return result.id
   }
-  const message = () => setData({...data, message: data.name + '\n\n' + money(data.price_cents) + '\n\nConfira as condições no anúncio.\n' + data.url})
+  const message = () => setData({...data, message: [data.name,money(data.price_cents),data.url?'🛒 *COMPRE AQUI*\n'+data.url:''].filter(Boolean).join('\n\n')})
   if (workspace.role === 'reader') return <section className="panel narrow"><span className="tag">Somente leitura</span>
     <h2>{data.name}</h2><strong className="preview-price">{money(data.price_cents)}</strong>
     {data.photo_asset && <img className="art-preview" src={'/api/v1' + root + '/media/' + data.photo_asset} alt={data.name}/>}

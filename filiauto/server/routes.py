@@ -184,6 +184,7 @@ def install(app, current_session):
     @app.post('/api/v1/workspaces/{tid}/affiliate-link')
     def affiliate_link(tid: str, data: AffiliateCopy, session=Depends(current_session)):
         from .affiliate_links import AffiliateLinks
+        from .message_copy import clean_message
         from urllib.parse import urlsplit
         uid=session['uid']
         platform().require(uid,tid,'offers')
@@ -191,7 +192,9 @@ def install(app, current_session):
         if data.url and (url.scheme!='https' or not url.hostname):
             raise ValueError('Informe um link HTTPS válido.')
         platform().limit_auth(uid,'shopee.affiliate_link')
-        return AffiliateLinks(platform(),tid).offer(uid,{'url':data.url,'message':data.message})
+        result=AffiliateLinks(platform(),tid).offer(uid,{'url':data.url,'message':data.message})
+        result['message']=clean_message(result['message'],result['url'])
+        return result
 
     @app.post("/api/v1/workspaces/{tid}/media")
     async def upload(tid: str, request: Request, session=Depends(current_session)):

@@ -333,6 +333,13 @@ class TimeWindow(Command):
     end: str = Field(pattern=r'^([01][0-9]|2[0-3]):[0-5][0-9]$')
 
 
+DEFAULT_DESTINATION_MESSAGE = '{nome}\n\n{preco}\n\n🛒 *COMPRE AQUI*\n{link}'
+
+
+def is_default_message_template(body):
+    return body in (DEFAULT_DESTINATION_MESSAGE,'{nome}\n\n{preco}\n\nConfira as condições no anúncio.\n{link}')
+
+
 class Destination(Command):
     repeat_min_delta_cents: int | None = Field(default=None,ge=1,le=100000000)
     repeat_min_delta_percent: float | None = Field(default=None,gt=0,le=100,allow_inf_nan=False)
@@ -357,7 +364,7 @@ class Destination(Command):
     source: Literal['any','manual','shopee'] = 'any'
     require_verified_metrics: bool = True
     sub_id: str = Field(default='',max_length=50,pattern=r'^[a-zA-Z0-9_-]*$')
-    message_template: str = Field(default='{nome}\n\n{preco}\n\nConfira as condições no anúncio.\n{link}',max_length=2000)
+    message_template: str = Field(default=DEFAULT_DESTINATION_MESSAGE,max_length=2000)
     art_template: Literal['vitrine_moderna','oferta_relampago','premium_minimalista','eletronicos','moda_beleza'] = 'vitrine_moderna'
     art_template_id: str | None = None
     message_template_id: str | None = None

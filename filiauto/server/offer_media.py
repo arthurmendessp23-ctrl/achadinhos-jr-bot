@@ -22,25 +22,21 @@ def required(job):
 
 def automatic_caption(message):
     """Omit standalone discount percentages from automatic offers."""
-    from .message_styles import DISCLOSURE
+    from .message_copy import clean_message
     lines = []
-    disclosed=False
     for line in message.split('\n'):
         label = line.strip().strip('*_~').strip().rstrip('.')
         if re.fullmatch(r'\d+(?:[.,]\d+)?\s*%\s+de desconto', label, re.IGNORECASE):
             continue
-        if label.casefold() in {'publicidade','a compra pode gerar comissão','#publi'}:
-            disclosed=True
-            continue
         lines.append(line)
-    body='\n'.join(lines).strip()
-    return DISCLOSURE+'\n\n'+body if disclosed and body else DISCLOSURE if disclosed else body
+    return clean_message('\n'.join(lines))
 
 
 def automatic_message(offer, message):
     """Keep the configured template and complete missing commercial fields."""
-    from .operations import PRICE_NOTICE, promotional_price
-    from .message_styles import DISCLOSURE, NOTICE
+    from .operations import promotional_price
+    from .message_copy import clean_message
+    message=automatic_caption(message)
     parts=[message]
     name=offer.get('messageProductName') or offer['name']
     short=re.sub(r'^(?:kit|pacote|combo|caixa)\s*(?:com|de)?\s+(?=\d)', '', name, flags=re.I)
@@ -50,9 +46,7 @@ def automatic_message(offer, message):
         if amount not in message:parts.append(line)
     link=offer.get('url')
     if link and link not in message:parts.append(link)
-    if PRICE_NOTICE.lstrip('⚠️ ') not in message and NOTICE not in message:parts.append(NOTICE)
-    if link and DISCLOSURE not in message.splitlines():parts.insert(0,DISCLOSURE)
-    return '\n\n'.join(parts)
+    return clean_message('\n\n'.join(parts),link)
 
 
 def verified_png(raw):

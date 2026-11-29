@@ -5,13 +5,14 @@ from fastapi import Depends
 from google.cloud import firestore
 from pydantic import Field
 
-from .models import Command
+from .models import Command, is_default_message_template
 from .repository import AccessDenied, now
 from .operations import identifier, promotional_message
 from . import message_styles
 
-DEFAULT_BODY = '🔥 *{chamada}*\n🛍️ *{nome}*\n\nDe ~{preco_original}~\nPor *{preco}*\n\n🛒 *COMPRE AQUI*\n{link}\n\n⚠️ Preço e disponibilidade podem mudar a qualquer momento.'
-PREVIOUS_DEFAULT_BODY = DEFAULT_BODY + '\nLink de afiliado.'
+DEFAULT_BODY = '*{nome}*\n\n{preco}\n\n🛒 *COMPRE AQUI*\n{link}'
+_LEGACY_DEFAULT_BODY = ('🔥 *{chamada}*\n🛍️ *{nome}*\n\nDe ~{preco_original}~\nPor *{preco}*'
+                        '\n\n🛒 *COMPRE AQUI*\n{link}\n\n⚠️ Preço e disponibilidade podem mudar a qualquer momento.')
 SAMPLE = {'name':'Fone de ouvido','price_cents':3990,'description':'Fone sem fio com estojo',
           'url':'https://s.shopee.com.br/exemplo','source':'shopee',
           'conditions':{'confirmed':True,'previous_price_cents':8990,'coupon_code':''}}
@@ -38,7 +39,14 @@ def validate_body(body):
 
 
 def current_body(body):
-    return DEFAULT_BODY if body==PREVIOUS_DEFAULT_BODY else body
+    from .message_copy import clean_message
+    if body is None:return None
+    if body in (_LEGACY_DEFAULT_BODY,_LEGACY_DEFAULT_BODY+'\nLink de afiliado.'):
+        return DEFAULT_BODY
+    clean=clean_message(body)
+    if '{link}' in body and '{link}' not in clean:
+        return '\n\n'.join(filter(None,(clean,'{link}')))
+    return clean
 
 
 class MessagePreferences:
@@ -82,9 +90,8 @@ class MessagePreferences:
         record=(self.ref(tid,group).get(transaction=tx).to_dict() or {}) if enabled else {}
         inherited=(self.ref(tid,'').get(transaction=tx).to_dict() or {}).get('body') if enabled and group else None
         if enabled and group and 'revision' not in record and group_data.get('message_template'):
-            from .models import Destination
             previous=group_data['message_template']
-            if previous!=Destination(name='Padrão').message_template:
+            if not is_default_message_template(previous):
                 record={'body':previous}
         return {'enabled':enabled,'body':current_body(record.get('body')),'revision':record.get('revision',0),
                 'default':DEFAULT_BODY,'inherited':current_body(inherited)}

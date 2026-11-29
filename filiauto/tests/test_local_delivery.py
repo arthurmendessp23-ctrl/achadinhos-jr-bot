@@ -368,6 +368,66 @@ class LocalDeliveryTest(unittest.TestCase):
         self.assertEqual(dist.action(uid,self.ta,job['id'],'cancel'),'sent')
         dist.tick(tenant_id=self.ta,actor=uid);self.assertEqual(len(commands),1)
 
+    def test_six_styles_with_and_without_ai_at_whatsapp_ipc(self):
+        import json
+        from threading import Event
+        from server import message_styles
+        from server.ai import safe_styled_suggestion
+        from server.web_whatsapp import WebRunner
+        uid,connection,group,_=self.fixture()
+        runner=WebRunner(self.operations)
+        runner.process=Mock()
+        runner.process.poll.return_value=None
+        when=now().replace(hour=14,minute=0,second=0,microsecond=0)
+        title='Kit com 5 potes herméticos de 500 mL uso doméstico'
+        suggestion=safe_styled_suggestion({'headline':'Kit com 5 potes herméticos de 500 mL','detail':''},title)
+        legacy=('\n\n*PUBLICIDADE.* #publi\nA venda pode gerar comissões.\n'
+                'A compra pode gerar comissão. Este link pode gerar comissão.\n'
+                'Recebemos comissão pela compra.\nAviso: este é um link de afiliado.\n'
+                'Sem custo adicional para você.\n⚠️ Preço e disponibilidade podem mudar.')
+
+        def transport(job):
+            box={}
+            runner.requests.put_nowait((job,Event(),box))
+            runner.dispatch_pending()
+            self.assertFalse(box,box)
+            return {'state':'sent','transport_accepted':True,'real_delivery':False}
+
+        distribution=Distribution(self.operations,transport=transport)
+        distribution.set_control(uid,self.ta,False)
+        serial=10
+        with (patch('server.distribution.now',side_effect=lambda:when),
+              patch('server.local_delivery.now',side_effect=lambda:when)):
+            for style in message_styles.STYLES:
+                for assisted in (False,True):
+                    with self.subTest(style=style,assisted=assisted):
+                        serial+=1
+                        self.event(connection,state='connected',number='+5500000000000',
+                                   groups=[{'id':'123456789@g.us','name':'Fixture'}])
+                        link=f'https://shopee.com.br/product/10/{serial}?utm_source=fixture'
+                        product={'name':title,'source':'shopee','price_scope':'single','price_cents':3990,'url':link}
+                        copy=message_styles.render(style,product,suggestion if assisted else None)[0]
+                        self.assertEqual('uso doméstico' in copy.casefold(),not assisted)
+                        offer=self.operations.save_draft(uid,self.ta,models.Draft(
+                            name=title,price_cents=3990,url=link, message=copy,niche='Casa'))
+                        job=distribution.enqueue(uid,self.ta,models.DistributionRequest(
+                            offer_id=offer['id'],destination_id=group['id'],require_review=False))
+                        ref=self.repo.db.collection('distributionJobs').document(job['id'])
+                        # Exercise a task saved before the cleanup was introduced.
+                        ref.update({'message':copy+legacy})
+                        ran=distribution.tick(tenant_id=self.ta,actor=uid)
+                        snapshot=ref.get().to_dict()
+                        self.assertTrue(ran,{key:snapshot.get(key) for key in ('state','blocked','error','dueAt')})
+                        wire=json.loads(runner.process.stdin.write.call_args.args[0])
+                        self.assertEqual(wire['action'],'send')
+                        self.assertEqual(wire['message'],copy)
+                        self.assertTrue(copy.endswith('COMPRE AQUI*\n'+link))
+                        self.assertIn('R$ 7,98',copy)
+                        self.assertEqual(copy.count(link),1)
+                        self.assertEqual(ref.get().get('state'),'sent')
+                        when+=timedelta(minutes=16)
+        self.assertEqual(runner.process.stdin.write.call_count,12)
+
     def test_revocation_between_claim_and_dispatch_and_uncertainty(self):
         uid,conn,group,oid=self.fixture()
         def transport(job):

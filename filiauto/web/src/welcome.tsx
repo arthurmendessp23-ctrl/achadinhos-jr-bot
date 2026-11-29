@@ -23,9 +23,9 @@ const styleOptions = [
  ['detailed','📦 Informativa e detalhada'],['custom','✏️ Personalizada — Pro'],
 ]
 const presets:Record<string,string> = {
- promotional:'🔥 *Olha esse achado da Shopee!*\n\n🛍️ *{nome}*\nDe: ~{preco_original}~\nPor: *{preco}*\n\n🛒 *COMPRE AQUI*\n{link}\n\n⚠️ Preço e disponibilidade podem mudar.',
- direct:'*{nome}*\n{preco}\n\n{link}\n\nPreço sujeito a alteração.',
- detailed:'📦 *{nome}*\n{descricao}\n\nDe: ~{preco_original}~\nPor: *{preco}*\n\n🛒 Confira a oferta\n{link}\n\nPreço sujeito a alteração.',
+ promotional:'🔥 *{nome}*\nDe: ~{preco_original}~\nPor: *{preco}*\n\n🛒 *COMPRE AQUI*\n{link}',
+ direct:'*{nome}*\n{preco}\n\n🛒 *COMPRE AQUI*\n{link}',
+ detailed:'📦 *{nome}*\n{descricao}\n\n{preco}\n\n🛒 *COMPRE AQUI*\n{link}',
 }
 const sample:Record<string,string> = {nome:'Fone Bluetooth sem fio',preco:'R$ 39,90',preco_original:'R$ 89,90',
  descricao:'Estojo compacto com carregamento USB.',link:'https://s.shopee.com.br/exemplo'}

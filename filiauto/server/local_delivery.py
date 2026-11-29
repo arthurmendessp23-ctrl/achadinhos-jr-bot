@@ -106,11 +106,13 @@ def prepare(op, job):
         if not open_window(rules.get('windows',[]),local_time(instant,rules['timezone'])):
             raise DispatchWindowClosed('A janela de publicação fechou antes do envio.','window_closed')
         from .offer_media import automatic_message,required
+        from .message_copy import clean_message
         needs_photo=required(current)
         if needs_photo and (not current['snapshot'].get('photo_asset') or
                             current['snapshot']['photo_asset']!=job['snapshot'].get('photo_asset')):
             raise PhotoDispatchRejected('photo_missing')
-        message=automatic_message(current['snapshot'],current['message']) if needs_photo else current['message']
+        message=(automatic_message(current['snapshot'],current['message']) if needs_photo else
+                 clean_message(current['message'],current['snapshot'].get('url',''),require_link=True))
         tx.update(ref, {'dispatchAttemptedAt': instant, 'message':message})
         return {**connection, 'action': 'send', 'request_id': job['id'] + ':' + job['fence'], 'message': message,
                 'require_media':needs_photo}

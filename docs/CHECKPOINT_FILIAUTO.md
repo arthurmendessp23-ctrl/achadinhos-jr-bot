@@ -1,3 +1,9 @@
+## Legendas de ofertas sem avisos repetitivos (29/11/2026)
+
+Os seis estilos mostram os dados da oferta e terminam com **COMPRE AQUI** seguido do link de afiliado em texto simples. O motor nativo, os prompts de IA e os modelos padrão foram ajustados para exibir os dados da oferta. A normalização compartilhada limpa avisos antigos em modelos, edições, prévias, ações de copiar e no comando de envio. As mensagens de tarefas pendentes passam pela limpeza quando o worker monta o comando. Os preços confirmados e o Sub ID da operação continuam a vir do backend.
+
+A validação da prévia cobriu os seis estilos, com resposta controlada de IA, sem IA e com fallback após recusa. Os 12 casos de despacho conferiram o JSON escrito pelo worker na entrada do gateway WhatsApp Web, usando um processo simulado que impediu publicação externa. O build TypeScript/Vite passou.
+
 ## Links de afiliado com Sub ID por operação (29/11/2026)
 
 O proprietário configura o Sub ID em **Integrações → Shopee → Sub ID dos links de afiliado**. A API oficial gera a URL de divulgação com a credencial da operação. A oferta conserva a URL de origem e a URL verificada do anúncio. A conversão atende leitura de links, Garimpo manual e automático, mensagens, novas tarefas, artes com link ou QR e compartilhamento. Links de outros serviços e snapshots já preparados são preservados. O cache é isolado por operação, versão de credencial, Sub ID e variante. Se houver erro ou espera da Shopee, o fluxo informa a falha e evita divulgar a URL sem conversão.

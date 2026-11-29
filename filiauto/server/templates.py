@@ -17,6 +17,7 @@ def reais(cents):return f'R$ {Decimal(cents)/100:,.2f}'.replace(',','_').replace
 
 def render_message(body,offer):
     from .message_preferences import current_body
+    from .message_copy import clean_message
     conditions=offer.get('conditions') or {}
     prior=conditions.get('previous_price_cents') if conditions.get('confirmed') else None
     coupon=conditions.get('coupon_code','') if conditions.get('confirmed') else ''
@@ -37,11 +38,11 @@ def render_message(body,offer):
         if any(not values.get(v) for v in variables):continue
         line=re.sub(r'\{([a-z_]+)\}',lambda m:values.get(m[1],''),line)
         result.append(re.sub(r'\bpor\s+(?=a partir de\b)','',line,flags=re.I))
-    text=re.sub(r'\n{3,}','\n\n','\n'.join(result)).strip()
+    text=clean_message('\n'.join(result))
     if values['preco'] not in text:text+='\n\n'+values['preco']
-    if values['link'] and values['link'] not in text:text+='\n\n'+values['link']
+    text=clean_message(text,values['link'],require_link=True)
     if len(text)>3000:raise ValueError('O modelo expandido excede 3.000 caracteres. Encurte o texto sem remover o link de afiliado.')
-    return text.strip()
+    return text
 
 
 class Templates:
@@ -70,10 +71,10 @@ class Templates:
         col=self.collection(uid,tid,kind,True);tenant=self.db.collection('tenants').document(tid)
         ref=col.document(identifier(rid) if rid else secrets.token_hex(16))
         if kind=='messages':
-            from .message_preferences import validate_body
+            from .message_preferences import current_body, validate_body
             from .affiliate_links import AffiliateLinks
             validate_body(data.body)
-            data=data.model_copy(update={'body':AffiliateLinks(self.p,tid).text(uid,data.body)})
+            data=data.model_copy(update={'body':AffiliateLinks(self.p,tid).text(uid,current_body(data.body))})
             # Literal numbers remain explicitly customer-authored copy, never AI claims.
         @firestore.transactional
         def save(tx):
@@ -127,15 +128,14 @@ class Templates:
         elif destination.get('art_template','vitrine_moderna')!='vitrine_moderna':snapshot['art_config']=models.ArtConfig(family=destination['art_template']).model_dump()
         if destination.get('brand'):snapshot.update(destination['brand'])
         body=destination['message_template']
-        if not self.p.features(tid,tx)['features'].get('custom_messages',True):body=models.Destination(name='Padrão').message_template;mid=None
+        if not self.p.features(tid,tx)['features'].get('custom_messages',True):body=models.DEFAULT_DESTINATION_MESSAGE;mid=None
         if mid:
             template=self.get(uid,tid,'messages',mid,tx)
             body=template['body'];snapshot['message_template_id']=mid;snapshot['message_template_version']=template['version']
         # Destination's basic variables are a subset of the full message library.
-        standard = models.Destination(name='Padrão').message_template
         from .message_preferences import MessagePreferences
         snapshot['message'], display_name, ai_applied=MessagePreferences(self.p).format(tid,snapshot,tx,group=group,
-            legacy_body=body if mid or body!=standard else None,message_name=message_name,styled_copy=styled_copy,
+            legacy_body=body if mid or not models.is_default_message_template(body) else None,message_name=message_name,styled_copy=styled_copy,
             previous_opening=previous_opening)
         if display_name!=snapshot['name']:snapshot['messageProductName']=display_name
         if ai_applied:snapshot['aiCopyApplied']=True

@@ -548,7 +548,8 @@ def install(app, current_session):
             message,title=message_styles.render(data.style,sample,copy)
             message=automatic_message({**sample,'messageProductName':title},message)
             integrated=bool(copy and message!=message_styles.render(data.style,sample)[0])
-            valid=bool(integrated and sample['url'] in message and message_styles.reais(sample['price_cents']) in message and message_styles.DISCLOSURE in message)
+            valid=bool(integrated and message.endswith(sample['url']) and 'COMPRE AQUI' in message
+                       and message_styles.reais(sample['price_cents']) in message)
             tasks['copy']=steps(stats,bool(copy),integrated,valid)
             if valid:tasks['copy']['message']=message
 

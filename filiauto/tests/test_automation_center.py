@@ -153,7 +153,7 @@ class AutomationCenterTest(TestCase):
                 result=self.call(root,{'revision':revision,'authorized':True,'style':style}).json()
                 self.assertTrue(result['passed'],result)
                 message=result['tasks']['copy']['message']
-                self.assertIn('Publicidade',message)
+                self.assertNotIn('Publicidade',message)
                 self.assertIn('R$ 79,90',message)
                 messages.add(message)
             self.assertEqual(model.call_count,5)
@@ -397,8 +397,7 @@ class AutomationCenterTest(TestCase):
             if styled:
                 self.assertIn('Panela de inox com tampa por R$',sent[0]['message'])
                 self.assertNotIn('E o preço?',sent[0]['message'])
-                self.assertIn('Publicidade',sent[0]['message'])
-                self.assertNotIn('Publicidade.',sent[0]['message'])
+                self.assertNotRegex(sent[0]['message'].casefold(),r'publi|comiss|disponibilidade')
                 self.assertNotRegex(sent[0]['message'],r'\d+% de desconto')
             provider.assert_called_once()
             events=self.call(root+'/operational-logs?group='+did,method='GET').json()['items']

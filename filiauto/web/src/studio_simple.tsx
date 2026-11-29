@@ -328,9 +328,10 @@ export function StudioSimple({workspace,initialOffer}:{workspace:Workspace;initi
     })}>Cancelar geração</button>}
     <div className="row-actions">
      <button type="button" className="secondary" disabled={!linkValid||busy} onClick={()=>void run(async()=>copy(await affiliateLink()))}>Copiar link</button>
-     <button type="button" className="secondary" disabled={!ready||busy} onClick={()=>void run(async()=>copy(
-      [product.name,money(price),artwork.config.studio.cta,await affiliateLink(),'Preço e disponibilidade podem mudar.'].join('\n')
-     ))}>Copiar mensagem</button>
+     <button type="button" className="secondary" disabled={!ready||busy} onClick={()=>void run(async()=>{
+      const shared=await affiliateCopy(root,product.url,[product.name,money(price),product.url].join('\n\n'))
+      await copy(shared.message)
+     })}>Copiar mensagem</button>
      {linkValid&&typeof navigator.share==='function'&&<button type="button" className="secondary" disabled={busy}
       onClick={()=>void run(async()=>navigator.share({url:await affiliateLink()}))}>Compartilhar link</button>}
      {shareFile&&shareFile.source===downloadable&&

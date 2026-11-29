@@ -94,7 +94,7 @@ def install(app,current_session):
         from .destinations import Destinations
         from .distribution import publication_key, repeat_allowed, simulate_transport
         from .group_operation import automation_access, has_automation
-        from .offer_media import automatic_caption, automatic_message
+        from .offer_media import automatic_message
         from .offer_selection import evaluate
         from .scout import explain
         from .scout_niches import classify
@@ -155,7 +155,7 @@ def install(app,current_session):
                 template=destination.get('automationMessageTemplate')
                 if template and p.features(tid)['features'].get('custom_messages'):
                     snap['message']=render_message(template,offer)
-                message=automatic_message(snap,automatic_caption(snap['message']))
+                message=automatic_message(snap,snap['message'])
                 accepted=offer['url'] in message and bool(message.strip())
                 step('message','done' if accepted else 'failed','Texto preparado pelo motor nativo.' if accepted else 'A mensagem falhou na validação.')
                 if accepted:

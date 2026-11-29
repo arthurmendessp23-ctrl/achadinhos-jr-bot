@@ -42,7 +42,7 @@ class GroupInput(models.Command):
     minimum_cents:int=Field(default=0,ge=0,le=100000000)
     maximum_cents:int=Field(default=100000000,ge=1,le=100000000)
     minimum_commission_cents:int=Field(default=0,ge=0,le=100000000)
-    message_template:str=Field(default=models.Destination(name='Padrão').message_template,max_length=2000)
+    message_template:str=Field(default=models.DEFAULT_DESTINATION_MESSAGE,max_length=2000)
     image:bool=False
     approval:bool=False
     enabled:bool=False
@@ -200,8 +200,9 @@ class Groups:
             control=control_ref.get(transaction=tx).to_dict()
             if data.enabled or data.prepared:self.p.require(uid,tid,'automations',owner=True,write=True,tx=tx)
             if data.enabled or collect:self.p.require(uid,tid,'scout_automatic',owner=True,write=True,tx=tx)
-            standard=models.Destination(name='Padrão').message_template
-            if not features['features'].get('custom_messages',True) and data.message_template!=standard and data.message_template!=(old or {}).get('message_template'):raise ValueError('Personalização de mensagens exige Pro.')
+            custom_template=not models.is_default_message_template(data.message_template)
+            template_changed=data.message_template!=(old or {}).get('message_template')
+            if not features['features'].get('custom_messages',True) and custom_template and template_changed:raise ValueError('Personalização de mensagens exige Pro.')
             for collection,quota,maximum,rid in [('destinations','destinations',100,did),('scoutProfiles','scout_profiles',100,pid),('niches',None,100,nid)]:
                 exists=tenant.collection(collection).document(rid).get(transaction=tx).exists
                 count=tenant.collection(collection).count().get(transaction=tx)[0][0].value
@@ -212,7 +213,7 @@ class Groups:
                 count=tenant.collection('automations').count().get(transaction=tx)[0][0].value
                 existing_scout=tenant.collection('automations').document(aid).get(transaction=tx).exists
                 if count+(0 if existing_scout else 1)>=features['limits'].get('automations',20):raise ValueError('Limite de rotinas deste plano atingido.')
-            if data.message_template!=standard and data.message_template!=(old or {}).get('message_template'):
+            if custom_template and template_changed:
                 from .message_preferences import validate_body
                 validate_body(data.message_template)
             destination=models.Destination(name=data.name,address=data.external_id if real else '',channel='whatsapp_group' if real else 'simulation',status='active',niche_ids=[nid],
