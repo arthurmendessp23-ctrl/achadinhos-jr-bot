@@ -47,6 +47,7 @@ services:
     environment:
       FILIAUTO_PROJECT: ${FILIAUTO_PROJECT:-demo-filiauto-development}
       FILIAUTO_PUBLIC_AUTH_PORT: ${FILIAUTO_AUTH_PORT:-19099}
+      FILIAUTO_SNAPSHOT_INTERVAL_MS: ${FILIAUTO_SNAPSHOT_INTERVAL_MS:-300000}
       JAVA_TOOL_OPTIONS: ${FILIAUTO_FIRESTORE_JAVA_OPTIONS:--Xms256m -Xmx2560m -XX:ActiveProcessorCount=2}
     ports:
       - "127.0.0.1:${FILIAUTO_AUTH_PORT:-19099}:19099"
@@ -69,7 +70,7 @@ services:
 
   backend:
     <<: *backend
-    command: ["uvicorn", "server.app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--reload", "--no-proxy-headers"]
+    command: ["uvicorn", "server.app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--reload", "--reload-dir", "/app/server", "--reload-delay", "2", "--no-proxy-headers"]
     healthcheck:
       test: ["CMD", "python", "-c", "import os,urllib.request; r=urllib.request.Request('http://127.0.0.1:8000/api/v1/health',headers={'Host':os.environ['FILIAUTO_ORIGIN'].split('://')[1]}); urllib.request.urlopen(r,timeout=3).close()"]
       interval: 10s
@@ -78,6 +79,9 @@ services:
 
   worker:
     <<: *backend
+    environment:
+      <<: *environment
+      FILIAUTO_SCOUT_PARALLELISM: ${FILIAUTO_SCOUT_PARALLELISM:-1}
     image: filiauto-whatsapp-worker:${FILIAUTO_ENV:-development}
     build:
       context: .
@@ -100,6 +104,8 @@ services:
       retries: 5
 
   frontend:
+    environment:
+      FILIAUTO_VITE_POLL: ${FILIAUTO_VITE_POLL:-0}
     image: filiauto-frontend:${FILIAUTO_ENV:-development}
     build:
       context: .

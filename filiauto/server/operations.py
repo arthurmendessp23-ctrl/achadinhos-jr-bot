@@ -25,14 +25,15 @@ def identifier(value):
 
 
 def reais(cents):
-    return f"R$ {cents/100:,.2f}".replace(",", "_").replace(".", ",").replace("_", ".")
+    from decimal import Decimal
+    return f"R$ {Decimal(cents)/100:,.2f}".replace(",", "_").replace(".", ",").replace("_", ".")
 
 def promotional_price(data):
     minimum = data['price_cents']
     maximum = data.get('maximum_price_cents')
     conditions = data.get('conditions') or {}
     previous = conditions.get('previous_price_cents') if conditions.get('confirmed') else None
-    price_line = ('Por a partir de' if maximum and maximum > minimum else 'Por') + f' *{reais(minimum)}*'
+    price_line = ('A partir de' if (maximum and maximum > minimum) or data.get('price_scope')=='range_min' else 'Por') + f' *{reais(minimum)}*'
     if previous and previous > minimum:
         price_line = f'De ~{reais(previous)}~\n' + price_line
     return price_line
@@ -42,12 +43,8 @@ PRICE_NOTICE="⚠️ Preço e disponibilidade podem mudar a qualquer momento."
 
 
 def promotional_message(data):
-    price_line=promotional_price(data)
-    return (
-        f"🔥 *Olha esse achado da Shopee!*\n🛍️ *{data['name']}*\n\n{price_line}\n\n"
-        f"🛒 *COMPRE AQUI*\n{data.get('url','')}\n\n"
-        + PRICE_NOTICE
-    )
+    from .message_styles import render
+    return render('auto',data)[0]
 
 
 
@@ -131,7 +128,7 @@ class Operations:
         return path
 
     def lookup(self, uid, tid, url, *, catalogue_url=None, include_photo=True, reserve=None,
-               require_photo=False, photo_sources=(), photo_event=None):
+               require_photo=False, photo_sources=(), photo_event=None, preview=False):
         from .lookup_errors import LookupError
         self.collection(uid, tid, "connections", "integrations", write=True)
         ref = self.db.collection("tenants").document(tid).collection("connections").document("shopee")
@@ -148,11 +145,28 @@ class Operations:
                 item = shopee.lookup(resolved, credentials)
         except (shopee.ProductNotReturned,shopee.RequestWait):raise
         except ValueError:
-            self.history(uid,tid,'integration.failed','shopee')
+            if not preview:self.history(uid,tid,'integration.failed','shopee')
             raise LookupError('provider') from None
         item.update({'original_url':url,'resolved_url':resolved,'url':url})
         image_url = item.pop("image_url", None)
         image_urls=item.pop('image_urls',[])
+        if preview:
+            from .offer_media import PhotoUnavailable, download
+            from io import BytesIO
+            from PIL import Image
+            if include_photo:
+                try:
+                    with Image.open(BytesIO(download([image_url,*image_urls]))) as img:
+                        img.thumbnail((560,560))
+                        buffer=BytesIO()
+                        img.convert('RGB').save(buffer,'JPEG',quality=82)
+                        item['preview_photo']=buffer.getvalue()
+                except (PhotoUnavailable,OSError):
+                    pass
+            self.platform.require(uid,tid,'integrations',write=True)
+            if (ref.get().to_dict() or {}).get('encrypted')!=connection['encrypted']:
+                raise ValueError('A credencial mudou durante a consulta. Tente novamente.')
+            return item
         item["photo_asset"] = None
         if require_photo:
             from .offer_media import PhotoUnavailable, download

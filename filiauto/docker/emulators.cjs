@@ -24,8 +24,12 @@ pipe(child.stderr, process.stderr, publicAuthPort);
 let failures = 0;
 let stopping = false;
 let timer;
+let exporting;
+const configuredInterval = Number(process.env.FILIAUTO_SNAPSHOT_INTERVAL_MS || 300000);
+const interval = Number.isSafeInteger(configuredInterval) && configuredInterval >= 60000 && configuredInterval <= 3600000
+  ? configuredInterval : 300000;
 function scheduleExport(delay) {
-  timer = setTimeout(exportSnapshot, delay);
+  timer = setTimeout(() => { exporting = exportSnapshot(); }, delay);
 }
 async function exportSnapshot() {
   try {
@@ -42,13 +46,16 @@ async function exportSnapshot() {
     console.error("Snapshot periódico indisponível; nova tentativa com espera progressiva.");
   }
   finally {
-    if (!stopping) scheduleExport(Math.min(300000, 30000 * 2 ** Math.min(failures, 4)));
+    if (!stopping) scheduleExport(failures ? Math.min(Math.max(interval, 900000), interval * 2 ** Math.min(failures, 4)) : interval);
   }
 }
-scheduleExport(30000);
-for (const signal of ["SIGTERM", "SIGINT"]) process.once(signal, () => {
+scheduleExport(interval);
+for (const signal of ["SIGTERM", "SIGINT"]) process.once(signal, async () => {
+  if (stopping) return;
   stopping = true;
   clearTimeout(timer);
+  // The CLI exports on SIGINT. Wait for the periodic export to finish writing first.
+  await exporting;
   child.kill("SIGINT");
 });
 child.on("error", () => { stopping = true; clearTimeout(timer); process.exitCode = 1; });

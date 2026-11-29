@@ -113,13 +113,13 @@ class TemplatesTest(unittest.TestCase):
         preferences=MessagePreferences(self.repo)
         first=self.call(path,method='GET').json()
         self.assertIsNone(first['style'])
-        self.assertEqual(first['recommended'],'interest')
+        self.assertEqual(first['recommended'],'auto')
         examples={option['example'] for option in first['options']}
         self.assertEqual(len(examples),5)
         for message in examples:
             self.assertIn('R$ 79,90',message)
             self.assertIn('https://exemplo.invalid/fone-bluetooth',message)
-            self.assertIn('Publicidade.',message)
+            self.assertIn('#publi',message)
         self.assertEqual(self.call(path,{'style':'interest','revision':0},'PUT').status_code,200)
         self.assertEqual(self.call(path,{'style':'natural','revision':0},'PUT').status_code,400)
         self.assertEqual(self.call(path,method='GET').json()['style'],'interest')
@@ -127,21 +127,21 @@ class TemplatesTest(unittest.TestCase):
                  'conditions':{'confirmed':True,'previous_price_cents':3990},
                  'url':'https://s.shopee.com.br/exemplo?sub_id=original%2Bvalor'}
         native=preferences.render(self.ta,product)
-        for value in ('*Panela de inox 5 L*','a partir de *R$ 19,90*','~R$ 39,90~',product['url'],'Publicidade.'):
+        for value in ('*Panela de inox 5 L*','A partir de *R$ 19,90*','~R$ 39,90~',product['url'],'#publi'):
             self.assertIn(value,native)
         group=Destinations(self.operations).save(uid,self.ta,models.Destination(name='Grupo',status='active',channel='simulation'))
         scoped=path+'?group='+group['id']
         model='/workspaces/'+self.ta+'/message-preference?group='+group['id']
         self.assertEqual(self.call(scoped,{'style':'minimal','revision':0},'PUT').status_code,200)
-        self.assertTrue(preferences.render(self.ta,product,group=group['id']).startswith('*Panela'))
+        self.assertTrue(preferences.render(self.ta,product,group=group['id']).startswith('*PANELA'))
         self.assertEqual(self.call(model,{'body':'Minha loja: {nome}\n{link}'},'PUT').status_code,200)
         self.assertTrue(preferences.render(self.ta,product,group=group['id']).startswith('Minha loja'))
         tenant=self.repo.db.collection('tenants').document(self.ta)
         tenant.update({'features':{'custom_messages':False,'ai':False}})
         self.assertEqual(self.call(model,{'body':'Outro: {link}','revision':1},'PUT').status_code,404)
         self.assertEqual(self.call(path,{'style':'spontaneous','revision':1},'PUT').status_code,200)
-        self.assertTrue(preferences.render(self.ta,product,group=group['id']).startswith('*Panela'))
-        self.assertIn('E o preço?',preferences.render(self.ta,product))
+        self.assertTrue(preferences.render(self.ta,product,group=group['id']).startswith('*PANELA'))
+        self.assertIn('a partir de R$ 19,90',preferences.render(self.ta,product))
         self.login(self.b)
         self.assertEqual(self.call(path,method='GET').status_code,404)
         self.assertEqual(self.call(scoped,{'style':'minimal','revision':1},'PUT').status_code,404)
@@ -155,7 +155,7 @@ class TemplatesTest(unittest.TestCase):
             'encrypted':self.repo.vault.encrypt(self.ta+':offerAdvisor','fixture'),'budget_usd':1,
         })
         path='/workspaces/'+self.ta+'/ai-center/workspace/preview'
-        results=[({'headline':'Fone de ouvido Bluetooth','detail':'sem fio'},[100,30]),
+        results=[({'headline':'Fone de ouvido Bluetooth sem fio','detail':''},[100,30]),
                  ({'headline':'Fone com cancelamento de ruído','detail':''},[100,30])]
         with patch('server.selection_ai.provider_result',side_effect=results) as provider:
             self.assertEqual(self.call(path,{'style':'spontaneous','authorized':False}).status_code,400)
@@ -163,7 +163,7 @@ class TemplatesTest(unittest.TestCase):
             result=self.call(path,{'style':'spontaneous','authorized':True}).json()
             self.assertEqual(result['mode'],'ai',result)
             self.assertTrue(result['provider_called'])
-            self.assertIn('*Fone de ouvido Bluetooth*',result['message'])
+            self.assertIn('Fone de ouvido Bluetooth sem fio por R$ 79,90',result['message'])
             self.assertIn('R$ 79,90',result['message'])
             result=self.call(path,{'style':'spontaneous','authorized':True}).json()
             self.assertEqual(result['mode'],'deterministic',result)

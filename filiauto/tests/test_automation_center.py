@@ -96,7 +96,7 @@ class AutomationCenterTest(TestCase):
                'encrypted':self.repo.vault.encrypt(tid+':offerAdvisor','fixture'),'budget_usd':1}
         ref=self.repo.db.collection('tenants').document(tid).collection('settings').document('offerAdvisor')
         ref.set(state)
-        copy={'headline':'Fone de ouvido Bluetooth','detail':'sem fio'}
+        copy={'headline':'Fone de ouvido Bluetooth sem fio','detail':''}
         ranks={'decisions':[{'decision':'rejeitar','reason':'repetitivo'},{'decision':'aprovar','reason':'relevante'}]}
         with patch('server.selection_ai.provider_result',side_effect=[(copy,[70,13]),(ranks,[110,22])]) as model:
             self.assertEqual(self.call(root+'/full-test',{'revision':revision}).status_code,400)
@@ -148,12 +148,12 @@ class AutomationCenterTest(TestCase):
         })
         messages=set()
         with patch('server.selection_ai.provider_result',return_value=(
-                {'headline':'Fone de ouvido Bluetooth','detail':'sem fio'},[50,10])) as model:
-            for style in STYLES:
+                {'headline':'Fone de ouvido Bluetooth sem fio','detail':''},[50,10])) as model:
+            for style in STYLES.keys()-{'auto'}:
                 result=self.call(root,{'revision':revision,'authorized':True,'style':style}).json()
                 self.assertTrue(result['passed'],result)
                 message=result['tasks']['copy']['message']
-                self.assertIn('Publicidade.',message)
+                self.assertIn('#publi',message)
                 self.assertIn('R$ 79,90',message)
                 messages.add(message)
             self.assertEqual(model.call_count,5)
@@ -174,7 +174,7 @@ class AutomationCenterTest(TestCase):
         })
         with (patch('server.ai_center.facts',return_value={'structured':True,'rates':{'requests_day':50}}),
               patch('server.selection_ai.provider_result',return_value=(
-                  {'headline':'Fone de ouvido Bluetooth','detail':'sem fio'},[50,10])) as provider):
+                  {'headline':'Fone de ouvido Bluetooth sem fio','detail':''},[50,10])) as provider):
             body={'revision':None,'profile':form}
             self.assertEqual(self.call(root+'/workspace/full-test',body).status_code,400)
             provider.assert_not_called()
@@ -384,9 +384,9 @@ class AutomationCenterTest(TestCase):
             self.assertNotIn(item['productName'],sent[0]['message'])
             self.assertIn(item['offerLink'],sent[0]['message'])
             if styled:
-                self.assertIn('E o preço?',sent[0]['message'])
-                self.assertIn('para cozinha',sent[0]['message'])
-                self.assertIn('A compra pode gerar comissão.',sent[0]['message'])
+                self.assertIn('Panela de inox com tampa por R$',sent[0]['message'])
+                self.assertNotIn('E o preço?',sent[0]['message'])
+                self.assertIn('#publi',sent[0]['message'])
                 self.assertNotIn('Publicidade.',sent[0]['message'])
                 self.assertNotRegex(sent[0]['message'],r'\d+% de desconto')
             provider.assert_called_once()

@@ -456,7 +456,8 @@ def install(app, current_session):
         if data.style:
             copy,_,stats=AI(p).styled_copy(uid,tid,message_styles.SAMPLE,data.style,preview=True)
             message,_=message_styles.render(data.style,message_styles.SAMPLE,copy)
-            mode='deterministic' if not copy else 'ai' if stats.get('calls') else 'ai_cache'
+            applied=bool(copy and message!=message_styles.render(data.style,message_styles.SAMPLE)[0])
+            mode='deterministic' if not applied else 'ai' if stats.get('calls') else 'ai_cache'
             return {'mode':mode,'message':message,'reason':stats['status'],'provider_called':bool(stats.get('calls')),
                     'evidence':stats.get('evidence') or None}
         return AI(p).generate(uid,tid,AIRequest(product=Draft(name='Escorredor de louças em aço inox',
@@ -493,7 +494,6 @@ def install(app, current_session):
     @app.post(base+'/workspace/full-test')
     def full_test(tid:str,data:FullSample,session=Depends(current_session)):
         from .ai import AI
-        from .operations import promotional_price
         from .offer_media import automatic_message
         from .offer_selection import order
         from .scout_niches import classify, guidance
@@ -521,7 +521,7 @@ def install(app, current_session):
         if config.provider=='none' or not (uses.get('messages') or uses.get('selection')):
             raise ValueError('Escolha um modelo e habilite pelo menos uma tarefa para testar.')
         ai=AI(p)
-        sample={**message_styles.SAMPLE,'name':'Fone de ouvido Bluetooth sem fio Bluetooth sem fio'}
+        sample=message_styles.SAMPLE
         tasks={}
 
         def steps(stats, generated, integrated, valid):
@@ -547,8 +547,9 @@ def install(app, current_session):
             copy=result.get('style')
             message,title=message_styles.render(data.style,sample,copy)
             message=automatic_message({**sample,'messageProductName':title},message)
-            valid=bool(copy and sample['url'] in message and promotional_price(sample) in message and 'Publicidade' in message)
-            tasks['copy']=steps(stats,bool(copy),bool(copy and title in message),valid)
+            integrated=bool(copy and message!=message_styles.render(data.style,sample)[0])
+            valid=bool(integrated and sample['url'] in message and message_styles.reais(sample['price_cents']) in message and message_styles.DISCLOSURE in message)
+            tasks['copy']=steps(stats,bool(copy),integrated,valid)
             if valid:tasks['copy']['message']=message
 
         if uses.get('selection'):

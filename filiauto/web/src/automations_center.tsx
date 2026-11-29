@@ -8,6 +8,7 @@ import {ScoutFilters,scoutOrderLabel,scoutPayload,type ScoutCriteria} from './sc
 import {TutorialButton} from './tutorials'
 import {CoverageIndicator,SmartFlowGroup,messageEngineLabel,type Coverage,type MessageEngine} from './smartflow'
 import {Icon} from './ui'
+import {AutomationPreflight} from './offer_preview'
 import './automations_center.css'
 
 type Preferences = {
@@ -54,6 +55,7 @@ function RoutineCard({row,root,owner,busy,checked,onSelect,edit,toggle,remove}:{
   if(!active){setForecast(null);setBlocker('');return}
   let alive=true,timer:number
   async function refresh(){
+   if(document.hidden){if(alive)timer=window.setTimeout(refresh,15000);return}
    const before=Date.now()
    try{
     const [schedule,status]=await Promise.all([
@@ -108,6 +110,7 @@ function RoutineCard({row,root,owner,busy,checked,onSelect,edit,toggle,remove}:{
    {owner&&<button className="secondary" type="button" disabled={busy} onClick={edit}><Icon name="settings" size={16}/> Configurar</button>}
    <a className="secondary inline" href={'/app?'+new URLSearchParams({area:'smartflow',group:row.id})}><Icon name="smartflow" size={16}/> Ver detalhes</a>
   </div>
+  {owner&&<AutomationPreflight root={root} group={row.id}/>}
  </article>
 }
 
@@ -130,7 +133,7 @@ export function AutomationsCenter({workspace,enabled,customMessages,suggestedNic
  async function load(){
   const sequence=++loadSequence.current
   try{
-   const result=await api<{items:Routine[]}>(root+'/group-automations','GET',undefined,AbortSignal.timeout(15000))
+   const result=await api<{items:Routine[]}>(root+'/group-automations'+(selected?'?summary=false':''),'GET',undefined,AbortSignal.timeout(15000))
    if(sequence===loadSequence.current){
     setRows(result.items)
     setSelection(previous=>previous.filter(id=>result.items.some(row=>row.registered&&row.id===id)))
@@ -145,7 +148,7 @@ export function AutomationsCenter({workspace,enabled,customMessages,suggestedNic
   if(!access||showLogs)return
   let alive=true,timer:number
   async function refresh(){
-   try{if(!busyRef.current)await load()}catch(e){if(alive&&!busyRef.current)setNotice(errorMessage(e))}
+   try{if(!busyRef.current&&(!document.hidden||!rows))await load()}catch(e){if(alive&&!busyRef.current)setNotice(errorMessage(e))}
    finally{if(alive&&!showSmartFlow)timer=window.setTimeout(refresh,20000)}
   }
   void refresh()

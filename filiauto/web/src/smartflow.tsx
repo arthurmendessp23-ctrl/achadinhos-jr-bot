@@ -175,6 +175,8 @@ export function SmartFlowGroup({root,group,compact=false,showHeading=true}:{root
    <span>Próxima busca <strong>{date(activity?.next_search)}</strong></span>
    <span>Último aceite <strong>{date(activity?.last_sent)}</strong></span><span>Próximo envio estimado <strong>{forecast||known(schedule?.status)}</strong></span></div>
   {!!issues.length&&<p className="smartflow-warning">{issues.join(' · ')}</p>}
+  {activity?.queued===0&&activity.phase==='empty'&&<p className="smartflow-warning">A última rodada terminou sem produtos aptos para publicação.</p>}
+  {schedule?.status==='window'&&<p className="smartflow-warning">A fila aguarda a próxima janela de publicação do grupo.</p>}
   {activity&&blocked.has(activity.phase)&&<p className="smartflow-warning">Não foi possível repor a fila: {known(activity.phase).toLowerCase()}
    {activity.phase==='catalogue_error'&&activity.catalogue_error?.code?' · código '+activity.catalogue_error.code:''}
    {activity.phase==='catalogue_error'&&activity.catalogue_error?.category==='system_error'?' · erro interno informado pela Shopee':''}.</p>}

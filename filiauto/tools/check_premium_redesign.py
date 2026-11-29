@@ -24,6 +24,13 @@ ROUTINE = {'id':GROUP,'name':'Grupo de validação','registered':True,'mode':'au
 TEST = {'passed':True,'connected':True,'tasks':{'copy':{
     'steps':dict.fromkeys(('connection','generation','integration','validation'),'done'),
     'reason':'concluído','evidence':{'provider':'groq','model':'fixture','input_tokens':30,'output_tokens':10,'calls':1}}}}
+STYLES={'auto':'Escolher automaticamente','natural':'Natural e chamativo','direct':'Promoção direta',
+        'interest':'Desperta interesse','minimal':'Minimalista','spontaneous':'Espontâneo'}
+LINK='https://shopee.com.br/product/123/456?utm_source=fixture'
+SAMPLE={'product':{'name':'Kit com 5 potes herméticos','price_cents':3990,'quantity':5,'unit_cents':798,
+                    'unit':'pote','price_scope':'single','source':'shopee','url':LINK,'specs':[]},
+        'variants':{name:{'message':'*5 POTES POR R$ 39,90*\nR$ 7,98 por pote\n'+LINK,
+                          'title':'Kit com 5 potes herméticos','applied':False} for name in STYLES}}
 
 
 def fixtures():
@@ -55,8 +62,11 @@ def fixtures():
         '/results/shopee':{'coverage':'fixture','totals':{'orders':0},'breakdowns':{},'daily_utc':[],'operational':{}},
         '/billing':{'subscription':None,'invoices':[],'history':[],'usage':{},'entitlements':{'limits':{}}},
         '/billing/catalog':{'plans':[]},'/billing/history':{'items':[],'next_cursor':None},
-        '/message-styles':{'style':None,'revision':0,'recommended':'interest',
-          'options':[{'id':'interest','name':'Desperta interesse','description':'Estilo de teste','example':'Fone Bluetooth'}]},
+        '/message-styles':{'style':None,'revision':0,'recommended':'auto',
+          'options':[{'id':id,'name':name,'description':'Estilo de teste','example':'Fone Bluetooth'} for id,name in STYLES.items()]},
+        '/ai-center/workspace/product-preview':SAMPLE,
+        '/group-automations/'+GROUP+'/preflight':{'steps':[{'id':'publish','status':'done','text':'Transporte simulado concluído.'}],
+                                                  'passed':True,'message':'Oferta de teste'},
         '/ai-center/workspace':{'names':NAMES,'providers':{name:{'configured':name=='groq'} for name in NAMES}|
              {'groq':{'configured':True,'config':CONFIG}},'active':CONFIG,'budget_usd':1,'revision':'fixture',
              'uses':{'messages':True,'selection':False},'legacy_provider':None,'runtime':{'status':'key_saved'}},
@@ -93,7 +103,7 @@ def main():
                 if path=='/app':
                     expect(page.locator('.dashboard-kpi')).to_have_count(4)
                     expect(page.get_by_text('Fila reabastecida · +2 ofertas')).to_be_visible()
-                    assert page.locator('.dashboard-kpi').first.evaluate("el=>getComputedStyle(el).backgroundImage.includes('gradient')")
+                    assert page.locator('.dashboard-kpi').first.evaluate("el=>getComputedStyle(el).backgroundImage==='none'")
                 if path.endswith('automations'):
                     expect(page.locator('.automation-card')).to_contain_text('Falha no catálogo')
                     expect(page.locator('.automation-card progress')).to_have_attribute('value','20')
@@ -141,6 +151,22 @@ def main():
         page.get_by_role('button',name='Atualizar estado').click()
         expect(page.get_by_text('Fallback nativo',exact=True)).to_be_visible()
         expect(page.get_by_text('O provedor retornou HTTP 503',exact=True)).to_be_visible()
+        preview=page.get_by_role('region',name='Teste sua mensagem com um produto real')
+        preview.get_by_label('Link do produto').fill(LINK)
+        preview.get_by_role('button',name='Gerar prévia').click()
+        expect(preview.get_by_text('Gerado pelo motor nativo — sem IA · Prévia local')).to_be_visible()
+        expect(preview.get_by_text('R$ 7,98 por pote',exact=True).first).to_be_visible()
+        preview.get_by_role('button',name='Comparar estilos').click()
+        for name in list(STYLES.values())[1:]:
+            expect(preview.locator('.offer-preview-styles').get_by_text(name,exact=True)).to_be_visible()
+        page.goto(BASE+'/app?area=automations')
+        page.get_by_text('Testar antes de ativar',exact=True).click()
+        page.get_by_label('Link da Shopee').fill(LINK)
+        page.get_by_role('button',name='Executar teste',exact=True).click()
+        expect(page.get_by_text('Transporte simulado concluído.',exact=False)).to_be_visible()
+        page.goto(BASE+'/')
+        expect(page.locator('.landing-premium')).to_be_visible()
+        expect(page.locator('.landing-glow')).not_to_be_visible()
         page.goto(BASE+'/app?area=scout')
         page.get_by_role('button',name='Encontrar ofertas').click()
         expect(page.get_by_text('Fixture indisponível.',exact=True)).to_be_visible()

@@ -17,12 +17,13 @@ class AdapterTest(unittest.TestCase):
         from server.operations import promotional_message
         offer={'name':'Produto','price_cents':2999,'url':'https://s.shopee.com.br/exemplo'}
         plain=promotional_message(offer)
-        self.assertIn('🔥 *Olha esse achado da Shopee!*',plain)
-        self.assertIn('Por *R$ 29,99*',plain)
+        self.assertIn('#publi',plain)
+        self.assertIn('por R$ 29,99',plain)
         self.assertIn('🛒 *COMPRE AQUI*\n'+offer['url'],plain)
         self.assertNotIn('De ~',promotional_message({**offer,'conditions':{'previous_price_cents':3999,'confirmed':False}}))
         discounted=promotional_message({**offer,'maximum_price_cents':3999,'conditions':{'previous_price_cents':4999,'confirmed':True}})
-        self.assertIn('De ~R$ 49,99~\nPor a partir de *R$ 29,99*',discounted)
+        self.assertIn('De ~R$ 49,99~',discounted)
+        self.assertIn('a partir de r$ 29,99',discounted.casefold())
     def test_backup_manifest_prevents_cross_environment_restore(self):
         value = {'version': 1, 'project': 'demo-filiauto-development', 'environment': 'development'}
         validate_manifest(value, PROFILES['development'])

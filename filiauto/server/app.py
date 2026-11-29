@@ -288,6 +288,8 @@ def create_app():
     install_offer_lab(app,current_session)
     from .ai_center import install as install_ai_center
     install_ai_center(app,current_session)
+    from .offer_preview import install as install_offer_preview
+    install_offer_preview(app,current_session)
     app.mount("/assets", StaticFiles(directory=BUILD / "assets", check_dir=False), name="assets")
 
     @app.get("/", include_in_schema=False)

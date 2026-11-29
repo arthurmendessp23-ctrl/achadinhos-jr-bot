@@ -33,6 +33,7 @@ EVENTS = {
     'offer_photo_failure': ('warning', 'preparação', 'Imagem indisponível — publicação adiada.'),
     'offer_media_unconfirmed': ('warning', 'whatsapp', 'O WhatsApp não confirmou a publicação com mídia.'),
     'message_ai': ('info', 'ia', 'Origem do texto da oferta registrada.'),
+    'preview_ai': ('info', 'ia', 'Resultado da IA na prévia de mensagem registrado.'),
     'ai_requested': ('info', 'ia', 'Análise solicitada ao modelo configurado.'),
     'queued': ('success', 'preparação', 'Oferta inserida na fila.'),
     'expedited': ('info', 'agendamento', 'Solicitação de envio antecipado registrada.'),

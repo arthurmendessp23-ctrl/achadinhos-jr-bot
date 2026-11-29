@@ -1,3 +1,15 @@
+## Mensagens por produto, prévia Shopee e diagnóstico de CPU (29/11/2026)
+
+O visual preto e roxo ficou mais sóbrio no painel e nas páginas públicas. A revisão usa superfícies sólidas, sombras discretas e mantém os controles responsivos. A Central de IA oferece **Escolher automaticamente** e os cinco estilos anteriores. O motor interpreta quantidade e especificações explícitas no título. Para dividir o preço, exige uma quantidade única, unidades homogêneas e preço fixo confirmado. O arredondamento usa centavos. Kits mistos, intervalos e dados insuficientes ficam sem preço unitário. Preço, aviso curto, `#publi` e URL original são definidos no backend.
+
+A prévia consulta o catálogo pelo link, inclui a fotografia quando disponível e compara os estilos com uma única consulta. A IA é opcional sob as guardas existentes e sugestões incompletas voltam à composição nativa. A simulação em Automações aplica regras do grupo, seleção, imagem, mensagem e transporte em memória. Os registros comerciais e as filas existentes ficam fora da prévia.
+
+Na amostra inicial, Firestore/Java usava 148,21% de CPU e 4,115 GiB. O processo Java acumulava a maior parte do tempo de CPU. Havia exportações completas quase consecutivas, 36 agendas habilitadas e 22 vencidas na inspeção posterior. Com o worker parado, o Firestore caiu para 0,13% na primeira amostra. O emulador passou a exportar de cinco em cinco minutos após cada conclusão e aguarda a gravação em curso no encerramento. O worker separou a recuperação da cadência de despacho, espaçou leituras ociosas e usa um slot de Garimpo no desenvolvimento. A conexão WhatsApp tinha uma instância Chromium. O mesmo volume persistente foi mantido.
+
+Após a reativação, o painel respondeu HTTP 200 em 240 ms. As amostras do Firestore com os serviços ativos ainda oscilaram entre 41,69% e 210,97%, com cerca de 4 GiB. A redução de trabalho repetido está aplicada. As medições ainda não demonstram estabilização da CPU sob a carga da operação.
+
+A regressão isolada passou em 54 testes, com nove verificações dirigidas do fluxo final. Os seis testes de infraestrutura passaram no container Linux, e o Chrome conferiu 11 rotas em quatro larguras, landing, comparação de mensagens e simulação. A validação de integração usou respostas controladas e transporte simulado. Consulta real da Shopee e geração real coberta por cota seguem sem comprovação.
+
 ## Painel premium, diagnóstico de IA e guias de fornecedores (29/11/2026)
 
 O painel autenticado recebeu a identidade roxa da referência, com superfícies em camadas, bordas iluminadas, ícones e componentes compartilhados. O Início traz quatro indicadores da operação, status dos grupos e eventos recentes. O contador Garimpo hoje acumula os registros das rodadas canônicas por grupo no dia de São Paulo. O SmartFlow tem rota própria e continua consultando detalhes de um único grupo por vez. Publicações aceitas pelo aparelho e simulações têm rótulos separados.

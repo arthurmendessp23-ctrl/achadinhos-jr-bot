@@ -248,8 +248,8 @@ class WebRunner:
             filter=firestore.FieldFilter('status','==','active')).limit(10).stream()
         groups=[d['address'] for d in (row.to_dict() for row in rows) if
                 d['channel']=='whatsapp_group' and d['groupConfig'].get('local_sending') and d['groupConfig'].get('consent')]
-        if not groups:return
         self.next_probes[key]=time.monotonic()+60
+        if not groups:return
         self.process.stdin.write(json.dumps({'key':key,'revision':revision,'action':'check_groups','groups':groups})+'\n')
         self.process.stdin.flush()
 
@@ -284,12 +284,12 @@ class WebRunner:
         update(self.db.transaction())
 
     def run(self,stopped):
-        delay=1
+        delay=2
         try:
             while not stopped.is_set():
                 try:
                     self.tick()
-                    delay=1
+                    delay=2
                 except (OSError,ValueError,GoogleAPICallError) as error:
                     print(f'WhatsApp: transporte em espera ({type(error).__name__}).',flush=True)
                     self.stop_process()
@@ -408,8 +408,12 @@ class WebRunner:
         @firestore.transactional
         def acquire(tx):
             current=lease.get(transaction=tx).to_dict() or {}
-            if current.get('owner')!=self.owner and current.get('until',now())>now():return False
-            tx.set(lease,{'owner':self.owner,'until':now()+timedelta(seconds=30)});return True
+            instant=now()
+            until=current.get('until',instant)
+            if current.get('owner')!=self.owner and until>instant:return False
+            if current.get('owner')!=self.owner or until<=instant+timedelta(seconds=15):
+                tx.set(lease,{'owner':self.owner,'until':instant+timedelta(seconds=30)})
+            return True
         if not acquire(self.db.transaction()):
             self.stop_process();return
         for _ in range(64):

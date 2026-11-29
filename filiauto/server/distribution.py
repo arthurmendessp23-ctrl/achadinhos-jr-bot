@@ -850,6 +850,9 @@ class Distribution:
             usage=day.get(transaction=tx).to_dict() or {}
             if usage.get('requests',0)>=self.p.features(tid,tx)['limits'].get('distribution_requests_day',1000):raise ValueError('Limite diário de tarefas atingido.')
             from .templates import Templates
+            from .message_styles import opening_key
+            engine_ref=tenant.collection('destinations').document(did).collection('settings').document('messageEngine')
+            prior_engine=(engine_ref.get(transaction=tx).to_dict() or {}) if require_photo and workflow=='automated' else {}
             message_name=None
             active_copy=None
             if suggested or styled_copy:
@@ -858,7 +861,7 @@ class Distribution:
                     if suggested and advisor.get('revision')==suggested[1]:message_name=suggested[0]
                     if styled_copy and advisor.get('revision')==styled_copy[2]:active_copy=styled_copy
             snapshot=Templates(self.op).presentation(uid,tid,canonical,current,tx,group=did,
-                message_name=message_name,styled_copy=active_copy)
+                message_name=message_name,styled_copy=active_copy,previous_opening=prior_engine.get('opening',''))
             ai_applied=snapshot.pop('aiCopyApplied',False)
             automation_template=current.get('automationMessageTemplate') if workflow=='automated' else None
             if automation_template and self.p.features(tid,tx)['features'].get('custom_messages'):
@@ -913,7 +916,7 @@ class Distribution:
                 engine.update({field:ai_evidence[field] for field in ('input_tokens','output_tokens','elapsed_ms','provider_code')
                                if type(ai_evidence.get(field)) is int and 0<=ai_evidence[field]<=1_000_000_000})
                 value['messageEngine']=engine
-                tx.set(tenant.collection('destinations').document(did).collection('settings').document('messageEngine'),engine)
+                tx.set(engine_ref,{**engine,'opening':opening_key(value['message'])})
             tx.set(day,{'requests':usage.get('requests',0)+1})
             tx.create(ref,value)
             job_event(self.db,'queued',{'id':jid,**value},tx,photo=bool(snapshot.get('photo_asset')),
@@ -1016,12 +1019,8 @@ class Distribution:
         save(self.db.transaction())
         return {**job,'snapshot':{**snapshot,'photo_asset':asset}}
 
-    def tick(self,*,tenant_id=None,actor=None,recent_manual=False):
-        root=self.db.collection('distributionJobs')
-        if tenant_id is not None or actor is not None:
-            if not tenant_id or not actor:raise AccessDenied
-            self.p.require(actor,tenant_id,'distribution',write=True)
-            root=root.where(filter=firestore.FieldFilter('tenantId','==',tenant_id)).where(filter=firestore.FieldFilter('actor','==',actor))
+    def recover_expired(self,root=None):
+        if root is None:root=self.db.collection('distributionJobs')
         expired=root.where(filter=firestore.FieldFilter('state','in',['pending','review'])).where(filter=firestore.FieldFilter('expiresAt','<=',now())).limit(10).get()
         for row in expired:
             @firestore.transactional
@@ -1041,20 +1040,28 @@ class Distribution:
                               {'actor':value['actor'],'action':'distribution.unknown','resource':row.id,'at':firestore.SERVER_TIMESTAMP})
                     job_event(self.db,'recovered',{'id':row.id,**value},tx,lease_until=value.get('leaseUntil'))
             expire_run(self.db.transaction())
+
+    def tick(self,*,tenant_id=None,actor=None,recent_manual=False,recover=True):
+        root=self.db.collection('distributionJobs')
+        if tenant_id is not None or actor is not None:
+            if not tenant_id or not actor:raise AccessDenied
+            self.p.require(actor,tenant_id,'distribution',write=True)
+            root=root.where(filter=firestore.FieldFilter('tenantId','==',tenant_id)).where(filter=firestore.FieldFilter('actor','==',actor))
+        if recover:self.recover_expired(root)
         # Query bounded due-work only. Tenant/actor authorization never comes from the browser.
         instant=now()
         due=root.where(filter=firestore.FieldFilter('state','==','pending')).where(
             filter=firestore.FieldFilter('dueAt','<=',instant))
-        jobs=[]
+        jobs=due.order_by('dueAt').order_by('priority',direction='DESCENDING').limit(10).get()
+        if not jobs and (not recent_manual or not due.limit(1).get()):return False
         if recent_manual:
             manual=due.where(filter=firestore.FieldFilter('workflow','==','manual'))
             # Alternate with FIFO discovery across groups; each group's order and guards still apply.
             for field in ('expeditedAt','createdAt'):
-                jobs=manual.where(filter=firestore.FieldFilter(field,'>=',instant-timedelta(minutes=15))).order_by('dueAt').limit(10).get()
-                if jobs:break
-        if not jobs:
-            jobs=due.order_by('dueAt').order_by('priority',direction='DESCENDING').limit(10).get()
-        if not jobs:return False
+                preferred=manual.where(filter=firestore.FieldFilter(field,'>=',instant-timedelta(minutes=15))).order_by('dueAt').limit(10).get()
+                if preferred:
+                    jobs=preferred
+                    break
         considered=set()
         group_heads={}
         automatic_heads={}
@@ -1094,6 +1101,7 @@ class Distribution:
             def claim(tx):
                 job=ref.get(transaction=tx).to_dict() or {}
                 if job.get('state')!='pending' or job.get('dueAt',now())>now():return None
+                if job.get('expiresAt') and job['expiresAt']<=now():return None
                 job['id']=row.id
                 if job.get('workflow')=='automated' and job.get('automaticOrderAt')!=automatic_position:
                     return None

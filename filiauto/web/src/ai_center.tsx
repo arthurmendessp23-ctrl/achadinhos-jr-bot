@@ -3,6 +3,7 @@ import {api,errorMessage,type Workspace} from './api'
 import {Icon,PageHeading} from './ui'
 import {WhatsAppText} from './message_preferences'
 import {AIProviderGuide} from './ai_provider_guide'
+import {ProductMessagePreview} from './offer_preview'
 import './ai_center.css'
 
 type Config={provider:string;model:string;mode:string;requests_month:number|null;tokens_run:number;tokens_month:number|null;allow_paid:boolean;
@@ -33,7 +34,7 @@ type Analysis=Catalogue&{groups:{name:string;active:boolean;timezone:string;inte
 type Preview={mode:string;message:string;reason?:string;provider_called?:boolean;
  evidence?:{provider:string;model:string;input_tokens?:number;output_tokens?:number;elapsed_ms?:number;provider_code?:number}}
 type Styles={style:string|null;revision:number;recommended:string;options:{id:string;name:string;description:string;example:string}[]}
-const styleIcons:Record<string,string>={natural:'ai',direct:'automations',interest:'scout',minimal:'offers',spontaneous:'whatsapp'}
+const styleIcons:Record<string,string>={auto:'ai',natural:'ai',direct:'automations',interest:'scout',minimal:'offers',spontaneous:'whatsapp'}
 const tiers:Record<string,string>={free:'Gratuito',paid:'Pago',quota:'Gratuito com cota / pago conforme a conta',local:'Local',unknown:'Preço a confirmar'}
 const defaultConfig=(provider:string):Config=>({provider,model:'',mode:'econômico',requests_month:30,tokens_run:6000,tokens_month:50000,allow_paid:false})
 export function AICenter({workspace,canUseAI}:{workspace:Workspace;canUseAI:boolean}){
@@ -334,6 +335,8 @@ export function AICenter({workspace,canUseAI}:{workspace:Workspace;canUseAI:bool
     {notice&&<p role="status" className="ai-feedback">{notice}</p>}
    </form>
    <div className="ai-preview-column">
+   {canUseAI&&<ProductMessagePreview root={path} style={selection} styles={styles?.options||[]}
+    choose={setSelection} save={saveStyle} canUseModel={Boolean(data?.uses.messages&&data?.revision)}/>}
    <section className="ai-glass ai-preview" aria-labelledby="ai-preview-title">
     <header><span className="ai-preview-check"><Icon name="check" size={18}/></span><div><h2 id="ai-preview-title">Prévia da mensagem</h2><p>{preview?.mode==='ai'?'Teste gerado pelo modelo salvo.':preview?.mode==='ai_cache'?'Resposta reaproveitada do modelo salvo.':preview?'Teste indisponível · exemplo nativo.':'Demonstração · preço e link fictícios.'}</p></div></header>
     <div className="ai-bubble" aria-live="polite">

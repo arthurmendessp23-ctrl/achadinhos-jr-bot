@@ -24,18 +24,19 @@ def render_message(body,offer):
     if prior and prior>offer['price_cents']:
         discount=(Decimal(prior-offer['price_cents'])*100/Decimal(prior)).quantize(Decimal('0.01'))
     price=reais(offer['price_cents'])
-    if (offer.get('maximum_price_cents') or 0)>offer['price_cents']:price='a partir de '+price
+    if (offer.get('maximum_price_cents') or 0)>offer['price_cents'] or offer.get('price_scope')=='range_min':price='a partir de '+price
     previous=reais(prior) if prior and prior>offer['price_cents'] else ''
     values={'nome':offer['name'],'descricao':offer.get('description'),'preco':price,
         'preco_anterior':previous,'preco_original':previous,'desconto':str(discount).replace('.',',')+'%' if discount and discount>0 else '',
         'cupom':coupon,'link':offer.get('url',''),'marca':offer.get('brand',''),
-        'chamada':offer.get('headline') or 'Olha esse achado da Shopee!','nicho':offer.get('niche','')}
+        'chamada':offer.get('headline') or offer['name'],'nicho':offer.get('niche','')}
     result=[]
     for line in current_body(body).splitlines():
         variables=re.findall(r'\{([a-z_]+)\}',line)
         # Omit the whole optional line: never leave a false "De ... por ..." label.
         if any(not values.get(v) for v in variables):continue
-        result.append(re.sub(r'\{([a-z_]+)\}',lambda m:values.get(m[1],''),line))
+        line=re.sub(r'\{([a-z_]+)\}',lambda m:values.get(m[1],''),line)
+        result.append(re.sub(r'\bpor\s+(?=a partir de\b)','',line,flags=re.I))
     text=re.sub(r'\n{3,}','\n\n','\n'.join(result)).strip()
     if values['preco'] not in text:text+='\n\n'+values['preco']
     if values['link'] and values['link'] not in text:text+='\n\n'+values['link']
@@ -112,7 +113,7 @@ class Templates:
         if not link:return {}
         value=tenant.collection('niches').document(link['id']).get(transaction=tx).to_dict() or {}
         return value if value.get('active') else {}
-    def presentation(self,uid,tid,offer,destination,tx=None,*,group='',message_name=None,styled_copy=None):
+    def presentation(self,uid,tid,offer,destination,tx=None,*,group='',message_name=None,styled_copy=None,previous_opening=''):
         snapshot={**offer};defaults=self.niche_defaults(uid,tid,offer.get('niche',''),tx)
         aid=destination.get('art_template_id') or (defaults.get('art_template_id') if not offer.get('art_template_id') else None)
         mid=destination.get('message_template_id') or (defaults.get('message_template_id') if not offer.get('message_template_id') else None)
@@ -132,7 +133,8 @@ class Templates:
         standard = models.Destination(name='Padrão').message_template
         from .message_preferences import MessagePreferences
         snapshot['message'], display_name, ai_applied=MessagePreferences(self.p).format(tid,snapshot,tx,group=group,
-            legacy_body=body if mid or body!=standard else None,message_name=message_name,styled_copy=styled_copy)
+            legacy_body=body if mid or body!=standard else None,message_name=message_name,styled_copy=styled_copy,
+            previous_opening=previous_opening)
         if display_name!=snapshot['name']:snapshot['messageProductName']=display_name
         if ai_applied:snapshot['aiCopyApplied']=True
         return snapshot

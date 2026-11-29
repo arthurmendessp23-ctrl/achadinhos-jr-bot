@@ -38,7 +38,7 @@ def publish_pending(distribution, stopped):
     def dispatch(recent_manual):
         nonlocal last_dispatch, next_attempt, storage_failures
         try:
-            if distribution.tick(recent_manual=recent_manual):
+            if distribution.tick(recent_manual=recent_manual,recover=False):
                 last_dispatch = time.monotonic()
             if time.monotonic()>=next_attempt:storage_failures=0
         except (GoogleAPICallError, sqlite3.Error):
@@ -66,6 +66,9 @@ def publish_pending(distribution, stopped):
 
 def main():
     profile = load_profile()
+    default_parallelism=1 if profile.name=='development' else 2
+    configured_parallelism=os.environ.get('FILIAUTO_SCOUT_PARALLELISM','')
+    scout_parallelism=int(configured_parallelism) if configured_parallelism in {'1','2'} else default_parallelism
     if profile.name!='production':os.environ.setdefault("FIRESTORE_EMULATOR_HOST", profile.firestore_host)
     platform = Platform(profile)
     operations = Operations(platform)
@@ -79,6 +82,9 @@ def main():
     next_background = 0
     next_telemetry = 0
     next_log_cleanup = 0
+    next_automation = 0
+    next_links = 0
+    next_tasks = {}
     calendar_ready = False
     results = Results(operations)
     notifications = Notifications(operations)
@@ -91,6 +97,11 @@ def main():
     schedules_ready = False
     storage_failures = 0
     print('Worker Filiauto iniciado.',flush=True)
+    def idle_poll(name,work,delay):
+        if time.monotonic()<next_tasks.get(name,0):return
+        worked=work()
+        next_tasks[name]=time.monotonic()+(0 if worked else delay)
+
     def run_links():
         try:
             Links(operations).tick()
@@ -121,27 +132,31 @@ def main():
                 publication_thread = threading.Thread(target=publish_pending, args=(distribution, stopped), daemon=True)
                 publication_thread.start()
             try:
-                operations.search.work()
+                idle_poll('index',operations.search.work,8)
             except sqlite3.Error:
                 print('Índice de busca aguardando recuperação; dados canônicos preservados.',flush=True)
-            operations.process_one()
-            if links_thread is None or not links_thread.is_alive():
+            idle_poll('render',operations.process_one,4)
+            if time.monotonic()>=next_links and (links_thread is None or not links_thread.is_alive()):
                 links_thread=threading.Thread(target=run_links,daemon=True)
                 links_thread.start()
-            Demo(platform).tick()
+                next_links=time.monotonic()+4
+            idle_poll('demo',Demo(platform).tick,10)
             if not calendar_ready:calendar_ready = Calendar(operations).migrate()
-            Imports(operations).tick()
-            Migration(operations).tick()
-            results.work()
-            distribution.tick_group_release()
+            idle_poll('import',Imports(operations).tick,8)
+            idle_poll('migration',Migration(operations).tick,10)
+            idle_poll('results',results.work,8)
+            idle_poll('release',distribution.tick_group_release,4)
+            idle_poll('expired',distribution.recover_expired,30)
             automation_threads={sid:(thread,started) for sid,(thread,started) in automation_threads.items() if thread.is_alive()}
-            while len(automation_threads)<2:
+            while time.monotonic()>=next_automation and len(automation_threads)<scout_parallelism:
                 row=automations.due(exclude=automation_threads)
-                if row is None:break
+                if row is None:
+                    next_automation=time.monotonic()+4
+                    break
                 thread=threading.Thread(target=run_automation,args=(row,),daemon=True)
                 automation_threads[row.id]=(thread,time.monotonic())
                 thread.start()
-            PrivateBot(operations).tick()
+            idle_poll('private',PrivateBot(operations).tick,4)
             if time.monotonic() >= next_background:
                 Billing(platform).tick()
                 notifications.tick()

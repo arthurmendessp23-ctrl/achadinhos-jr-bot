@@ -180,13 +180,18 @@ class Automations:
                         raise ValueError('Este grupo está usando outro modo.')
             if managed:
                 target_now=Destinations(self.op).get(uid,tid,did,tx)
-                coverage=self.coverage(tid,did,target_now,state,tx,cap=desired)
                 refilling=state.get('refilling',False)
-                phase=('disconnected' if not allowed(self.op,uid,tid,target_now,tx) else
-                       'stocked' if coverage['minutes']>=coverage['target_minutes'] or
-                         (coverage['minutes']>coverage['minimum_minutes'] and not refilling) else None)
+                connected=allowed(self.op,uid,tid,target_now,tx)
+                coverage=self.coverage(tid,did,target_now,state,tx,cap=desired) if connected else None
+                phase='disconnected' if not connected else (
+                    'stocked' if coverage['minutes']>=coverage['target_minutes'] or
+                    (coverage['minutes']>coverage['minimum_minutes'] and not refilling) else None)
                 if phase:
-                    tx.set(schedule,{**state,'phase':phase,'dueAt':now()+timedelta(seconds=REFILL_SECONDS),
+                    delay=REFILL_SECONDS
+                    if coverage:
+                        slack=max(0,coverage['minutes']-coverage['minimum_minutes']-target_now.get('interval_minutes',30))
+                        delay=max(REFILL_SECONDS,min(120,slack*30))
+                    tx.set(schedule,{**state,'phase':phase,'dueAt':now()+timedelta(seconds=delay),
                                      'leaseUntil':now(),'refilling':False if phase=='stocked' else refilling,
                                      'refillStartedAt':None if phase=='stocked' else state.get('refillStartedAt')})
                     return None,phase
@@ -198,7 +203,7 @@ class Automations:
                 tx.update(schedule,{'dueAt':midnight,'phase':'run_quota'})
                 return None,'run_quota'
             tx.set(usage,{**day,'runs':day.get('runs',0)+1})
-            tx.set(schedule,{**state,'fence':fence,'leaseUntil':now()+timedelta(minutes=5),'refilling':managed,
+            tx.set(schedule,{**state,'fence':fence,'leaseUntil':now()+timedelta(minutes=5),'refilling':managed,'preflightFailures':0,
                              **({'refillStartedAt':state.get('refillStartedAt') or now()} if managed else {}),
                              'dueAt':now()+timedelta(minutes=5 if managed else config['interval_minutes'])})
             return (state.get('cursor'),coverage if managed else None),None
@@ -479,8 +484,11 @@ class Automations:
                 measured=round((3*measured+elapsed)/4) if measured else elapsed
             next_run=max(current+timedelta(seconds=2),result['retry_at']) if result.get('retry_at') else current+next_delay
             failures=0 if result.get('last_search') else state.get('catalogueFailures',0)
-            if managed and (result.get('catalogue_error') or {}).get('code')==10000 and not result.get('last_search') and scan_exhausted and not result.get('retry_at'):
-                next_run=current+timedelta(seconds=min(600,REFILL_SECONDS*2**failures))
+            failure=result.get('catalogue_error') or {}
+            exhausted_terms=failure.get('code')==10000 and scan_exhausted
+            provider_failed=result.get('status')=='catalogue_error' and failure.get('code')!=10000
+            if managed and (exhausted_terms or provider_failed) and not result.get('last_search') and not result.get('retry_at'):
+                next_run=max(next_run,current+timedelta(seconds=min(600,REFILL_SECONDS*2**failures)))
                 failures=min(5,failures+1)
             daily={}
             if managed and result.get('found',0):
@@ -688,6 +696,9 @@ class Automations:
                 tenant=self.db.collection('tenants').document(tid)
                 rule=tenant.collection('automations').document(aid)
                 config=rule.get(transaction=tx).to_dict() or {}
+                if not config.get('enabled') or not config.get('consent'):
+                    tx.update(ref,{'enabled':False,'phase':'paused'})
+                    return
                 targets=config.get('destination_ids',[])
                 if len(targets)==1 and aid==key('group-automation:'+targets[0])[:32] and not automation_access(self.p.features(tid,tx)['features']):
                     dest=tenant.collection('destinations').document(targets[0])
@@ -701,7 +712,9 @@ class Automations:
                         return
                 control=tenant.collection('settings').document('distribution').get(transaction=tx).to_dict() or {}
                 phase='paused' if control.get('paused',True) else 'error'
-                tx.update(ref,{'dueAt':now()+timedelta(seconds=REFILL_SECONDS),'phase':phase})
+                failures=min(5,current.get('preflightFailures',0)+1)
+                tx.update(ref,{'dueAt':now()+timedelta(seconds=min(600,REFILL_SECONDS*2**(failures-1))),
+                               'phase':phase,'preflightFailures':failures})
             defer(self.db.transaction())
         return True
 

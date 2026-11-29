@@ -169,6 +169,7 @@ def lookup(url, credentials):
         from .offer_media import urls_from
         return {**{k:metrics.get(k) for k in ('commission_cents','rate_percent','rating','rating_count','sales','discount_percent','nicheEvidence','product_key','equivalence_key','variant_key')},
                 'price_scope':'range_min' if maximum_cents else 'single' if single else 'unknown',
+                'affiliate_link_provided':bool(node.get('offerLink')),
                 'image_urls':urls_from(node),
                 "name": node["productName"], "price_cents": int(price * 100), "maximum_price_cents": maximum_cents,
                 "url": node.get("offerLink") or node["productLink"], "image_url": node.get("imageUrl"),

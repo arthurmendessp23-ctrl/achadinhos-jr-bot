@@ -113,20 +113,24 @@ class MessagePreferences:
         if style in message_styles.STYLES:return None,style
         return default.get('body') if custom else None,None
 
-    def format(self,tid,offer,tx=None,*,group='',legacy_body=None,message_name=None,styled_copy=None):
+    def format(self,tid,offer,tx=None,*,group='',legacy_body=None,message_name=None,styled_copy=None,previous_opening=''):
         from .templates import render_message
         body,style=self.resolve(tid,tx,group=group,legacy_body=legacy_body)
         if style:
             copy=styled_copy[1] if styled_copy and styled_copy[0]==style else None
-            message,name=message_styles.render(style,offer,copy)
-            return message,name,bool(copy)
-        named={**offer,'name':message_name} if message_name else offer
+            message,name=message_styles.render(style,offer,copy,previous_opening=previous_opening)
+            applied=bool(copy and message!=message_styles.render(style,offer,previous_opening=previous_opening)[0])
+            return message,name,applied
+        verified_name=message_styles.presentation_title(offer,message_name)
+        used=bool(message_name and verified_name!=message_styles.clean_title(offer['name']))
+        named={**offer,'name':verified_name} if used else offer
         if body:
             try:
                 message=render_message(body,named)
-                return message,named['name'],bool(message_name and message_name in message)
+                return message,named['name'],bool(used and verified_name in message)
             except ValueError:pass  # Oversized legacy models must not stall offer creation.
-        return promotional_message(named),named['name'],bool(message_name)
+        message,name=message_styles.render('auto',named,previous_opening=previous_opening)
+        return message,name,used
 
     def render(self,tid,offer,tx=None,*,group='',legacy_body=None):
         return self.format(tid,offer,tx,group=group,legacy_body=legacy_body)[0]
