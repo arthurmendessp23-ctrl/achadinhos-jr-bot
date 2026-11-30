@@ -22,10 +22,16 @@ const client = new Client({
 const reply = data => process.stdout.write(JSON.stringify(data) + "\n");
 let stage = "abrindo o navegador do WhatsApp";
 let lastProgress = -10;
+let readySession = false;
 const heartbeat = setInterval(() => console.error(`Aguardando WhatsApp Web: ${stage}…`), 20000);
 heartbeat.unref();
 console.error("Abrindo o WhatsApp Web…");
 client.on("qr", code => {
+  if (readySession) {
+    console.error("A sessão do WhatsApp voltou a pedir pareamento. Reconecte pelo painel.");
+    process.stdin.destroy();
+    return;
+  }
   stage = "aguardando o QR ser vinculado";
   console.error("No WhatsApp do chip, abra Aparelhos conectados e escaneie este QR.");
   if (process.env.ACHADINHOS_QR_PAINEL === "1") {
@@ -65,7 +71,7 @@ async function listChats() {
     try {
       return await client.getChats();
     } catch (error) {
-      const transient = /reading ['"]Chat['"]|Execution context was destroyed/i.test(error.message);
+      const transient = /reading ['"](?:Chat|getChats)['"]|Execution context was destroyed/i.test(error.message);
       if (!transient || attempt === 5) throw error;
       console.error(`A lista de conversas ainda está carregando. Tentativa ${attempt + 1}/5 em 3 segundos…`);
       await wait(3000);
@@ -96,6 +102,7 @@ client.once("ready", async () => {
     const groupIssue = invalid.length ? `Confira os nomes em grupos.json e reinicie o bot: ${invalid.join(", ")}.` :
       groups.length ? null : "Nenhum destino de publicação configurado em grupos.json.";
     clearInterval(heartbeat);
+    readySession = true;
     reply({inventario: joined});
     reply({groups, groupIssue});
     let refreshing = false;
@@ -122,8 +129,20 @@ client.once("ready", async () => {
     const lines = readline.createInterface({input: process.stdin});
     for await (const line of lines) {
       try {
-        const {group, body} = JSON.parse(line);
-        if (!groups.some(item => item.id === group) || !joined.some(item => item.id === group)) {
+        const {group, body, invite, requestId} = JSON.parse(line);
+        if (invite) {
+          try {
+            const info = await client.getInviteInfo(invite);
+            const wid = info.id || info.gid || info.groupId;
+            const id = typeof wid === "string" ? wid : wid?._serialized ||
+              (wid?.user && wid?.server ? wid.user + "@" + wid.server : null);
+            reply({inviteResult: requestId, id});
+          } catch {
+            reply({inviteResult: requestId, id: null});
+          }
+          continue;
+        }
+        if (!joined.some(item => item.id === group)) {
           throw new Error("Grupo fora da configuração ou a conta saiu do grupo.");
         }
         const sent = await client.sendMessage(group, body, {sendSeen: false, linkPreview: true});

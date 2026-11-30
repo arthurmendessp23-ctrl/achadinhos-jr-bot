@@ -6,8 +6,11 @@
   <title>Artes de produto · Achadinhos JR</title>
   <link rel="stylesheet" href="style.css">
   <script defer src="oferta.js"></script>
+  <script defer src="ocr/tesseract.min.js"></script>
+  <script defer src="visual.js"></script>
   <script defer src="leitor.js"></script>
   <script defer src="montagem.js"></script>
+  <script defer src="foto.js"></script>
   <script defer src="app.js"></script>
   <script defer src="whatsapp.js"></script>
 </head>
@@ -16,7 +19,7 @@
     <div class="brand">♥ Achadinhos JR</div>
     <h1>Artes de produto</h1>
     <form id="form">
-      <label for="link">Link de afiliada da Shopee</label>
+      <label for="link">Link de produto da Shopee</label>
       <div class="entry">
         <input id="link" type="url" placeholder="https://s.shopee.com.br/…" required>
         <button id="generate">Gerar artes</button>
@@ -24,16 +27,28 @@
     </form>
     <p id="status" role="status"></p>
     <button id="retry" type="button" hidden>Retomar leitura</button>
+    <p><button id="visual-permission" type="button" aria-pressed="false">Ativar leitura visual</button>
+      <small>Usada só quando o preço em destaque não aparece no texto do anúncio.</small>
+    </p>
     <details id="wa-settings">
       <summary>Receber comandos do WhatsApp</summary>
       <form id="wa-form">
-        <label for="wa-key">Chave de artes exibida no terminal</label>
+        <label for="wa-key">Chave de Story</label>
         <div class="entry">
           <input id="wa-key" type="password" autocomplete="off" required>
           <button id="wa-toggle">Conectar ao bot</button>
         </div>
       </form>
+      <p><small>Após conectar, você pode fechar esta aba. Mantenha o Chrome aberto.</small></p>
       <p id="wa-status" role="status"></p>
+      <form id="desc-form">
+        <label for="desc-key">Chave de descrição (opção 2)</label>
+        <div class="entry">
+          <input id="desc-key" type="password" autocomplete="off" required>
+          <button id="desc-toggle">Conectar descrição</button>
+        </div>
+      </form>
+      <p id="desc-status" role="status"></p>
     </details>
     <section id="result" hidden>
       <div class="result-head">

@@ -24,9 +24,18 @@ function shopeeUrl(value) {
 function productId(value) {
   const url = shopeeUrl(value);
   if (!productHosts.has(url.hostname)) return "";
-  const match = url.pathname.match(/^\/(?:product|opaanlp)\/(\d+)\/(\d+)\/?$/) ||
+  const match = url.pathname.match(/^\/(?:universal-link\/)?(?:product|opaanlp)\/(\d+)\/(\d+)\/?$/) ||
     url.pathname.match(/-i\.(\d+)\.(\d+)\/?$/);
   return match ? match.slice(1).join("/") : "";
+}
+
+function expectedProducts(value) {
+  const url = shopeeUrl(value);
+  const products = [productId(value)].filter(Boolean);
+  const shop = url.searchParams.get("vShopId") || "";
+  const item = url.searchParams.get("vItemId") || "";
+  if (products.length && /^\d+$/.test(shop) && /^\d+$/.test(item)) products.push(shop + "/" + item);
+  return products;
 }
 
 function normalizePrice(text) {
@@ -48,7 +57,7 @@ function readOffer(snapshot) {
   const struck = new Set(snapshot.struck.map(normalizePrice)
     .filter(label => block.includes(label))
     .flatMap(label => [...label.matchAll(new RegExp(moneyPattern, "g"))].map(match => cents(match[1]))));
-  const isCurrent = match => !struck.has(cents(match[1]));
+  const isCurrent = match => snapshot.trustedCurrent || !struck.has(cents(match[1]));
   const prominent = normalizePrice(snapshot.firstPriceBlock || "");
   // O bloco destacado pode estar separado do texto que contém as condições da oferta.
   const productText = prominent ? prominent : block;
@@ -74,22 +83,14 @@ function readOffer(snapshot) {
   const oldPrices = [...struck].filter(value => value > current && value !== withoutCoupon);
   const title = snapshot.title.replace(/[*~_`]/g, "").replace(/\s+/g, " ").trim();
   if (!title) throw new Error("O nome do produto ficou pendente.");
-  return {title, current, starting: Boolean(range), condition, withoutCoupon,
+  return {title, current, starting: Boolean(range) || /a partir de\s*$/i.test(block.slice(0, Math.max(0, positionInBlock))), condition, withoutCoupon,
     old: oldPrices.length === 1 ? oldPrices[0] : 0};
 }
 
 
 function readCapturedOffer(state) {
-  const primary = state.candidates.at(-1);
-  if (primary) {
-    try {
-      return readOffer(primary);
-    } catch (error) {
-      if (!state.visual) throw error;
-    }
-  }
   if (state.visual) return readOffer(state.visual);
-  throw new Error("O anúncio ainda está sem preço legível.");
+  throw new Error("Não identifiquei o preço no bloco principal do anúncio.");
 }
 
 const formatMoney = new Intl.NumberFormat("pt-BR", {style: "currency", currency: "BRL"});

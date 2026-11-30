@@ -34,6 +34,32 @@ Abra o [painel local](http://127.0.0.1:8768/) e informe o código e uma senha de
 
 Em **Administração**, clique em **Conectar WhatsApp**. Abra **Aparelhos conectados** no celular e escaneie o QR se solicitado. Confira os grupos e use o controle de publicação em **Visão geral** para ativar o envio. **Parar conexão** encerra o navegador do bot e preserva o pareamento para a próxima vez.
 
+Em **Grupos**, marque os destinos que devem receber as ofertas. Em **Horário de envio**, informe o início e o fim no horário de Brasília. Fora desse período, as ofertas prontas permanecem na fila.
+
+Com `SHOPEE_APP_ID` e `SHOPEE_APP_SECRET` configurados no `.env` privado, o backend consulta o produto pela API de Afiliados, gera o link com Sub ID `mendes` e prepara a fila, o modelo de oferta e a arte de Story. A arte usa o Chromium do container. Se a API não confirmar uma oferta da fila, ela fica em revisão.
+
+Em **Garimpo Shopee**, escolha um nicho pronto, **Tudo** para pesquisar o catálogo geral ou **Aleatório** para sortear no catálogo geral. Em **Busca personalizada**, você pode cadastrar até cinco termos. Os filtros avançados controlam nota, vendas, comissão mínima, limite de sugestões e frequência da atualização. O padrão combina vendas e comissão estimada, com nota mínima de 4,3 e atualização a cada seis horas.
+
+Na primeira visita ao Garimpo, o quiz salva o público, o nicho e suas preferências. **Variedades** reúne buscas de temas diferentes. **Recarregar** mantém os filtros salvos e continua de onde parou nas páginas e nos feeds completos disponibilizados pela Shopee para a conta de afiliado. O bot confirma preço, avaliações, vendas e comissão antes de sugerir um item do feed e exclui permanentemente produtos já exibidos.
+
+Quando parte da busca falha na Shopee, o garimpo preserva as ofertas recebidas dos outros termos. A área de sugestões informa se a Shopee respondeu sem produtos, se os filtros eliminaram todos os candidatos ou se houve erro na consulta.
+
+Selecione as ofertas e clique em **Aprovar selecionadas** para colocá-las na fila. O sistema evita sugerir novamente um produto aprovado nos últimos sete dias e verifica o preço antes da publicação. Se o preço subir, a oferta aguarda revisão na fila.
+
+Em **Fila de ofertas**, os controles de envio automático e quantidade ficam ao lado do formulário de links.
+
+Em **Fila automática**, escolha o nicho e a prioridade e ative o Garimpo automático. O bot mantém até seis ofertas ativas nessa fila, aplica o histórico compartilhado de produtos e publica conforme os grupos marcados, as regras por grupo, o horário geral e o intervalo de envio. A **Fila manual** tem seus próprios controles de envio e recebe somente links adicionados ou ofertas aprovadas no Garimpo.
+
+**Enviar agora** prioriza a oferta pronta nos grupos marcados que a podem receber. O envio manual pode ocorrer fora do horário automático, respeita as regras por grupo e reinicia o intervalo geral após a confirmação do WhatsApp.
+
+Em **Grupos**, use **Usar grupo** para escolher o destino ativo. O painel mostra somente as filas e o Garimpo desse grupo. Cada oferta fica vinculada ao grupo em que entrou. Ofertas antigas sem destino registrado ficam arquivadas e fora do envio.
+
+Em **Regras do grupo ativo**, configure os nichos, o limite diário e o intervalo mínimo. Uma lista vazia aceita todos os nichos. Se houver um único nicho, ele aparece preenchido na Fila manual e no Garimpo Automático. A janela geral de envio continua valendo.
+
+Em **Desempenho**, consulte pedidos, vendas, comissão estimada, ticket médio, evolução diária e participação percentual por grupo, nicho e situação do pedido. Os períodos são de 7, 14 ou 30 dias no horário de Brasília. Novos envios para grupos usam o Sub ID `mendes` mais um identificador de grupo e outro de nicho. Os links anteriores que carregavam apenas `mendes` podem aparecer sem grupo ou nicho identificado. O relatório soma pedidos pendentes e concluídos.
+
+Para usar a extensão como alternativa nos pedidos privados, abra **Artes pelo Chrome** no painel e copie a chave do canal desejado. O Chrome 120 ou mais recente consulta a fila em segundo plano com a aba da extensão fechada. Se a Shopee exigir login ou verificação, conclua na aba do anúncio e reenvie o pedido pelo WhatsApp.
+
 **Logs da aplicação** mostra até 100 eventos recentes por consulta, com filtros de nível e origem e exportação em JSON. Os eventos gravados no volume são mantidos em três arquivos rotativos. O registro contém nomes de eventos e mensagens operacionais, sem armazenar QR, senha, códigos de ativação ou conteúdo das conversas. O endereço do painel deve permanecer restrito ao computador do operador.
 
 ## Migrar o SQLite

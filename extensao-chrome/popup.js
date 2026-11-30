@@ -17,9 +17,7 @@ async function captureOffer() {
   if (!state || state.access || !productId(state.url)) {
     throw new Error("Abra o anúncio do produto na Shopee e aguarde o preço aparecer.");
   }
-  const snapshot = state.candidates.at(-1);
-  if (!snapshot) throw new Error("O anúncio ainda está sem preço legível. Aguarde carregar e clique em Ler anúncio.");
-  return {offer: readOffer(snapshot), id: productId(state.url)};
+  return {offer: readCapturedOffer(state), id: productId(state.url)};
 }
 
 async function initialize() {

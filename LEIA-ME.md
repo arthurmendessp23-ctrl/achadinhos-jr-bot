@@ -50,7 +50,7 @@ O Cloud Firestore guarda os links, o estado da leitura e o histórico por grupo 
 
 Abra [o painel local](http://127.0.0.1:8768/) com o bot ligado. A seção **Grupos** mostra os grupos da conta conectada e identifica os destinos de publicação configurados. Na seção **Whitelist**, adicione o número **de quem vai mandar a mensagem**, com `55`, DDD e número completo. A lista começa vazia. O bot só responde no privado a telefones autorizados, e a remoção de um contato vale sem reiniciar.
 
-Recarregue **Achadinhos JR — Artes de produto** em `chrome://extensions`, ou carregue a pasta `artes-jr` com **Carregar sem compactação**. Abra **Receber comandos do WhatsApp**, conecte usando a chave de artes exibida no terminal e deixe essa aba aberta com a Shopee logada no mesmo Chrome. Use `py -X utf8 fila_grupos.py rodar --enviar --painel` para vincular a conta e abrir o painel.
+Recarregue **Achadinhos JR — Artes de produto** em `chrome://extensions`, ou carregue a pasta `artes-jr` com **Carregar sem compactação**. Conecte o WhatsApp em **Administração** e copie a chave em **Artes pelo Chrome**. Cole em **Receber comandos do WhatsApp**, na extensão. A aba da extensão pode ser fechada depois de conectar. Mantenha o Chrome aberto no perfil que usa a Shopee.
 
 De um telefone autorizado, envie um link da Shopee ao bot e responda **1** para receber a arte de Story ou **2** para receber, na conversa privada, a mensagem no formato usado nos grupos. Se começar com uma saudação, o bot oferece as opções e pede o link depois da escolha. O comando `/arte link` continua disponível para pedir um Story diretamente.
 

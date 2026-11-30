@@ -96,6 +96,13 @@ def post(url, body, service, headers=None):
         raise RuntimeError(f"{service}: sem resposta válida.") from None
 
 
+class ShopeeQueryError(RuntimeError):
+    def __init__(self, code):
+        self.code = str(code)
+        hint = f" Código {self.code}." if self.code.isdigit() else ""
+        super().__init__(f"Shopee rejeitou a consulta.{hint} Confira a Open API.")
+
+
 def shopee_query(query, variables=None):
     app_id = SHOPEE_APP_ID.strip()
     secret = SHOPEE_APP_SECRET.strip()
@@ -115,41 +122,62 @@ def shopee_query(query, variables=None):
     payload = post(SHOPEE_API, body, "Shopee", headers)
     if payload.get("errors"):
         code = payload["errors"][0].get("extensions", {}).get("code", "")
-        hint = f" Código {code}." if str(code).isdigit() else ""
-        raise RuntimeError(f"Shopee rejeitou a consulta.{hint} Confira a Open API.")
+        raise ShopeeQueryError(code)
     return payload
 
 
-def shopee_offers(keyword):
+def shopee_offers(keyword, pages=(1, 2)):
     offers = []
-    for page in (1, 2):
-        payload = shopee_query(QUERY, {"keyword": keyword, "page": page})
+    query = QUERY
+    for page in pages:
+        variables = {"keyword": keyword, "page": page}
+        try:
+            payload = shopee_query(query, variables)
+        except RuntimeError as error:
+            if isinstance(error, ShopeeQueryError) and error.code == "10000" and query == QUERY:
+                query = QUERY.replace("sortType: 2", "sortType: 5")
+                try:
+                    payload = shopee_query(query, variables)
+                except RuntimeError:
+                    if offers:
+                        break
+                    raise
+            elif offers:
+                break
+            else:
+                raise
         result = (payload.get("data") or {}).get("productOfferV2")
         if not result:
             raise RuntimeError("A Shopee não retornou a lista de produtos.")
-        for node in result["nodes"]:
-            try:
-                url = urlsplit(node["productLink"])
-                product_path = re.fullmatch(
-                    r"/(?:product/[0-9]+/[0-9]+|[^/]+-i\.[0-9]+\.[0-9]+)/?", url.path
-                )
-                if url.scheme != "https" or url.netloc not in {
-                    "shopee.com.br", "www.shopee.com.br", "m.shopee.com.br"
-                } or not product_path:
-                    continue
-                offers.append(Offer(
-                    " ".join(node["productName"].split())[:500],
-                    f"https://shopee.com.br/product/{int(node['shopId'])}/{int(node['itemId'])}",
-                    Decimal(node["priceMin"]), Decimal(node.get("priceMax") or node["priceMin"]),
-                    int(node.get("sales") or 0), Decimal(node.get("ratingStar") or 0),
-                    int(node.get("priceDiscountRate") or 0),
-                    node.get("offerLink") or "", Decimal(node.get("commissionRate") or 0),
-                    node.get("imageUrl") or "",
-                ))
-            except (KeyError, InvalidOperation, TypeError, ValueError):
-                logging.warning("A Shopee retornou um item incompleto. Item ignorado.")
-        if not result.get("pageInfo", {}).get("hasNextPage"):
+        offers.extend(offer_nodes(result))
+        if not (result.get("pageInfo") or {}).get("hasNextPage"):
             break
+    return offers
+
+
+def offer_nodes(result):
+    offers = []
+    for node in result.get("nodes") or []:
+        try:
+            url = urlsplit(node["productLink"])
+            product_path = re.fullmatch(
+                r"/(?:product/[0-9]+/[0-9]+|[^/]+-i\.[0-9]+\.[0-9]+)/?", url.path
+            )
+            if url.scheme != "https" or url.netloc not in {
+                "shopee.com.br", "www.shopee.com.br", "m.shopee.com.br"
+            } or not product_path:
+                continue
+            offers.append(Offer(
+                " ".join(node["productName"].split())[:500],
+                f"https://shopee.com.br/product/{int(node['shopId'])}/{int(node['itemId'])}",
+                Decimal(node["priceMin"]), Decimal(node.get("priceMax") or node["priceMin"]),
+                int(node.get("sales") or 0), Decimal(node.get("ratingStar") or 0),
+                int(node.get("priceDiscountRate") or 0),
+                node.get("offerLink") or "", Decimal(node.get("commissionRate") or 0),
+                node.get("imageUrl") or "",
+            ))
+        except (KeyError, InvalidOperation, TypeError, ValueError):
+            logging.warning("A Shopee retornou um item incompleto. Item ignorado.")
     return offers
 
 

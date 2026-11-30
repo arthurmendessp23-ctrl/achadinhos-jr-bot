@@ -41,3 +41,7 @@ backup-migracao/
 firebase-debug.log*
 firestore-debug.log*
 .firebase/
+
+.descricao-chave
+destinos-wa.json
+destinos-wa.tmp

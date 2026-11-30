@@ -24,8 +24,23 @@ async function readTask(tarefa) {
   let tab;
   try {
     shopeeUrl(tarefa.link);
-    tab = await chrome.tabs.create({url: tarefa.link, active: false});
-    const {offer, product} = await readTab(tab.id, productId(tarefa.link));
+    // Alguns anúncios só renderizam o preço se a aba já estiver ativa ao carregar.
+    tab = await chrome.tabs.create({url: tarefa.link, active: true});
+    const expectedProduct = productId(tarefa.link);
+    let reading;
+    try {
+      reading = await readTab(tab.id, expectedProduct, 30000);
+    } catch (error) {
+      if (!(error instanceof PriceReadTimeout)) throw error;
+      const openTabs = await chrome.tabs.query({url: [...productHosts].map(host => `https://${host}/*`)});
+      const loaded = openTabs.find(candidate => candidate.id !== tab.id &&
+        candidate.status === "complete" && candidate.url && productId(candidate.url) === error.product);
+      if (!loaded) throw error;
+      status.textContent = "Lendo a oferta " + tarefa.id + " na aba já aberta do mesmo produto…";
+      await chrome.tabs.update(loaded.id, {active: true});
+      reading = await readTab(loaded.id, error.product, 10000);
+    }
+    const {offer, product} = reading;
     return {oferta: {produto: product, nome: offer.title, atual: offer.current,
       antigo: offer.old, semCupom: offer.withoutCoupon, faixa: offer.starting,
       condicao: offer.condition}};
@@ -46,14 +61,18 @@ async function run(key) {
         if (tarefa) {
           status.textContent = "Lendo oferta " + tarefa.id + " na Shopee…";
           const result = await readTask(tarefa);
-          await call("resultado", key, {...result, id: tarefa.id, lease: tarefa.lease});
+          try {
+            await call("resultado", key, {...result, id: tarefa.id, lease: tarefa.lease});
+          } catch (error) {
+            throw new Error("Falha ao entregar o resultado da oferta " + tarefa.id + " ao bot: " + error.message);
+          }
           status.textContent = result.erro ?
             "Oferta " + tarefa.id + " em revisão. " + result.erro :
             "Oferta " + tarefa.id + " lida e devolvida à fila.";
           await wait(2000);
         } else {
           status.textContent = "Conectado. Aguardando links na fila.";
-          await wait(8000);
+          await wait(3000);
         }
       } catch (error) {
         status.textContent = error.message === "Failed to fetch" ?

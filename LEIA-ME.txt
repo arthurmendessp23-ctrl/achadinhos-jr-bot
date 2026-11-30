@@ -9,8 +9,9 @@ ACHADINHOS JR — MENU DO WHATSAPP
    Confira a conta conectada e os destinos na seção Grupos.
 3. Em chrome://extensions, recarregue Achadinhos JR — Artes de produto,
    ou use Carregar sem compactação e selecione a pasta artes-jr.
-   Abra Receber comandos do WhatsApp, cole a chave de artes do terminal
-   e clique em Conectar ao bot. Deixe a aba aberta.
+   Copie a chave em Administração → WhatsApp → Artes pelo Chrome.
+   Cole em Receber comandos do WhatsApp e clique em Conectar ao bot.
+   Depois pode fechar a aba da extensão. Mantenha o Chrome aberto.
 4. De um telefone autorizado, mande o link da Shopee no privado
    do bot e responda 1 para Story ou 2 para o modelo de oferta.
    A resposta chega na mesma conversa. Para pedir Story diretamente,

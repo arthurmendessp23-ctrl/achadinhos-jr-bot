@@ -29,6 +29,7 @@ function sessionUI(authorized) {
     eventSignature = undefined;
     el("events-export").disabled = true;
     drawQR(null);
+    clearArtsKey();
     el("events-list").replaceChildren();
     for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
   }
@@ -104,6 +105,12 @@ function drawQR(matrix) {
   }));
 }
 
+function clearArtsKey() {
+  el("arts-key").value = "";
+  el("arts-key").hidden = true;
+  el("arts-feedback").textContent = "";
+}
+
 async function refreshWhatsApp() {
   const version = ++infoRequest;
   try {
@@ -115,8 +122,15 @@ async function refreshWhatsApp() {
     el("wa-stop").disabled = runningAction || idle || state.estado === "encerrando";
     el("wa-help").textContent = state.estado === "conectado" ?
       (state.aviso || state.destinos + " destino(s) configurado(s). Gerencie o envio na Visão geral.") :
-      "Ao conectar pelo painel, os envios automáticos ficam pausados.";
+      "Ao conectar pelo painel, os envios da fila manual ficam pausados.";
     drawQR(state.qr);
+    const ready = state.artes?.pronto;
+    el("arts-copy").disabled = !ready;
+    el("description-copy").disabled = !ready;
+    el("arts-state").textContent = ready
+      ? `Story ${state.artes.chrome ? "conectado" : "aguardando chave"} · Descrição ${state.artes.descricao ? "conectada" : "aguardando chave"}`
+      : "Aguardando o serviço de artes iniciar no WhatsApp.";
+    if (!ready) clearArtsKey();
   } catch (error) {
     if (version === infoRequest) el("wa-feedback").textContent = error.message;
   }
@@ -173,6 +187,31 @@ async function changeConnection(actionName) {
 
 el("wa-start").addEventListener("click", () => void changeConnection("iniciar"));
 el("wa-stop").addEventListener("click", () => void changeConnection("parar"));
+async function copyIntegrationKey(button, integration) {
+  const {artsKeyNeeded} = button.dataset;
+  if (artsKeyNeeded) return;
+  button.dataset.artsKeyNeeded = "1";
+  try {
+    const {chave} = await request("administracao/" + integration + "/chave");
+    if (!painelAutenticado || activeView !== "administracao") return;
+    try {
+      await navigator.clipboard.writeText(chave);
+      el("arts-feedback").textContent = "Chave copiada.";
+    } catch {
+      const field = el("arts-key");
+      field.value = chave;
+      field.hidden = false;
+      field.select();
+      el("arts-feedback").textContent = "Use Ctrl+C para copiar a chave selecionada.";
+    }
+  } catch (error) {
+    el("arts-feedback").textContent = error.message;
+  } finally {
+    delete button.dataset.artsKeyNeeded;
+  }
+}
+el("arts-copy").addEventListener("click", event => void copyIntegrationKey(event.currentTarget, "artes"));
+el("description-copy").addEventListener("click", event => void copyIntegrationKey(event.currentTarget, "descricao"));
 el("events-export").addEventListener("click", () => {
   if (!eventSignature) return;
   const url = URL.createObjectURL(new Blob([eventSignature], {type: "application/json"}));
@@ -190,6 +229,7 @@ function refreshAdmin() {
     void refreshEvents();
   } else {
     drawQR(null);
+    clearArtsKey();
   }
 }
 window.addEventListener("secao-alterada", refreshAdmin);

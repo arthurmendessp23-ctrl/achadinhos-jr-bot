@@ -14,8 +14,8 @@ function renderArt(canvas, template, photo, offer) {
   const slices = [[0, 500, 0, layout.header], [500, 1200, layout.header, layout.photoBottom],
     [1355, 1672, layout.priceBottom, layout.bottom]];
   for (const [start, end, top, bottom] of slices) {
-    const y = template.naturalHeight / 1672;
-    ctx.drawImage(template, 0, start * y, template.naturalWidth, (end - start) * y,
+    const y = (template.naturalHeight ?? template.height) / 1672;
+    ctx.drawImage(template, 0, start * y, template.naturalWidth ?? template.width, (end - start) * y,
       0, top, W, bottom - top);
   }
 

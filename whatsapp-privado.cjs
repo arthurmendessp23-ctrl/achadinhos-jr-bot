@@ -8,8 +8,9 @@ const shopHosts = new Set(["shopee.com.br", "www.shopee.com.br", "m.shopee.com.b
   "s.shopee.com.br", "shope.ee", "br.shp.ee"]);
 
 async function localRequest(route, data) {
+  const timeout = route === "shopee" ? 120000 : route === "modelo" ? 35000 : 4000;
   const response = await fetch("http://127.0.0.1:8768/whatsapp/" + route, {
-    method: "POST", redirect: "error", signal: AbortSignal.timeout(route === "modelo" ? 35000 : 4000),
+    method: "POST", redirect: "error", signal: AbortSignal.timeout(timeout),
     headers: {Authorization: "Bearer " + process.env.ACHADINHOS_FILA_CHAVE, "Content-Type": "application/json"},
     body: JSON.stringify(data),
   });
@@ -70,7 +71,7 @@ function startPrivate(client, submit, browserConnected, allowed = isAllowed, emi
     const choice = /^(1|2)[.)]?$/.exec(text)?.[1];
     const artCommand = /^\/arte(?:\s|$)/i.test(text);
     if (artCommand && /^\/arte(?:\s+ping)?$/i.test(text)) {
-      await send(browserConnected() ? "Extensão conectada. Envie um link da Shopee para abrir o menu." :
+      await send(browserConnected() ? "Serviço de artes disponível. Envie um link da Shopee para abrir o menu." :
         "A extensão de artes está desconectada. Conecte no Chrome e tente novamente.");
       return;
     }

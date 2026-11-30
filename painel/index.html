@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="/painel.css">
   <script defer src="/painel.js"></script>
   <script defer src="/administracao.js"></script>
+  <script defer src="/operacao.js"></script>
 </head>
 <body>
   <section class="admin-login" id="admin-login" aria-labelledby="admin-login-title">
@@ -30,12 +31,15 @@
   <aside class="sidebar" id="panel-sidebar" hidden>
     <a class="brand" href="#visao-geral">
       <span class="mark" aria-hidden="true">JR</span>
-      <span>Achadinhos JR<small>Painel do bot</small></span>
+      <span>Achadinhos <b>JR</b></span>
     </a>
     <nav aria-label="Seções do painel">
       <a href="#visao-geral" data-view="visao-geral" aria-current="page"><span class="nav-icon grid-icon" aria-hidden="true"></span>Visão geral</a>
-      <a href="#ofertas" data-view="ofertas"><span class="nav-icon queue-icon" aria-hidden="true"></span>Fila de ofertas</a>
+      <a href="#ofertas" data-view="ofertas"><span class="nav-icon queue-icon" aria-hidden="true"></span>Fila manual</a>
+      <a href="#automaticas" data-view="automaticas"><span class="nav-icon queue-icon" aria-hidden="true"></span>Fila automática</a>
+      <a href="#garimpo" data-view="garimpo"><span class="nav-icon scout-icon" aria-hidden="true"></span>Garimpo Shopee</a>
       <a href="#grupos" data-view="grupos"><span class="nav-icon groups-icon" aria-hidden="true"></span>Grupos</a>
+      <a href="#desempenho" data-view="desempenho"><span class="nav-icon grid-icon" aria-hidden="true"></span>Desempenho</a>
       <a href="#whitelist" data-view="whitelist"><span class="nav-icon lock-icon" aria-hidden="true"></span>Whitelist</a>
       <a href="#administracao" data-view="administracao"><span class="nav-icon lock-icon" aria-hidden="true"></span>Administração</a>
     </nav>
@@ -55,19 +59,56 @@
             <h1>Painel de ofertas</h1>
             <p>Acompanhe a fila e controle os envios do Achadinhos JR.</p>
           </div>
-          <a class="hero-action" href="#ofertas">Adicionar links <span aria-hidden="true">→</span></a>
+          <div class="hero-actions">
+            <a class="hero-action" href="#garimpo">Abrir garimpo <span aria-hidden="true">→</span></a>
+            <a class="hero-action secondary" href="#ofertas">Adicionar links</a>
+          </div>
         </header>
         <section class="metrics" aria-label="Resumo da fila">
-          <div><span class="metric-icon waiting-icon" aria-hidden="true">◷</span><strong id="waiting">—</strong><span>Aguardando leitura</span></div>
-          <div><span class="metric-icon ready-icon" aria-hidden="true">↗</span><strong id="ready">—</strong><span>Prontas para envio</span></div>
-          <div><span class="metric-icon done-icon" aria-hidden="true">✓</span><strong id="done">—</strong><span>Processadas</span></div>
+          <div><span class="metric-icon waiting-icon" aria-hidden="true"></span><strong id="waiting">—</strong><span>Aguardando leitura</span></div>
+          <div><span class="metric-icon ready-icon" aria-hidden="true"></span><strong id="ready">—</strong><span>Prontas para envio</span></div>
+          <div><span class="metric-icon done-icon" aria-hidden="true"></span><strong id="done">—</strong><span>Processadas</span></div>
           <div><span class="metric-icon review-icon" aria-hidden="true">!</span><strong id="review">—</strong><span>Precisam de atenção</span></div>
         </section>
         <div class="dashboard-grid">
-          <section class="card send-control" aria-label="Controle de envio">
-            <h2>Publicação automática</h2>
-            <label class="switch-label"><input id="auto-send" type="checkbox" disabled> Enviar automaticamente</label>
+          <section class="card">
+            <h2>Publicação de ofertas</h2>
+            <p class="muted">Adicione links, controle os envios e confira a fila.</p>
+            <div class="actions publication-links">
+              <a class="text-link" href="#ofertas">Abrir fila de ofertas <span aria-hidden="true">→</span></a>
+              <a class="text-link" href="#grupos">Grupos e horário <span aria-hidden="true">→</span></a>
+            </div>
+          </section>
+          <section class="card flow" aria-labelledby="flow-title">
+            <h2 id="flow-title">Atendimento no WhatsApp</h2>
+            <p class="muted">Contatos autorizados podem mandar um link da Shopee no privado e escolher o que receber.</p>
+            <ol class="flow-options">
+              <li><span aria-hidden="true">1</span>Arte para Story</li>
+              <li><span aria-hidden="true">2</span>Modelo de oferta para o grupo</li>
+            </ol>
+            <a class="text-link" href="#whitelist">Gerenciar acessos <span aria-hidden="true">→</span></a>
+          </section>
+        </div>
+      </section>
+      <section id="ofertas" class="view" hidden>
+        <header class="page-head"><h1>Fila manual</h1><p>Links adicionados por você e ofertas aprovadas no Garimpo.</p></header>
+        <p id="queue-group" class="notice">Selecione um grupo na aba Grupos.</p>
+        <section class="card composer offer-workbench" aria-label="Links e configurações de envio">
+          <div class="link-composer">
+            <h2 id="add-title">Adicionar à fila</h2>
+            <form id="add">
+              <label for="links">Links de afiliado da Shopee</label>
+              <textarea id="links" rows="3" placeholder="Cole um link da Shopee por linha" required></textarea>
+              <label for="queue-niche">Nicho da oferta</label>
+              <select id="queue-niche" required disabled></select>
+              <div class="actions"><button type="submit">Adicionar links</button><span id="feedback" role="status"></span></div>
+            </form>
+          </div>
+          <section class="send-control" aria-labelledby="send-control-title">
+            <h2 id="send-control-title">Envio da fila manual</h2>
+            <label class="switch-label"><input id="auto-send" type="checkbox" disabled> Enviar ofertas prontas automaticamente</label>
             <p id="auto-status" class="muted" role="status">Consultando a configuração…</p>
+            <p id="send-countdown" class="badge send-countdown" hidden></p>
             <form id="send-limit" class="separated">
               <fieldset id="limit-fields" disabled>
                 <label for="limit-mode">Quantas ofertas enviar</label>
@@ -82,44 +123,281 @@
             </form>
             <p id="limit-status" class="muted" role="status"></p>
             <p id="limit-feedback" role="status"></p>
+            <a class="text-link" href="#grupos">Grupos e horário de envio <span aria-hidden="true">→</span></a>
           </section>
-          <section class="card flow" aria-labelledby="flow-title">
-            <h2 id="flow-title">Atendimento no WhatsApp</h2>
-            <p class="muted">Contatos autorizados podem mandar um link da Shopee no privado e escolher o que receber.</p>
-            <ol class="flow-options">
-              <li><span aria-hidden="true">1</span>Arte para Story</li>
-              <li><span aria-hidden="true">2</span>Modelo de oferta para o grupo</li>
-            </ol>
-            <a class="text-link" href="#whitelist">Gerenciar acessos <span aria-hidden="true">→</span></a>
-          </section>
-        </div>
-      </section>
-      <section id="ofertas" class="view" hidden>
-        <header class="page-head"><h1>Fila de ofertas</h1><p>Adicione links, veja a prévia e revise os anúncios que precisam de atenção.</p></header>
-        <section class="card composer" aria-labelledby="add-title">
-          <h2 id="add-title">Adicionar à fila</h2>
-          <form id="add">
-            <label for="links">Links de afiliado da Shopee</label>
-            <textarea id="links" rows="3" placeholder="Cole um link da Shopee por linha" required></textarea>
-            <div class="actions"><button type="submit">Adicionar links</button><span id="feedback" role="status"></span></div>
-          </form>
         </section>
         <section class="card queue" aria-labelledby="queue-title">
           <div class="section-head">
             <h2 id="queue-title">Ofertas recentes</h2>
             <select id="filter" aria-label="Filtrar ofertas"></select>
           </div>
+          <p id="queue-feedback" class="muted" role="status"></p>
+          <p class="muted">Enviar agora prioriza a oferta no grupo ativo. O limite e o intervalo próprios do grupo continuam valendo.</p>
           <div id="rows"><p class="empty">Carregando fila…</p></div>
         </section>
       </section>
+      <section id="automaticas" class="view" hidden>
+        <header class="page-head scout-head">
+          <div><h1>Fila automática</h1><p>O bot busca e envia ofertas conforme o nicho e a prioridade do grupo ativo.</p></div>
+          <a class="text-link" href="#grupos">Grupos e horário <span aria-hidden="true">→</span></a>
+        </header>
+        <p id="discovery-group" class="notice">Selecione um grupo na aba Grupos.</p>
+        <section class="card" aria-labelledby="discovery-title">
+          <div class="section-head"><h2 id="discovery-title">Garimpo automático</h2><span id="discovery-state" class="badge">Consultando…</span></div>
+          <form id="discovery-form">
+            <fieldset id="discovery-fields" disabled>
+              <label class="switch-label"><input id="discovery-enabled" type="checkbox"> Ativar busca e envio automáticos</label>
+              <div class="form-grid">
+                <div><label for="discovery-niche">Nicho</label><select id="discovery-niche" required></select></div>
+                <div><label for="discovery-order">Prioridade</label><select id="discovery-order">
+                  <option value="equilibrado">Vendas e comissão</option>
+                  <option value="comissao">Maior comissão em reais</option>
+                  <option value="taxa">Maior taxa de comissão</option>
+                  <option value="vendas">Mais vendidos</option>
+                  <option value="aleatorio">Mistura aleatória</option>
+                </select></div>
+              </div>
+              <details class="scout-advanced">
+                <summary>Filtros avançados</summary>
+                <div class="form-grid">
+                  <div><label for="discovery-min">Preço mínimo (R$)</label><input id="discovery-min" type="number" min="0" max="999999" step=".01"></div>
+                  <div><label for="discovery-max">Preço máximo (R$)</label><input id="discovery-max" type="number" min="0" max="999999" step=".01"></div>
+                  <div><label for="discovery-rating">Nota mínima</label><input id="discovery-rating" type="number" min="0" max="5" step=".1" value="4.3" required></div>
+                  <div><label for="discovery-commission">Comissão mínima (R$)</label><input id="discovery-commission" type="number" min="0" max="999999" step=".01" value="0"></div>
+                </div>
+              </details>
+              <div class="actions"><button type="submit">Salvar configuração</button></div>
+            </fieldset>
+          </form>
+          <p id="discovery-feedback" class="muted" role="status"></p>
+          <p id="discovery-status" class="muted" role="status"></p>
+          <p class="muted">Os filtros valem para novas buscas. Ofertas já na fila mantêm seu nicho original.</p>
+        </section>
+        <section class="card queue" aria-labelledby="discovery-queue-title">
+          <div class="section-head"><h2 id="discovery-queue-title">Ofertas da fila automática</h2>
+            <select id="discovery-filter" aria-label="Filtrar fila automática por status"></select>
+          </div>
+          <div id="discovery-rows"><p class="empty">Carregando fila…</p></div>
+        </section>
+      </section>
+      <section id="garimpo" class="view" hidden>
+        <header class="page-head scout-head">
+          <div><h1>Garimpo <span>Shopee</span></h1><p>Descubra ofertas e aprove as que vão para os seus grupos.</p></div>
+          <a href="#grupos" class="text-link">Destinos e horário <span aria-hidden="true">→</span></a>
+        </header>
+        <p id="scout-profile-loading" class="muted" role="status">Carregando perfil do Garimpo…</p>
+        <section class="card scout-setup" id="scout-setup" hidden aria-labelledby="scout-setup-title">
+          <div class="scout-setup-head">
+            <h2 id="scout-setup-title">Perfil do Garimpo</h2>
+            <p id="scout-step-status" class="muted" aria-live="polite"></p>
+          </div>
+          <form id="scout-profile-form">
+            <fieldset id="scout-profile-audience">
+              <legend>Como é o grupo que recebe suas ofertas?</legend>
+              <label for="scout-profile-name">Nome do grupo ou do público</label>
+              <input id="scout-profile-name" maxlength="80" placeholder="Ex. Achadinhos de variedades" required>
+              <label for="scout-profile-niche">Qual é o nicho do grupo?</label>
+              <select id="scout-profile-niche" required></select>
+              <div id="scout-profile-custom" hidden>
+                <label for="scout-profile-keywords">O que esse público procura?</label>
+                <input id="scout-profile-keywords" maxlength="300" placeholder="Ex. utilidades, brinquedos, ferramentas">
+                <p class="field-hint">Informe até cinco termos separados por vírgula.</p>
+              </div>
+            </fieldset>
+            <fieldset id="scout-profile-criteria" hidden>
+              <legend>Quais ofertas você quer priorizar?</legend>
+              <label for="scout-profile-order">Prioridade</label>
+              <select id="scout-profile-order">
+                <option value="equilibrado">Vendas e comissão</option><option value="comissao">Maior comissão em reais</option>
+                <option value="taxa">Maior taxa de comissão</option><option value="vendas">Mais vendidos</option>
+                <option value="aleatorio">Mistura aleatória</option>
+              </select>
+              <div class="form-grid">
+                <div><label for="scout-profile-min">Preço mínimo (R$)</label><input id="scout-profile-min" type="number" min="0" max="999999" step=".01"></div>
+                <div><label for="scout-profile-max">Preço máximo (R$)</label><input id="scout-profile-max" type="number" min="0" max="999999" step=".01"></div>
+                <div><label for="scout-profile-rating">Nota mínima</label><input id="scout-profile-rating" type="number" min="0" max="5" step=".1" value="4.3" required></div>
+                <div><label for="scout-profile-commission">Comissão mínima (R$)</label><input id="scout-profile-commission" type="number" min="0" max="999999" step=".01" value="0"></div>
+              </div>
+            </fieldset>
+            <div class="actions">
+              <button type="button" class="secondary" id="scout-profile-cancel" hidden>Cancelar</button>
+              <button type="button" class="secondary" id="scout-profile-back" hidden>Voltar</button>
+              <button type="button" id="scout-profile-next">Continuar</button>
+              <button type="submit" id="scout-profile-save" hidden>Montar meu Garimpo</button>
+            </div>
+            <p id="scout-profile-feedback" role="status" class="muted"></p>
+          </form>
+        </section>
+        <div id="scout-active" hidden>
+          <div class="scout-profile-bar">
+            <div><span class="muted">Público do Garimpo</span><strong id="scout-profile-label"></strong></div>
+            <button type="button" class="secondary" id="scout-profile-edit">Editar perfil</button>
+          </div>
+        <div class="scout-layout">
+        <section class="card scout-config" aria-labelledby="scout-filter-title">
+          <h2 id="scout-filter-title">Configurar descoberta</h2>
+          <form id="scout-filters">
+            <fieldset id="scout-fields" disabled>
+              <label for="scout-niche">Nicho</label>
+              <select id="scout-niche"><option value="">Carregando nichos…</option></select>
+              <label for="scout-order">Modo de descoberta</label>
+              <select id="scout-order">
+                <option value="equilibrado">Vendas e comissão</option>
+                <option value="vendas">Mais vendidos</option>
+                <option value="comissao">Maior comissão em reais</option>
+                <option value="taxa">Maior taxa de comissão</option>
+                <option value="aleatorio">Aleatório</option>
+              </select>
+              <div id="scout-custom" hidden>
+                <label for="scout-keywords">Produtos ou categorias</label>
+                <input id="scout-keywords" aria-describedby="scout-keywords-hint" maxlength="300" placeholder="Organizadores, ferramentas">
+                <p id="scout-keywords-hint" class="field-hint">Até cinco buscas, separadas por vírgula.</p>
+              </div>
+              <div class="form-grid">
+                <div><label for="scout-min">Mínimo (R$)</label><input id="scout-min" type="number" min="0" max="999999" step=".01"></div>
+                <div><label for="scout-max">Máximo (R$)</label><input id="scout-max" type="number" min="0" max="999999" step=".01"></div>
+              </div>
+              <details class="scout-advanced" open>
+                <summary>Filtros avançados</summary>
+                <div class="form-grid">
+                  <div><label for="scout-rating">Nota mínima</label><input id="scout-rating" type="number" min="0" max="5" step=".1" value="4.3" required></div>
+                  <div><label for="scout-sales">Vendas mínimas</label><input id="scout-sales" type="number" min="1" max="1000000" value="1" required></div>
+                  <div><label for="scout-commission">Comissão mín. (R$)</label><input id="scout-commission" type="number" min="0" max="999999" step=".01" value="0" required></div>
+                  <div><label for="scout-limit">Sugestões por busca</label><input id="scout-limit" type="number" min="6" max="48" value="24" required></div>
+                </div>
+                <label for="scout-interval">Atualizar automaticamente</label>
+                <select id="scout-interval">
+                  <option value="3">A cada 3 horas</option><option value="6" selected>A cada 6 horas</option>
+                  <option value="12">A cada 12 horas</option><option value="24">A cada 24 horas</option>
+                </select>
+              </details>
+              <button type="button" class="secondary" id="scout-reset">Limpar filtros numéricos</button>
+              <button type="submit">Salvar e buscar</button>
+            </fieldset>
+          </form>
+          <p id="scout-feedback" role="status"></p>
+        </section>
+        <section class="scout-results" aria-labelledby="scout-results-title">
+          <div class="card scout-toolbar">
+            <div class="section-head"><h2 id="scout-results-title">Sugestões <span id="scout-count" class="badge" hidden></span></h2><button type="button" class="secondary" id="scout-scan" disabled>Recarregar</button></div>
+            <p class="muted" id="scout-status" role="status">Consultando sugestões…</p>
+            <div class="scout-search">
+              <input id="scout-query" type="search" aria-label="Filtrar sugestões pelo nome" placeholder="Filtrar sugestões pelo nome">
+              <button type="button" class="secondary" id="scout-select-visible" disabled>Selecionar visíveis</button>
+            </div>
+            <div class="scout-approval">
+              <span id="scout-selected" role="status">0 selecionadas</span>
+              <button type="button" class="secondary" id="scout-clear" disabled>Limpar</button>
+              <button type="button" id="scout-approve" disabled>Aprovar selecionadas</button>
+            </div>
+            <p id="scout-approval-feedback" role="status"></p>
+          </div>
+          <ul id="scout-list" class="scout-list"></ul>
+          <p class="card empty" id="scout-empty" hidden>Nenhuma oferta corresponde a esta busca.</p>
+        </section>
+        </div>
+        </div>
+      </section>
+      <section id="desempenho" class="view" hidden>
+        <header class="page-head report-head">
+          <div><h1>Desempenho</h1><p>Vendas e comissões dos links com Sub ID <strong>mendes</strong>.</p></div>
+          <form id="report-form" class="report-controls">
+            <div><label for="report-days">Período</label><select id="report-days">
+              <option value="7">Últimos 7 dias</option><option value="14">Últimos 14 dias</option><option value="30">Últimos 30 dias</option>
+            </select></div>
+            <button type="submit">Atualizar dados</button>
+          </form>
+        </header>
+        <p id="report-status" class="report-status muted" role="status">Consultando a Shopee…</p>
+        <div id="report-results" hidden>
+          <section id="report-kpis" class="metrics" aria-label="Indicadores do período"></section>
+          <section class="card report-trend" aria-labelledby="report-trend-title">
+            <div class="section-head">
+              <h2 id="report-trend-title">Evolução diária</h2>
+              <label class="report-metric-label">Indicador
+                <select id="report-metric">
+                  <option value="comissao">Comissão estimada</option>
+                  <option value="vendas">Vendas atribuídas</option>
+                  <option value="pedidos">Pedidos</option>
+                </select>
+              </label>
+            </div>
+            <canvas id="report-chart" role="img" aria-label="Gráfico diário do indicador selecionado"></canvas>
+            <p id="report-chart-focus" class="muted report-chart-focus"></p>
+            <details><summary>Dados por dia</summary><div id="report-days-table"></div></details>
+          </section>
+          <section class="card" aria-labelledby="report-orders-title">
+            <h2 id="report-orders-title">Situação dos pedidos</h2>
+            <div id="report-orders"></div>
+          </section>
+          <div class="report-breakdown">
+            <section class="card" aria-labelledby="report-group-title">
+              <h2 id="report-group-title">Participação por grupo</h2>
+              <div id="report-groups"></div>
+            </section>
+            <section class="card" aria-labelledby="report-niche-title">
+              <h2 id="report-niche-title">Participação por nicho</h2>
+              <div id="report-niches"></div>
+            </section>
+          </div>
+        </div>
+      </section>
       <section id="grupos" class="view" hidden>
-        <header class="page-head"><h1>Grupos</h1><p>Veja os grupos dos quais a conta do bot faz parte e os destinos da fila.</p></header>
+        <header class="page-head"><h1>Grupos</h1><p>Escolha o grupo ativo. As filas, o Garimpo e o intervalo de envio acompanham esse grupo.</p></header>
         <section class="card">
-          <div class="section-head"><h2>Grupos do WhatsApp</h2><span id="group-count" class="badge" hidden></span></div>
+          <div class="section-head"><h2>Escolher grupo ativo</h2><span id="group-count" class="badge" hidden></span></div>
           <p id="group-status" class="muted" role="status">Consultando o WhatsApp…</p>
           <p id="group-alert" class="notice" hidden></p>
           <ul id="group-list" class="directory"></ul>
+          <p id="group-feedback" role="status"></p>
         </section>
+        <section class="card" aria-labelledby="group-rule-title">
+          <h2 id="group-rule-title">Regras do grupo ativo</h2>
+          <p id="group-rule-name" class="muted"></p>
+          <form id="group-rule-form">
+            <fieldset id="group-rule-fields" disabled>
+              <fieldset class="separated">
+                <legend>Nichos recebidos</legend>
+                <div id="group-rule-niches" class="rule-niches"></div>
+                <p class="muted field-hint">Deixe todos desmarcados para aceitar qualquer nicho. Quando há um único nicho, ele já fica selecionado nas duas filas.</p>
+              </fieldset>
+              <div class="form-grid">
+                <div><label for="group-rule-limit">Limite por dia</label><input id="group-rule-limit" type="number" min="0" max="1000" value="0" required></div>
+                <div><label for="group-rule-interval">Intervalo mínimo (minutos)</label><input id="group-rule-interval" type="number" min="0" max="1440" value="0" required></div>
+              </div>
+              <p class="muted field-hint">Use 0 para aplicar apenas as configurações gerais. A contagem diária usa o horário de Brasília.</p>
+              <div class="actions"><button type="submit">Salvar regras</button></div>
+            </fieldset>
+          </form>
+          <p id="group-rule-status" role="status"></p>
+        </section>
+        <section class="card" aria-labelledby="schedule-title">
+          <h2 id="schedule-title">Horário de envio</h2>
+          <form id="send-schedule" class="separated">
+            <fieldset id="schedule-fields" disabled>
+              <div class="form-grid">
+                <div><label for="schedule-start">Início</label><input id="schedule-start" type="time"></div>
+                <div><label for="schedule-end">Fim</label><input id="schedule-end" type="time"></div>
+              </div>
+              <p class="muted">Horário de Brasília. Deixe os dois campos vazios para enviar a qualquer hora.</p>
+              <button type="submit">Salvar horário</button>
+            </fieldset>
+            <p id="schedule-feedback" role="status"></p>
+          </form>
+        </section>
+        <details class="card">
+          <summary>Gerenciar links de grupos</summary>
+          <p class="muted">Use o link de um grupo do qual a conta do bot já participa.</p>
+          <form id="group-form" class="group-form">
+            <label for="group-link">Link do grupo</label>
+            <input id="group-link" type="url" maxlength="300" placeholder="https://chat.whatsapp.com/…" required>
+            <div class="actions">
+              <button type="submit" value="adicionar">Adicionar aos destinos</button>
+              <button type="submit" value="remover" class="secondary">Remover dos destinos</button>
+              <span id="group-link-feedback" role="status"></span>
+            </div>
+          </form>
+        </details>
       </section>
       <section id="whitelist" class="view" hidden>
         <header class="page-head"><h1>Whitelist</h1><p>Gerencie quem pode usar o bot na conversa privada com o número final 9941.</p></header>
@@ -144,7 +422,7 @@
         <header class="page-head"><h1>Administração</h1><p>Conecte o WhatsApp e acompanhe a atividade do bot.</p></header>
         <section class="card" aria-labelledby="wa-admin-title">
           <div class="section-head"><h2 id="wa-admin-title">WhatsApp</h2><span id="wa-state" class="badge" role="status">Consultando…</span></div>
-          <p id="wa-help" class="muted">Ao iniciar a conexão pelo painel, os envios automáticos ficam pausados.</p>
+          <p id="wa-help" class="muted">Ao iniciar a conexão pelo painel, os envios da fila manual ficam pausados.</p>
           <div id="wa-pairing" class="pairing" hidden>
             <canvas id="wa-qr" width="320" height="320" role="img" aria-label="QR code para vincular o WhatsApp"></canvas>
             <p>No celular do bot, abra <strong>WhatsApp → Aparelhos conectados → Conectar um aparelho</strong> e escaneie o código.</p>
@@ -153,6 +431,17 @@
             <button type="button" id="wa-start" disabled>Conectar WhatsApp</button>
             <button type="button" id="wa-stop" class="secondary" disabled>Parar conexão</button>
             <span id="wa-feedback" role="status"></span>
+          </div>
+          <div class="separated">
+            <h3>Integrações com o Chrome</h3>
+            <p id="arts-state" class="muted" role="status">Aguardando a conexão do WhatsApp.</p>
+            <p class="muted">Cole cada chave no campo correspondente na extensão Artes de produto. Depois você pode fechar a aba da extensão.</p>
+            <div class="actions">
+              <button type="button" class="secondary" id="arts-copy" disabled>Copiar chave de Story</button>
+              <button type="button" class="secondary" id="description-copy" disabled>Copiar chave de descrição</button>
+              <span id="arts-feedback" role="status"></span>
+            </div>
+            <input id="arts-key" type="text" aria-label="Chave de artes para copiar" autocomplete="off" readonly hidden>
           </div>
         </section>
         <section class="card" aria-labelledby="events-title">

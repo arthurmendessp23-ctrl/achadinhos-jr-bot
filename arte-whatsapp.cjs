@@ -13,10 +13,10 @@ const maxAttempts = 3;
 const genericFailure = "Não consegui concluir o pedido. Tente novamente em instantes.";
 const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
-function localKey() {
+function localKey(filename) {
   const state = process.env.ACHADINHOS_ESTADO || __dirname;
   fs.mkdirSync(state, {recursive: true});
-  const file = path.join(state, ".arte-chave");
+  const file = path.join(state, filename);
   try {
     fs.writeFileSync(file, crypto.randomBytes(32).toString("base64url"),
       {flag: "wx", mode: 0o600});
@@ -24,19 +24,23 @@ function localKey() {
     if (error.code !== "EEXIST") throw error;
   }
   const value = fs.readFileSync(file, "utf8").trim();
-  if (!/^[A-Za-z0-9_-]{43}$/.test(value)) throw new Error("A chave em .arte-chave está inválida.");
+  if (!/^[A-Za-z0-9_-]{43}$/.test(value)) throw new Error("Chave de integração inválida: " + filename);
   return value;
 }
 
 function start(client, emit = () => {}) {
-  const key = localKey();
-  const authorization = Buffer.from("Bearer " + key);
+  const key = localKey(".arte-chave");
+  const authorizations = new Map([
+    ["story", Buffer.from("Bearer " + key)],
+    ["modelo", Buffer.from("Bearer " + localKey(".descricao-chave"))],
+  ]);
   let job;
   const pending = [];
-  let browserSeen = 0;
-  const completedAttempts = new Set();
+  const browserSeen = {};
+  const backend = process.env.ACHADINHOS_SHOPEE_ATIVA === "1";
+  const completedAttempts = new Map();
   const log = text => console.error("[/arte] " + text);
-  const browserConnected = () => Date.now() - browserSeen <= 75000;
+  const browserConnected = (kind = "story") => Date.now() - (browserSeen[kind] || 0) <= 105000;
 
   const notify = async (current, body) => {
     try {
@@ -57,7 +61,42 @@ function start(client, emit = () => {}) {
   function nextJob() {
     if (job || !pending.length) return;
     job = pending.shift();
-    waitForExtension(job, 0);
+    if (backend) void runBackend(job);
+    else waitForExtension(job, 0);
+  }
+
+  async function runBackend(current) {
+    current.state = "backend";
+    let result;
+    try {
+      result = await localRequest("shopee", {tipo: current.kind, telefone: current.phone, link: current.link});
+    } catch {
+      if (job !== current) return;
+      log("A leitura pela API falhou.");
+      if (browserConnected(current.kind)) waitForExtension(current, 0);
+      else fail(current, "A API da Shopee não confirmou a oferta.", false);
+      return;
+    }
+    try {
+      if (job !== current || !await isAllowed(current.phone) || job !== current) return;
+      const story = current.kind === "story";
+      const message = story ? new MessageMedia("image/png", result.png, "achadinho-story.png") : result.mensagem;
+      arm(current, 40000, () => {
+        log("O WhatsApp não confirmou o envio a tempo.");
+        finishJob(current);
+      });
+      const sent = await client.sendMessage(current.chat, message, {
+        ...(story ? {caption: result.link} : {}), sendSeen: false, linkPreview: false,
+      });
+      if (!sent?.id?._serialized) throw new Error("Envio sem confirmação.");
+      log("Resposta enviada pela integração da Shopee.");
+      emit("arte_enviada");
+    } catch {
+      emit("arte_falhou");
+      if (job === current) void notify(current, genericFailure);
+    } finally {
+      finishJob(current);
+    }
   }
 
   function waitForExtension(current, delay) {
@@ -84,14 +123,16 @@ function start(client, emit = () => {}) {
       return;
     }
     finishJob(current);
-    void notify(current, genericFailure);
+    const message = /login ou verificação/i.test(reason) ?
+      "A Shopee pediu login ou verificação. Conclua na aba do anúncio no Chrome e mande o link novamente." : genericFailure;
+    void notify(current, message);
   }
 
   function submit(request) {
     if (job?.phone === request.phone || pending.some(item => item.phone === request.phone)) {
       return {message: "Você já tem um pedido em andamento. Aguarde a resposta."};
     }
-    if (!browserConnected() || pending.length >= 20) return {message: unavailable};
+    if ((!backend && !browserConnected(request.kind)) || pending.length >= 20) return {message: unavailable};
     const queued = Boolean(job);
     pending.push({...request, attempt: 0});
     nextJob();
@@ -105,15 +146,17 @@ function start(client, emit = () => {}) {
       res.end(JSON.stringify(data));
     };
     const supplied = Buffer.from(req.headers.authorization || "");
-    if (req.headers.host !== "127.0.0.1:" + port || supplied.length !== authorization.length ||
-        !crypto.timingSafeEqual(supplied, authorization)) {
-      answer(403, {erro: "Confira a chave de artes."});
+    const kind = [...authorizations].find(([, expected]) =>
+      supplied.length === expected.length && crypto.timingSafeEqual(supplied, expected))?.[0];
+    if (req.headers.host !== "127.0.0.1:" + port || !kind) {
+      answer(403, {erro: "Confira a chave desta integração."});
       return;
     }
     if (req.method === "GET" && req.url === "/tarefa") {
-      if (!browserConnected()) log("Extensão conectada.");
-      browserSeen = Date.now();
-      if (!job || job.state !== "waiting" || Date.now() < job.readyAt) {
+      if (!browserConnected(kind)) log(kind === "story" ? "Extensão de Story conectada." : "Extensão de descrição conectada.");
+      browserSeen[kind] = Date.now();
+      emit(kind === "story" ? "arte_extensao_ativa" : "descricao_extensao_ativa");
+      if (!job || job.kind !== kind || job.state !== "waiting" || Date.now() < job.readyAt) {
         answer(200, {tarefa: null});
         return;
       }
@@ -121,7 +164,7 @@ function start(client, emit = () => {}) {
       current.state = "reading";
       current.attempt++;
       current.attemptId = crypto.randomUUID();
-      arm(current, 65000, () => fail(current, "A extensão não entregou a tentativa a tempo.", true));
+      arm(current, 85000, () => fail(current, "A extensão não entregou a tentativa a tempo.", true));
       log("Tentativa " + current.attempt + "/" + maxAttempts + ". A extensão pegou o pedido.");
       answer(200, {tarefa: {id: current.attemptId, link: current.link, tipo: current.kind,
         tentativa: current.attempt, limite: maxAttempts}});
@@ -129,24 +172,26 @@ function start(client, emit = () => {}) {
     }
     const attemptId = req.url?.match(/^\/resultado\/([a-f0-9-]{36})$/)?.[1];
     const current = job;
-    if (req.method === "POST" && completedAttempts.has(attemptId)) {
+    if (req.method === "POST" && completedAttempts.get(attemptId) === kind) {
       req.resume();
       answer(200, {ok: true});
       return;
     }
     if (req.method !== "POST" || !attemptId || !current || current.state !== "reading" ||
-        attemptId !== current.attemptId) {
+        attemptId !== current.attemptId || current.kind !== kind) {
       answer(404, {erro: "Tentativa expirada."});
       return;
     }
-    const type = req.headers["content-type"];
+    const type = req.headers["content-type"]?.split(";")[0].trim().toLowerCase();
     const detail = type === "application/json" || type === "text/plain";
     const expectsStory = current.kind === "story";
     const max = type === "image/png" && expectsStory ? 8 * 1024 * 1024 : detail ? 8192 : 0;
-    const length = Number(req.headers["content-length"]);
-    if (!Number.isInteger(length) || length < 1 || length > max) {
-      answer(400, {erro: "Resultado de arte inválido."});
-      fail(current, "O resultado chegou em formato ou tamanho inválido.", true);
+    const length = req.headers["content-length"];
+    if (!max || (length !== undefined && (!/^\d+$/.test(length) || Number(length) < 1 || Number(length) > max))) {
+      req.resume();
+      answer(400, {erro: expectsStory ? "Envie a arte em PNG." : "Envie a descrição em JSON."});
+      fail(current, expectsStory ? "Formato ou tamanho do Story inválido." :
+        "A descrição chegou em formato inválido. Confira a versão da extensão.", false);
       return;
     }
     current.state = "uploading";
@@ -162,6 +207,7 @@ function start(client, emit = () => {}) {
         answer(404, {erro: "Tentativa expirada."});
         return;
       }
+      if (!size) throw new Error("Resultado vazio.");
       const data = Buffer.concat(chunks);
       if (type === "image/png" && (size < 24 || !data.subarray(0, 8).equals(png) ||
           data.toString("ascii", 12, 16) !== "IHDR" || data.readUInt32BE(16) !== 1080 ||
@@ -172,8 +218,8 @@ function start(client, emit = () => {}) {
       if (detail && !issue && (expectsStory || !result?.oferta || typeof result.oferta !== "object")) {
         throw new Error("Resultado inválido.");
       }
-      completedAttempts.add(attemptId);
-      if (completedAttempts.size > 128) completedAttempts.delete(completedAttempts.values().next().value);
+      completedAttempts.set(attemptId, kind);
+      if (completedAttempts.size > 128) completedAttempts.delete(completedAttempts.keys().next().value);
       current.state = "sending";
       clearTimeout(current.timer);
       answer(200, {ok: true});
@@ -218,9 +264,13 @@ function start(client, emit = () => {}) {
       if (!res.headersSent && !res.destroyed) res.writeHead(500).end();
     });
   });
-  const stopPrivate = startPrivate(client, submit, browserConnected, isAllowed, emit);
-  server.on("error", error => console.error("Integração /arte indisponível:", error.message));
+  const stopPrivate = startPrivate(client, submit, () => backend || browserConnected(), isAllowed, emit);
+  server.on("error", error => {
+    console.error("Integração /arte indisponível:", error.message);
+    emit("arte_indisponivel");
+  });
   server.listen(port, host, () => {
+    emit("arte_pronta");
     if (process.env.ACHADINHOS_OCULTAR_CHAVES !== "1") {
       console.error("Chave de artes para conectar a extensão: " + key);
     }

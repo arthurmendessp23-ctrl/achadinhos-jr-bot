@@ -23,4 +23,7 @@ Se a Shopee pedir login ou verificação, conclua na aba que abriu, volte
 à aba Artes de produto e clique em Retomar leitura. Se a página não
 confirmar preço ou foto, o gerador mostra um erro.
 
-A ferramenta funciona separadamente do bot do WhatsApp e do SQLite.
+Para responder a pedidos no WhatsApp, copie a chave de artes no painel
+Administração → WhatsApp → Artes pelo Chrome. Na extensão, abra Receber
+comandos do WhatsApp, cole a chave e conecte. Depois pode fechar a aba da
+extensão. Mantenha o Chrome aberto no perfil que usa a Shopee.

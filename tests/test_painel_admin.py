@@ -26,6 +26,7 @@ class AdminTest(unittest.TestCase):
         self.server.group_names = {}
         self.server.whatsapp = Mock()
         self.server.whatsapp.status.return_value = {"estado": "qr", "qr": ["101"]}
+        self.server.whatsapp.arts_key.return_value = "chave-teste"
         thread = Thread(target=self.server.serve_forever, daemon=True)
         thread.start()
         self.addCleanup(self.server.shutdown)
@@ -49,7 +50,7 @@ class AdminTest(unittest.TestCase):
 
     def test_protege_qr_logs_e_fila_com_sessao_mestre(self):
         for path in ("/painel/fila", "/painel/whitelist", "/painel/administracao/whatsapp",
-                     "/painel/administracao/logs"):
+                     "/painel/administracao/logs", "/painel/administracao/artes/chave"):
             self.assertEqual(self.call(path)[0], 401)
         action = "/painel/administracao/whatsapp/iniciar"
         self.assertEqual(self.call(action, {})[0], 401)
@@ -72,6 +73,7 @@ class AdminTest(unittest.TestCase):
         self.assertEqual(self.call(action, {}, session)[0], 202)
         self.server.whatsapp.connect.assert_called_once()
         self.assertEqual(self.call("/painel/administracao/whatsapp", cookie=session)[1]["qr"], ["101"])
+        self.assertEqual(self.call("/painel/administracao/artes/chave", cookie=session)[1]["chave"], "chave-teste")
         events = self.call("/painel/administracao/logs?nivel=aviso", cookie=session)[1]["eventos"]
         self.assertEqual([event["evento"] for event in events], ["admin_acesso_recusado"])
         self.assertNotIn(code, json.dumps(events))

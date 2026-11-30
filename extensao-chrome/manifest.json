@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Achadinhos JR — Copiar oferta",
-  "version": "1.2.0",
+  "version": "1.2.7",
   "description": "Monta um post a partir do anúncio aberto da Shopee e do link de afiliado original.",
   "permissions": [
     "activeTab",

@@ -32,11 +32,14 @@ Painel de ofertas, bot de WhatsApp e extensões de Chrome para leitura de anúnc
 
 Confira os nomes em `config/grupos.json`. No painel, vá em **Administração → Conectar WhatsApp** e escaneie o QR com a conta do bot. A conexão iniciada pelo painel pausa a publicação automática. Confira os destinos e ligue a publicação em **Visão geral** quando for a hora de começar.
 
-Copie as duas chaves localmente. A primeira conecta **Fila do bot** na extensão de ofertas. A segunda conecta **Receber comandos do WhatsApp** na extensão de artes, depois do pareamento.
+Depois do pareamento, copie as chaves de **Story** e de **descrição** em **Administração → Integrações com o Chrome**. Na extensão **Achadinhos JR — Artes de produto**, abra **Receber comandos do WhatsApp** e conecte cada chave no campo correspondente. Deixe o Chrome aberto no perfil que usa a Shopee.
+
+Abra **Grupos** para adicionar ou remover um destino pelo convite `https://chat.whatsapp.com/…`. Para adicionar, a conta do bot precisa já participar do grupo. A edição salva os destinos pelo ID do WhatsApp.
+
+A chave abaixo é só para a extensão **Fila do bot**, que lê ofertas para a publicação nos grupos.
 
 ```powershell
 docker compose exec bot cat /var/lib/achadinhos/.fila-chave
-docker compose exec bot cat /var/lib/achadinhos/.arte-chave
 ```
 
 Na **Whitelist**, autorize o telefone completo de quem vai escrever para o chip. No privado, um link da Shopee abre as opções **1 · Arte para Story** e **2 · Modelo de oferta para o grupo**. O modelo chega na própria conversa. Para publicar ofertas da fila, ative **Publicação automática** no painel.
